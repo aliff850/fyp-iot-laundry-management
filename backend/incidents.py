@@ -527,7 +527,7 @@ def ingest_edge_incidents(batch: EdgeIncidentBatch, gateway=Depends(_gateway)):
                 active_row = conn.execute(
                     """select * from public.incidents
                        where device_id = %s and condition_key = %s
-                         and (edge_condition_state = 'active' or workflow_state <> 'resolved')
+                         and edge_condition_state = 'active'
                        for update""",
                     (dev["id"], tr.condition_key),
                 ).fetchone()

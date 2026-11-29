@@ -82,11 +82,15 @@ class _FakeIncidentDB:
 
         if "from public.incidents where device_id = %s and condition_key = %s" in q:
             dev_id, ckey = params
+            match_unresolved = "workflow_state <> 'resolved'" in q
             row = next(
                 (
                     i for i in self.incidents.values()
                     if i["device_id"] == dev_id and i["condition_key"] == ckey
-                    and (i["edge_condition_state"] == "active" or i["workflow_state"] != "resolved")
+                    and (
+                        i["edge_condition_state"] == "active"
+                        or (match_unresolved and i["workflow_state"] != "resolved")
+                    )
                 ),
                 None,
             )
@@ -742,4 +746,136 @@ def test_active_incidents_summary_and_active_only_filter(monkeypatch):
     assert len(listing["incidents"]) == 5
     sql_last = conn.execute.call_args_list[-1].args[0].lower()
     assert "i.edge_condition_state = 'active' or i.workflow_state <> 'resolved'" in sql_last
+
+
+def test_new_gas_burst_creates_new_incident_when_previous_burst_is_cleared_but_unresolved(monkeypatch):
+    db = _FakeIncidentDB()
+    monkeypatch.setattr(incidents, "_database", _install_db(db))
+    main.app.dependency_overrides[incidents._gateway] = lambda: {
+        "id": GW_ID,
+        "organization_id": ORG_ID,
+        "branch_id": BRANCH_ID,
+        "status": "active",
+    }
+
+    now = datetime.now(timezone.utc)
+    ep1 = uuid4()
+    ep2 = uuid4()
+    tr1_open = uuid4()
+    tr1_clear = uuid4()
+    tr2_open = uuid4()
+
+    try:
+        with TestClient(main.app) as client:
+            # Burst 1 opens and clears while operator intentionally leaves it unresolved
+            r1 = client.post(
+                "/edge/incidents",
+                json={
+                    "gateway_id": str(GW_ID),
+                    "transitions": [
+                        {
+                            "transition_id": str(tr1_open),
+                            "source_id": "lpg_1",
+                            "episode_id": str(ep1),
+                            "domain": "lpg",
+                            "condition_key": "lpg_gas",
+                            "transition_type": "opened",
+                            "severity": "warning",
+                            "fault_code": "GAS_WARNING",
+                            "summary": "Elevated gas burst #1",
+                            "rule_version": "edge-hysteresis-v1",
+                            "revision": 1,
+                            "occurred_at": (now - timedelta(minutes=10)).isoformat(),
+                            "evidence": {"estimated_ppm": 65.0},
+                        },
+                        {
+                            "transition_id": str(tr1_clear),
+                            "source_id": "lpg_1",
+                            "episode_id": str(ep1),
+                            "domain": "lpg",
+                            "condition_key": "lpg_gas",
+                            "transition_type": "cleared",
+                            "severity": "warning",
+                            "fault_code": "GAS_WARNING",
+                            "summary": "Elevated gas burst #1 cleared",
+                            "rule_version": "edge-hysteresis-v1",
+                            "revision": 2,
+                            "occurred_at": (now - timedelta(minutes=8)).isoformat(),
+                            "evidence": {"estimated_ppm": 8.0},
+                        },
+                    ],
+                },
+            )
+            assert r1.status_code == 200
+            assert len(db.incidents) == 1
+            first_inc = next(iter(db.incidents.values()))
+            assert first_inc["edge_condition_state"] == "cleared"
+            assert first_inc["workflow_state"] == "open"
+
+            # Burst 2 opens with a new episode_id while Burst 1 is still unresolved
+            r2 = client.post(
+                "/edge/incidents",
+                json={
+                    "gateway_id": str(GW_ID),
+                    "transitions": [
+                        {
+                            "transition_id": str(tr2_open),
+                            "source_id": "lpg_1",
+                            "episode_id": str(ep2),
+                            "domain": "lpg",
+                            "condition_key": "lpg_gas",
+                            "transition_type": "opened",
+                            "severity": "warning",
+                            "fault_code": "GAS_WARNING",
+                            "summary": "Elevated gas burst #2",
+                            "rule_version": "edge-hysteresis-v1",
+                            "revision": 1,
+                            "occurred_at": (now - timedelta(minutes=1)).isoformat(),
+                            "evidence": {"estimated_ppm": 72.0},
+                        }
+                    ],
+                },
+            )
+            assert r2.status_code == 200
+            assert r2.json()["accepted_ids"] == [str(tr2_open)]
+
+            lpg_incidents = [i for i in db.incidents.values() if i["condition_key"] == "lpg_gas"]
+            assert len(lpg_incidents) == 2
+            by_ep = {i["edge_episode_id"]: i for i in lpg_incidents}
+            assert by_ep[ep1]["edge_condition_state"] == "cleared"
+            assert by_ep[ep1]["workflow_state"] == "open"
+            assert by_ep[ep1]["summary"] == "Elevated gas burst #1"
+            assert by_ep[ep2]["edge_condition_state"] == "active"
+            assert by_ep[ep2]["workflow_state"] == "open"
+            assert by_ep[ep2]["summary"] == "Elevated gas burst #2"
+    finally:
+        main.app.dependency_overrides.clear()
+
+
+def test_authorize_scope_uses_real_resolve_branch_scope_three_tuple(monkeypatch):
+    from unittest.mock import MagicMock
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        {"id": BRANCH_ID, "name": "Subang Jaya Test Branch", "maintenance_schedules": []}
+    ]
+    monkeypatch.setattr(
+        incidents,
+        "_membership",
+        lambda _conn, _uid: {
+            "organization_id": ORG_ID,
+            "role": "owner",
+            "state": "active",
+            "active": True,
+        },
+    )
+
+    member, branch_ids, domains, branch_names = incidents._authorize_scope(
+        conn, OWNER_ID, requested_branch_id=BRANCH_ID
+    )
+    assert member["role"] == "owner"
+    assert branch_ids == [BRANCH_ID]
+    assert domains == ["machine", "lpg"]
+    assert branch_names == {BRANCH_ID: "Subang Jaya Test Branch"}
+
 
