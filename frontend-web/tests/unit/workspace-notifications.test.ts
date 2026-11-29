@@ -295,7 +295,7 @@ describe("WorkspaceShell header notification placement", () => {
     expect(html).not.toContain("bg-navy/95 backdrop-blur-md\"><div className=\"mx-auto flex min-h-16");
     expect(html).toContain("hidden border-t border-line bg-canvas md:block");
     expect(html).not.toContain("fixed inset-x-0 bottom-0");
-    expect(html).toContain("/spinsense.svg");
+    expect(html).toContain("/branding/spinsense.svg");
     expect(html).not.toContain("lucide-washing-machine");
     expect(html).toContain("© 2026 SpinSense");
   });
@@ -326,13 +326,16 @@ describe("WorkspaceShell header notification placement", () => {
 });
 
 describe("PWA manifest, push-only service worker, and PushNotificationToggle", () => {
-  it("exports SpinSense manifest pointing to /branches and static PNG icons", () => {
+  it("exports SpinSense Operator manifest pointing to /branches and PWA_LOGO icons", () => {
     const data = manifest();
+    expect(data.name).toBe("SpinSense Operator");
+    expect(data.short_name).toBe("SpinSense Operator");
     expect(data.start_url).toBe("/branches");
     expect(data.display).toBe("standalone");
     expect(data.background_color).toBe("#171719");
     expect(data.theme_color).toBe("#14243a");
-    expect(data.icons?.map((icon) => icon.sizes)).toEqual(["192x192", "512x512"]);
+    expect(data.icons?.map((icon) => icon.sizes)).toEqual(["192x192", "512x512", "any"]);
+    expect(data.icons?.some((icon) => icon.src === "/branding/PWA_LOGO.svg")).toBe(true);
   });
 
   it("keeps public/sw.js strictly push-only without fetch/API caching", () => {

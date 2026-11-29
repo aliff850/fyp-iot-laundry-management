@@ -44,8 +44,8 @@ self.addEventListener("push", (event) => {
 
   const options = {
     body,
-    icon: "/icon-192x192.png",
-    badge: "/icon-192x192.png",
+    icon: "/branding/icon-192x192.png",
+    badge: "/branding/icon-192x192.png",
     tag,
     renotify: true,
     data: { url },

@@ -52,7 +52,7 @@ export function WorkspaceShell({
   const activeId = isBranches ? "branches" : isPersonnel ? "personnel" : isAccount ? "account" : "";
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas font-sans text-sm leading-normal text-ink scheme-dark">
+    <div className="flex min-h-screen flex-col font-sans text-sm leading-normal text-ink scheme-dark">
       <a
         href="#main-content"
         className="sr-only rounded-md bg-ink p-3 text-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50"
@@ -65,11 +65,11 @@ export function WorkspaceShell({
           <div className="flex min-w-0 items-center gap-6 md:gap-8">
             <Link
               href="/branches"
-              aria-label="SpinSense Branches"
+              aria-label="SpinSense Operator Branches"
               className="inline-flex shrink-0 items-center gap-3 text-lg font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
             >
               <Image
-                src="/spinsense.svg"
+                src="/branding/spinsense.svg"
                 alt=""
                 width={28}
                 height={28}
@@ -77,7 +77,7 @@ export function WorkspaceShell({
                 aria-hidden="true"
                 className="size-7 shrink-0 rounded-full"
               />
-              <span>SpinSense</span>
+              <span>SpinSense Operator</span>
             </Link>
 
             <WorkspaceNav

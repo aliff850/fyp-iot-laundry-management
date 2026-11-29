@@ -12,7 +12,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <div className="mx-auto flex min-h-18 w-full max-w-360 items-center justify-between gap-4 px-4 md:px-6 xl:px-10">
           <Link href="/" aria-label="SpinSense home" className="inline-flex min-h-11 items-center gap-2.5 rounded-sm text-base font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
             <Image
-              src="/spinsense.svg"
+              src="/branding/spinsense.svg"
               alt=""
               width={24}
               height={24}

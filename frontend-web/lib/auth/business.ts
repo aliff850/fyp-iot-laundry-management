@@ -22,7 +22,7 @@ export type JoinRequest = { id: string; user_id: string; state: string; full_nam
 export type WeekdayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 export type WeeklyHoursInterval = { open: string; close: string };
 export type WeeklyHoursSchedule = Record<WeekdayKey, WeeklyHoursInterval[]>;
-export type WorkspaceBranch = { id: string; name: string; address: string; city: string; region: string; postal_code: string; contact_phone: string; opening_hours: string; latitude: number | null; longitude: number | null; service_status: "open" | "closed"; is_published?: boolean; weekly_hours?: WeeklyHoursSchedule | null; primary_manager_user_id: string; primary_manager_name?: string | null; created_at: string };
+export type WorkspaceBranch = { id: string; name: string; address: string; city: string; region: string; postal_code: string; contact_phone: string; opening_hours: string; latitude: number | null; longitude: number | null; service_status: "open" | "closed"; is_published?: boolean; weekly_hours?: WeeklyHoursSchedule | null; primary_manager_user_id: string; primary_manager_name?: string | null; washer_count?: number; dryer_count?: number; created_at: string };
 export type ManagerOption = { user_id: string; full_name: string; role: "owner" | "branch_manager" | null };
 export type OrganizationPersonnel = { user_id: string; full_name: string; phone: string; role: "owner" | "branch_manager" | "machine_maintenance" | "lpg_maintenance" | null; state: "active" | "approved_unassigned"; created_at: string; assigned_branches: string[]; assigned_branch_ids?: string[]; is_primary_manager?: boolean };
 export type BranchDirectory = { branches: WorkspaceBranch[]; summary: { branch_count: number; personnel_count: number; pending_request_count: number } | null };
@@ -241,6 +241,8 @@ function validBranch(value: unknown): value is WorkspaceBranch {
   return ["id", "name", "address", "city", "region", "postal_code", "contact_phone", "opening_hours", "primary_manager_user_id", "created_at"].every(key => typeof b[key] === "string") &&
     (b.latitude === null || typeof b.latitude === "number") && (b.longitude === null || typeof b.longitude === "number") &&
     (b.primary_manager_name === undefined || b.primary_manager_name === null || typeof b.primary_manager_name === "string") &&
+    (b.washer_count === undefined || (Number.isSafeInteger(b.washer_count) && (b.washer_count as number) >= 0)) &&
+    (b.dryer_count === undefined || (Number.isSafeInteger(b.dryer_count) && (b.dryer_count as number) >= 0)) &&
     (b.service_status === "open" || b.service_status === "closed");
 }
 

@@ -52,7 +52,7 @@ For frontend work, read [frontend-web/AGENTS.md](frontend-web/AGENTS.md) and the
 
 Run commands in the indicated directory. Commands describe available entry points; they are not evidence that a check passed. Do not install, upgrade, deploy or upload firmware merely to validate documentation.
 
-**HYPER-STRICT MANDATORY RULE — Complete Process & Port Teardown:** After performing ANY changes, verification, test runs, or commands, you MUST immediately stop and kill ALL background tasks, development servers, and spawned child processes for this repository before concluding the turn. This includes Next.js (`node.exe`), FastAPI/Uvicorn (`python.exe` parent processes and all multiprocessing workers such as `spawn_main`), Playwright, Vite, and test helpers. On Windows, stopping parent processes alone frequently leaves spawned Python multiprocessing children (`spawn_main`) orphan-holding port 8000; you MUST inspect the entire process tree and terminate all associated child workers. Never leave ports 8000 or 3000 occupied. Always explicitly verify using `netstat -ano | findstr 8000` and `netstat -ano | findstr 3000` that no listeners or orphaned sockets remain. If any process or listener remains, you are NOT done.
+**HYPER-STRICT MANDATORY RULE — Agent-Started Process & Port Teardown:** After performing ANY changes, verification, test runs, or commands, you MUST immediately stop and kill ALL background tasks, development servers, and spawned child processes **that were started by the agent** before concluding the turn. This includes agent-launched Next.js (`node.exe`), FastAPI/Uvicorn (`python.exe` parent processes and all multiprocessing workers such as `spawn_main`), Playwright, Vite, and test helpers. On Windows, stopping an agent-launched parent process alone frequently leaves spawned Python multiprocessing children (`spawn_main`) orphan-holding port 8000; inspect the process tree of anything you started and terminate all associated child workers. **Do NOT kill pre-existing processes on ports 8000 or 3000 that were started by the user** — leave user-started servers running. Check `netstat -ano | findstr 8000` and `netstat -ano | findstr 3000` (and `manage_task`) to verify that zero agent-started listeners or orphaned child sockets remain. If any agent-started process or listener remains, you are NOT done.
 
 | Working directory | Command | Purpose / limit |
 |---|---|---|
@@ -150,7 +150,7 @@ Proceed autonomously with reversible implementation choices inside approved scop
 - Set a measured cylinder weight to a nominal full capacity, mute branch-wide alarms during a tank swap, or treat stale/invalid data as proof of clearance.
 - Commit secrets or generated build output; hand-edit lockfiles; overwrite user work; reset the tree to resolve unrelated changes.
 - Skip/delete meaningful failing tests, weaken thresholds, or add suppressions to manufacture a passing result. Explain genuine pre-existing failures and fix task-related defects.
-- Leave background processes, dev servers, or orphaned child workers (e.g. Uvicorn multiprocessing `spawn_main` holding port 8000 or Next.js holding port 3000) running after executing tasks or modifying code. Always verify port release.
+- Leave agent-started background processes, dev servers, or orphaned child workers (e.g. Uvicorn multiprocessing `spawn_main` holding port 8000 or Next.js holding port 3000) running after executing tasks or modifying code — and never kill pre-existing user-started processes on ports 8000 or 3000.
 
 ## Verification and handoff
 

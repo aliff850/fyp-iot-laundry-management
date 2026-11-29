@@ -3,7 +3,7 @@ export default function BranchRouteLoading() {
     <div
       role="status"
       aria-label="Loading branch workspace"
-      className="flex min-h-screen flex-col bg-canvas font-sans text-sm leading-normal text-ink scheme-dark"
+      className="flex min-h-screen flex-col font-sans text-sm leading-normal text-ink scheme-dark"
     >
       <header className="fixed inset-x-0 top-0 z-30 border-b border-line bg-navy">
         <div className="mx-auto flex min-h-16 w-full max-w-360 items-center justify-between gap-4 px-4 md:min-h-19 md:px-6 xl:px-10">

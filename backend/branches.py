@@ -124,6 +124,8 @@ def _branch(row):
         "weekly_hours": row.get("weekly_hours"),
         "primary_manager_user_id": str(row["primary_manager_user_id"]),
         "primary_manager_name": manager_name.strip() or None if isinstance(manager_name, str) else None,
+        "washer_count": int(row.get("washer_count") or 0),
+        "dryer_count": int(row.get("dryer_count") or 0),
         "created_at": row["created_at"],
     }
 
@@ -139,7 +141,13 @@ def list_branches(user=Depends(_user)):
             raise HTTPException(403, "Branch access is unavailable")
         if owner:
             rows = conn.execute(
-                """select b.*, p.full_name as primary_manager_name
+                """select b.*, p.full_name as primary_manager_name,
+                          (select count(*) from public.devices d
+                            where d.branch_id = b.id and d.organization_id = b.organization_id
+                              and d.status = 'active' and d.device_type in ('washer', 'washer_dryer')) as washer_count,
+                          (select count(*) from public.devices d
+                            where d.branch_id = b.id and d.organization_id = b.organization_id
+                              and d.status = 'active' and d.device_type = 'dryer') as dryer_count
                    from public.branches b
                    left join public.profiles p on p.user_id = b.primary_manager_user_id
                    where b.organization_id=%s order by b.name, b.id""",
@@ -157,7 +165,13 @@ def list_branches(user=Depends(_user)):
                        "pending_request_count": counts["pending_request_count"]}
         else:
             rows = conn.execute(
-                """select b.*, p.full_name as primary_manager_name
+                """select b.*, p.full_name as primary_manager_name,
+                          (select count(*) from public.devices d
+                            where d.branch_id = b.id and d.organization_id = b.organization_id
+                              and d.status = 'active' and d.device_type in ('washer', 'washer_dryer')) as washer_count,
+                          (select count(*) from public.devices d
+                            where d.branch_id = b.id and d.organization_id = b.organization_id
+                              and d.status = 'active' and d.device_type = 'dryer') as dryer_count
                    from public.branches b
                    join public.branch_assignments a
                      on a.branch_id=b.id and a.organization_id=b.organization_id
