@@ -1,25 +1,7 @@
-import { Activity, ArrowRight, Flame, ShieldAlert } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { PublicShell } from "@/components/auth/AuthShell";
 import { LandingBackdrop } from "@/components/auth/LandingBackdrop";
 import { LinkButton } from "@/components/ui";
-
-const PILLARS = [
-  {
-    icon: Activity,
-    title: "Machine fleet",
-    description: "Live cycle state, remote maintenance, and fault visibility across washers and dryers.",
-  },
-  {
-    icon: Flame,
-    title: "LPG continuity",
-    description: "Continuous tank mass telemetry, calibrated gas safety thresholds, and cylinder swap logs.",
-  },
-  {
-    icon: ShieldAlert,
-    title: "Incident response",
-    description: "Branch-isolated alert triage, customer reports, and auditable technician service records.",
-  },
-] as const;
 
 export default function LandingPage() {
   return (
@@ -61,27 +43,6 @@ export default function LandingPage() {
             </LinkButton>
           </div>
         </div>
-
-        <section
-          aria-label="Platform capabilities"
-          className="mx-auto mt-14 w-full max-w-4xl border-t border-white/15 pt-8 sm:mt-20"
-        >
-          <ul className="grid grid-cols-1 gap-6 text-left sm:grid-cols-3 sm:gap-8">
-            {PILLARS.map(({ icon: Icon, title, description }) => (
-              <li key={title} className="min-w-0 space-y-2">
-                <div className="flex items-center gap-2.5">
-                  <Icon className="size-4 shrink-0 text-accent" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold tracking-tight text-ink">
-                    {title}
-                  </h2>
-                </div>
-                <p className="text-xs leading-relaxed text-muted sm:text-sm">
-                  {description}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
       </main>
     </PublicShell>
   );

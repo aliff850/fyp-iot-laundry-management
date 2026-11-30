@@ -79,6 +79,10 @@ describe("PersonnelSelectionDropdown component", () => {
     expect(text).toContain("Washer and dryer diagnostics");
     expect(text).toContain('role="radio"');
     expect(text).toContain('aria-checked="true"');
+    expect(raw).toContain("min-h-11");
+    expect(raw).toContain("text-left");
+    expect(raw).toContain("bg-navy");
+    expect(raw).not.toContain("bg-ink text-surface");
   });
 
   it("renders closed trigger button in checkbox mode with single branch label", () => {

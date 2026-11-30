@@ -120,8 +120,8 @@ function BranchTag({
       <span
         className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs leading-tight ${
           isCurrent
-            ? "border-accent/40 bg-accent/15 font-semibold text-accent"
-            : "border-control/40 bg-navy/70 font-medium text-ink"
+            ? "border-accent/40 bg-accent/15 font-semibold text-ink"
+            : "border-rule bg-raised font-medium text-muted"
         }`}
       >
         <Building2 className="size-3 shrink-0" aria-hidden="true" />
@@ -475,7 +475,7 @@ export function NotificationCenter({
             <span
               id="notificationsBadge"
               className={`absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold leading-none tabular-nums ${
-                hasCriticalUnread ? "bg-negative text-ink" : "bg-accent text-surface"
+                hasCriticalUnread ? "bg-negative text-canvas" : "bg-ink text-navy"
               }`}
             >
               {unreadCount > 99 ? "99+" : unreadCount}
@@ -524,8 +524,8 @@ export function NotificationCenter({
                       <Link
                         href={notificationHref(item)}
                         onClick={() => setIsDropdownOpen(false)}
-                        className={`block px-4 py-3 transition-colors hover:bg-raised/40 focus-visible:outline-2 focus-visible:outline-accent ${
-                          isCurrentBranch ? "border-l-2 border-l-accent bg-navy/25" : ""
+                        className={`block px-4 py-3 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent ${
+                          isCurrentBranch ? "bg-raised/25" : ""
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -535,7 +535,7 @@ export function NotificationCenter({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <span className="truncate text-xs font-semibold text-ink">
+                                <span className="truncate text-sm font-semibold leading-snug text-ink">
                                   {item.title}
                                 </span>
                                 <span
@@ -548,7 +548,7 @@ export function NotificationCenter({
                                 {formatNotificationTimestamp(item.occurred_at)}
                               </span>
                             </div>
-                            <p className="mt-1 break-words text-xs text-muted">
+                            <p className="mt-1 break-words text-xs leading-normal text-muted">
                               {detailText}
                             </p>
                             <BranchTag
@@ -589,7 +589,7 @@ export function NotificationCenter({
             }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-3 sm:p-4"
           >
-          <div className="flex h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface text-ink shadow-2xl sm:h-11/12 sm:w-11/12">
+          <div className="flex h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-2xl sm:h-11/12 sm:w-11/12">
             <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
@@ -597,12 +597,15 @@ export function NotificationCenter({
                 </div>
                 <h2
                   id="allNotificationsTitle"
-                  className="truncate text-base font-semibold text-ink sm:text-lg"
+                  className="truncate text-base font-semibold leading-snug text-ink"
                 >
                   Notifications
                 </h2>
               </div>
-              <Button variant="subtle" className="shrink-0"
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0"
                 aria-label="Close notifications modal"
                 onClick={closeModal}
               >
@@ -635,8 +638,8 @@ export function NotificationCenter({
                       }}
                       className={
                         active
-                          ? "inline-flex min-h-11 items-center justify-center rounded-lg border border-control bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                          : "inline-flex min-h-11 items-center justify-center rounded-lg border border-line bg-raised/40 px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                          ? "inline-flex min-h-11 items-center justify-center rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                          : "inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                       }
                     >
                       {`${label} (${count})`}
@@ -655,7 +658,6 @@ export function NotificationCenter({
                       setModalPage(1);
                       if (modalListRef.current) modalListRef.current.scrollTop = 0;
                     }}
-                    className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <option value="all">All permitted branches</option>
                     {branches.map((branch) => (
@@ -695,8 +697,8 @@ export function NotificationCenter({
                         <Link
                           href={notificationHref(item)}
                           onClick={() => setIsModalOpen(false)}
-                          className={`block px-4 py-3.5 transition-colors hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
-                            isCurrentBranch ? "border-l-2 border-l-accent bg-navy/25" : ""
+                          className={`block px-4 py-3.5 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
+                            isCurrentBranch ? "bg-raised/25" : ""
                           }`}
                         >
                           <div className="flex items-start gap-3">
@@ -706,7 +708,7 @@ export function NotificationCenter({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                  <span className="truncate text-xs font-semibold text-ink">
+                                  <span className="truncate text-sm font-semibold leading-snug text-ink">
                                     {item.title}
                                   </span>
                                   <span
@@ -722,15 +724,15 @@ export function NotificationCenter({
                                   {formatNotificationTimestamp(item.occurred_at)}
                                 </span>
                               </div>
-                              <p className="mt-1 break-words text-xs text-muted">
+                              <p className="mt-1 break-words text-sm leading-normal text-muted">
                                 {detailText}
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                                 <span
                                   className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs leading-tight ${
                                     isCurrentBranch
-                                      ? "border-accent/40 bg-accent/15 font-semibold text-accent"
-                                      : "border-control/40 bg-navy/70 font-medium text-ink"
+                                      ? "border-accent/40 bg-accent/15 font-semibold text-ink"
+                                      : "border-rule bg-raised font-medium text-muted"
                                   }`}
                                 >
                                   <Building2 className="size-3 shrink-0" aria-hidden="true" />
@@ -837,7 +839,10 @@ export function NotificationCenter({
                     {formatNotificationTimestamp(event.occurred_at)}
                   </p>
                 </Link>
-                <Button variant="subtle" className="shrink-0"
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0"
                   aria-label="Dismiss notification"
                   onClick={() => dismissToast(toastKey)}
                 >

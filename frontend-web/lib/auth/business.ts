@@ -1115,6 +1115,8 @@ export interface CustomerReportItem {
   source_kind: "simulated" | "customer_portal";
   reporter_name: string;
   reporter_contact: string;
+  reporter_contact_type?: "email" | "phone" | null;
+  can_notify_customer?: boolean;
   created_at: string;
   updated_at: string;
   investigation_notes: string | null;
@@ -1172,22 +1174,48 @@ export async function investigateCustomerReport(
   return { ok: true, value: { report: result.value.report, summary: result.value.summary } };
 }
 
+export interface CustomerNotificationResult {
+  attempted: boolean;
+  channel: "email" | "phone" | string | null;
+  status:
+    | "sent"
+    | "skipped_no_contact"
+    | "skipped_no_consent"
+    | "skipped_not_configured"
+    | "failed";
+  detail: string;
+}
+
 export async function resolveCustomerReport(
   branchId: string,
   reportId: string,
   action: "resolve" | "dismiss",
   reason: string
-): Promise<Result<{ report: CustomerReportItem; summary: CustomerReportsSummary }>> {
+): Promise<
+  Result<{
+    report: CustomerReportItem;
+    summary: CustomerReportsSummary;
+    customer_notification?: CustomerNotificationResult;
+  }>
+> {
   const result = await businessRequest<{
     report: CustomerReportItem;
     summary: CustomerReportsSummary;
+    customer_notification?: CustomerNotificationResult;
   }>(`/branches/${branchId}/customer-reports/${reportId}/resolve`, "POST", {
     action,
     reason,
   });
   if (!result.ok) return result;
   if (!result.value?.report || !result.value?.summary) return invalid();
-  return { ok: true, value: { report: result.value.report, summary: result.value.summary } };
+  return {
+    ok: true,
+    value: {
+      report: result.value.report,
+      summary: result.value.summary,
+      customer_notification: result.value.customer_notification,
+    },
+  };
 }
 
 export interface GatewayItem {
@@ -1312,10 +1340,17 @@ export interface OverviewGasNodeSeries {
   values: Array<number | null>;
 }
 
+export interface OverviewComplaintCategory {
+  category: string;
+  label: string;
+  count: number;
+}
+
 export interface OverviewComplaintsPoint {
   bucket: string;
   label: string;
   count: number | null;
+  by_category?: Record<string, number>;
 }
 
 export interface OverviewBranchBreakdown {
@@ -1409,6 +1444,10 @@ export interface BranchOverviewAnalytics {
     implemented: boolean;
     source: string;
     total: number | null;
+    active_count?: number;
+    resolved_count?: number;
+    dismissed_count?: number;
+    categories?: OverviewComplaintCategory[];
     series: OverviewComplaintsPoint[];
   };
 }

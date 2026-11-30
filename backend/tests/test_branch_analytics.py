@@ -318,6 +318,8 @@ def test_organization_analytics_queries_all_owner_branches(monkeypatch):
     res_telemetry.fetchall.return_value = []
     res_incidents = MagicMock()
     res_incidents.fetchall.return_value = []
+    res_reports = MagicMock()
+    res_reports.fetchall.return_value = []
 
     conn.execute.side_effect = [
         res_branches,
@@ -326,6 +328,7 @@ def test_organization_analytics_queries_all_owner_branches(monkeypatch):
         res_cycles,
         res_telemetry,
         res_incidents,
+        res_reports,
     ]
 
     @contextmanager
@@ -645,3 +648,78 @@ def test_all_time_period_aggregates_history_older_than_30_days():
     assert result["summary"]["estimated_revenue_myr"] == "12.00"
     assert result["revenue_series"][0]["bucket"] == "2026-09-15"
     assert result["revenue_series"][-1]["bucket"] == "2026-11-29"
+
+
+def test_aggregate_customer_complaints_counts_and_categories():
+    now_utc = datetime(2026, 11, 15, 6, 30, tzinfo=timezone.utc)  # 14:30 MYT
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="day",
+        machines=[],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        now_utc=now_utc,
+        customer_report_rows=[
+            {
+                "id": "r1",
+                "branch_id": str(BRANCH_A),
+                "category": "payment_qr",
+                "status": "received",
+                "created_at": datetime(2026, 11, 15, 1, 10, tzinfo=timezone.utc),  # 09:10 MYT
+            },
+            {
+                "id": "r2",
+                "branch_id": str(BRANCH_A),
+                "category": "wont_start",
+                "status": "investigating",
+                "created_at": datetime(2026, 11, 15, 1, 25, tzinfo=timezone.utc),  # 09:25 MYT
+            },
+            {
+                "id": "r3",
+                "branch_id": str(BRANCH_A),
+                "category": "payment_qr",
+                "status": "resolved",
+                "created_at": datetime(2026, 11, 15, 2, 5, tzinfo=timezone.utc),  # 10:05 MYT
+            },
+            {
+                "id": "r4",
+                "branch_id": str(BRANCH_A),
+                "category": "cleanliness",
+                "status": "dismissed",
+                "created_at": datetime(2026, 11, 15, 2, 40, tzinfo=timezone.utc),  # 10:40 MYT
+            },
+        ],
+    )
+
+    assert result["summary"]["complaints_total"] == 4
+    complaints = result["complaints"]
+    assert complaints["implemented"] is True
+    assert complaints["source"] == "customer_reports"
+    assert complaints["total"] == 4
+    assert complaints["active_count"] == 2
+    assert complaints["resolved_count"] == 1
+    assert complaints["dismissed_count"] == 1
+    assert [c["category"] for c in complaints["categories"]] == [
+        "payment_qr",
+        "wont_start",
+        "cleanliness",
+    ]
+    assert complaints["categories"][0] == {
+        "category": "payment_qr",
+        "label": "Payment / QR",
+        "count": 2,
+    }
+
+    by_bucket = {pt["bucket"]: pt for pt in complaints["series"]}
+    assert by_bucket["2026-11-15T09:00"]["count"] == 2
+    assert by_bucket["2026-11-15T09:00"]["by_category"] == {
+        "payment_qr": 1,
+        "wont_start": 1,
+    }
+    assert by_bucket["2026-11-15T10:00"]["count"] == 2
+    assert by_bucket["2026-11-15T10:00"]["by_category"] == {
+        "payment_qr": 1,
+        "cleanliness": 1,
+    }

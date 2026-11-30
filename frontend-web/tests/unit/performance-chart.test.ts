@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import Chart from "chart.js/auto";
 import {
   PerformanceChart,
+  buildComplaintsChartConfig,
   buildGasChartDatasets,
   formatIncidentDuration,
   selectRevenueSeriesValues,
@@ -119,12 +120,29 @@ function buildAnalytics(
       ],
     },
     complaints: {
-      implemented: false,
-      source: "deferred_customer_app",
-      total: null,
+      implemented: true,
+      source: "customer_reports",
+      total: 3,
+      active_count: 2,
+      resolved_count: 1,
+      dismissed_count: 0,
+      categories: [
+        { category: "payment_qr", label: "Payment / QR", count: 2 },
+        { category: "wont_start", label: "Won't Start", count: 1 },
+      ],
       series: [
-        { bucket: "2026-11-15T09:00", label: "09:00", count: null },
-        { bucket: "2026-11-15T10:00", label: "10:00", count: null },
+        {
+          bucket: "2026-11-15T09:00",
+          label: "09:00",
+          count: 2,
+          by_category: { payment_qr: 1, wont_start: 1 },
+        },
+        {
+          bucket: "2026-11-15T10:00",
+          label: "10:00",
+          count: 1,
+          by_category: { payment_qr: 1 },
+        },
       ],
     },
     ...overrides,
@@ -168,7 +186,10 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     expect(text).toContain("2 nodes (separate lines)");
     expect(text).not.toContain("2 nodes averaged");
     expect(text).toContain("Customer complaints");
-    expect(text).toContain("Customer complaints integration is not yet connected.");
+    expect(text).toContain("Total complaints");
+    expect(text).toContain("Active complaints");
+    expect(text).toContain("Resolved complaints");
+    expect(text).not.toContain("Customer complaints integration is not yet connected.");
   });
 
   it("renders breakdown rows for multiple machines and enforces clean typography constraints", () => {
@@ -565,5 +586,72 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     );
     expect(fallbackDatasets).toHaveLength(1);
     expect(fallbackDatasets[0].data).toEqual([18.4, null]);
+  });
+
+  it("buildComplaintsChartConfig creates a stacked-by-category bar + total line combo chart", () => {
+    const theme = {
+      surface: "#181a20",
+      ink: "#f2f3f5",
+      muted: "#b3b7c2",
+      faint: "#9297a6",
+      line: "#2a2e39",
+      rule: "#222630",
+      accent: "#38bdf8",
+      positive: "#68c9a3",
+      idle: "#89a8cf",
+      warning: "#e2b763",
+      negative: "#f28c9d",
+      control: "#8b90a0",
+      navySelected: "#233f62",
+      reducedMotion: false,
+    };
+
+    const analytics = buildAnalytics();
+    const config = buildComplaintsChartConfig(analytics.complaints, "hour", theme);
+    const datasets = config.data.datasets as Array<{
+      type?: string;
+      label?: string;
+      data: number[];
+      stack?: string;
+    }>;
+
+    // 2 category bar datasets + 1 total line overlay
+    expect(datasets).toHaveLength(3);
+    expect(datasets[0].type).toBe("bar");
+    expect(datasets[0].label).toBe("Payment / QR");
+    expect(datasets[0].data).toEqual([1, 1]);
+    expect(datasets[0].stack).toBe("complaints-by-category");
+
+    expect(datasets[1].type).toBe("bar");
+    expect(datasets[1].label).toBe("Won't Start");
+    expect(datasets[1].data).toEqual([1, 0]);
+    expect(datasets[1].stack).toBe("complaints-by-category");
+
+    expect(datasets[2].type).toBe("line");
+    expect(datasets[2].label).toBe("Total complaints");
+    expect(datasets[2].data).toEqual([2, 1]);
+
+    // Empty state rendering when total === 0
+    const emptyHtml = renderToString(
+      React.createElement(PerformanceChart, {
+        branchId: BRANCH_ID,
+        initialAnalytics: buildAnalytics({
+          complaints: {
+            implemented: true,
+            source: "customer_reports",
+            total: 0,
+            active_count: 0,
+            resolved_count: 0,
+            dismissed_count: 0,
+            categories: [],
+            series: [
+              { bucket: "2026-11-15T09:00", label: "09:00", count: 0, by_category: {} },
+            ],
+          },
+        }),
+      }),
+    );
+    const emptyText = emptyHtml.replace(/<!--.*?-->/g, "");
+    expect(emptyText).toContain("No customer complaints recorded in this timeframe.");
   });
 });

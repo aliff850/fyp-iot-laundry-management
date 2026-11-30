@@ -10,8 +10,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen flex-col">
       <a href="#main-content" className="sr-only rounded-lg bg-ink p-3 text-surface focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50">Skip to content</a>
       <header className="border-b border-line bg-navy">
-        <div className="mx-auto flex min-h-18 w-full max-w-360 items-center justify-between gap-4 px-4 md:px-6 xl:px-10">
-          <Link href="/" aria-label="SpinSense home" className="inline-flex min-h-11 items-center gap-2.5 rounded-sm text-base font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
+        <div className="mx-auto flex min-h-18 w-full max-w-360 items-center justify-center gap-4 px-4 md:px-6 xl:px-10">
+          <Link href="/" aria-label="SpinSense Operator home" className="inline-flex min-h-11 items-center gap-2.5 rounded-sm text-base font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
             <Image
               src="/branding/spinsense.svg"
               alt=""
@@ -21,15 +21,13 @@ export function PublicShell({ children }: { children: ReactNode }) {
               aria-hidden="true"
               className="size-6 shrink-0 rounded-full"
             />
-            SpinSense
+            SpinSense Operator
           </Link>
-          <span className="text-xs text-muted">Operator workspace</span>
         </div>
       </header>
       {children}
-      <footer className="mx-auto flex w-full max-w-360 items-center justify-between gap-4 px-4 py-5 text-xs text-faint md:px-6 xl:px-10">
-        <span>SpinSense</span>
-        <span>Laundry operations, connected.</span>
+      <footer className="mx-auto flex w-full max-w-360 items-center justify-center px-4 py-5 text-center text-xs text-faint md:px-6 xl:px-10">
+        <span>© 2026 SpinSense</span>
       </footer>
     </div>
   );

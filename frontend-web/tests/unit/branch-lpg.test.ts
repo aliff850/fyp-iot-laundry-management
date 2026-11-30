@@ -384,6 +384,9 @@ describe("Unified LPG ServiceAndIncidentModal modules & placement", () => {
     expect(swapText).not.toContain("MQ-6 Gas Calibration");
     expect(swapText).not.toContain("Tare Weight & Capacity");
     expect(swapText).not.toContain("Stay in maintenance");
+    expect(swapRaw).toContain("bg-navy");
+    expect(swapRaw).not.toContain("bg-ink text-surface");
+    expect(swapRaw).not.toContain("border-l-2");
 
     const incRaw = ReactDOMServer.renderToString(
       React.createElement(ServiceAndIncidentModal, {

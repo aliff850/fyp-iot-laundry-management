@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   investigateCustomerReport,
   resolveCustomerReport,
+  type CustomerNotificationResult,
   type CustomerReportItem,
   type CustomerReportsSummary,
 } from "@/lib/auth/business";
@@ -13,14 +14,13 @@ export type CustomerReportActionResponse = {
   message?: string;
   report?: CustomerReportItem;
   summary?: CustomerReportsSummary;
+  customer_notification?: CustomerNotificationResult;
 };
 
 export async function executeInvestigateReport(
   branchId: string,
   reportId: string,
-  notes: string,
-  assignedSpecialistRole?: "machine_maintenance" | "lpg_maintenance" | null,
-  linkedIncidentId?: string | null
+  notes: string
 ): Promise<CustomerReportActionResponse> {
   const trimmed = notes.trim();
   if (!trimmed) {
@@ -34,8 +34,8 @@ export async function executeInvestigateReport(
     branchId,
     reportId,
     trimmed,
-    assignedSpecialistRole ?? null,
-    { linkedIncidentId: linkedIncidentId ?? null }
+    null,
+    { linkedIncidentId: null }
   );
 
   if (!result.ok) {
@@ -47,9 +47,6 @@ export async function executeInvestigateReport(
 
   revalidatePath(`/branches/${branchId}/customer-reports`);
   revalidatePath(`/branches/${branchId}/overview`);
-  if (linkedIncidentId) {
-    revalidatePath(`/branches/${branchId}/incidents/${linkedIncidentId}`);
-  }
 
   return {
     success: true,
@@ -88,6 +85,7 @@ export async function executeResolveReport(
     success: true,
     report: result.value.report,
     summary: result.value.summary,
+    customer_notification: result.value.customer_notification,
   };
 }
 

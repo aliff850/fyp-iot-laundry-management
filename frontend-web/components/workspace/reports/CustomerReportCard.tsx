@@ -1,17 +1,16 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   Building2,
   Calendar,
+  Mail,
   MessageSquare,
   Phone,
   User,
   WashingMachine,
   Wind,
-  Wrench,
 } from "lucide-react";
 import type {
   CustomerReportItem,
@@ -19,6 +18,7 @@ import type {
 } from "@/lib/auth/business";
 import { formatMytShortDateTime } from "@/lib/formatDate";
 import { Button } from "@/components/ui";
+import { resolveReporterContactKind } from "@/components/workspace/reports/CustomerReportTriageModal";
 
 export interface CustomerReportCardProps {
   report: CustomerReportItem;
@@ -103,27 +103,6 @@ export function CustomerReportCard({
               />
               <span>{badge.label}</span>
             </span>
-            {report.assigned_specialist_role && (
-              <span className="inline-flex items-center gap-1 rounded-lg border border-rule bg-raised px-2 py-0.5 text-xs font-medium text-ink">
-                <Wrench className="size-3 text-accent" aria-hidden="true" />
-                <span className="capitalize">
-                  {report.assigned_specialist_role.replace("_", " ")}
-                </span>
-              </span>
-            )}
-            {report.linked_incident && (
-              <Link
-                href={`/branches/${report.branch_id}/incidents/${report.linked_incident.id}`}
-                className="inline-flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent tabular-nums transition-colors hover:border-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <span>
-                  Linked: {report.linked_incident.reference_code}
-                  {report.linked_incident.fault_code
-                    ? ` (${report.linked_incident.fault_code})`
-                    : ""}
-                </span>
-              </Link>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5 text-xs sm:text-xs text-muted shrink-0">
@@ -194,13 +173,25 @@ export function CustomerReportCard({
             <div className="flex items-center gap-1.5">
               <User className="size-3 text-faint" aria-hidden="true" />
               <span>Reporter:</span>
-              <span className="font-medium text-ink">{report.reporter_name}</span>
+              <span className="font-medium text-ink">
+                {report.reporter_name?.trim() || "Anonymous"}
+              </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Phone className="size-3 text-faint" aria-hidden="true" />
-              <span>Phone:</span>
-              <span className="font-medium text-ink tabular-nums">{report.reporter_contact}</span>
-            </div>
+            {resolveReporterContactKind(report) === "email" ? (
+              <div className="flex items-center gap-1.5">
+                <Mail className="size-3 text-faint" aria-hidden="true" />
+                <span>Email:</span>
+                <span className="font-medium text-ink">{report.reporter_contact}</span>
+              </div>
+            ) : resolveReporterContactKind(report) === "phone" ? (
+              <div className="flex items-center gap-1.5">
+                <Phone className="size-3 text-faint" aria-hidden="true" />
+                <span>Phone:</span>
+                <span className="font-medium text-ink tabular-nums">
+                  {report.reporter_contact}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div>

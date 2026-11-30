@@ -109,9 +109,13 @@ function emptyFallbackAnalytics(branchId: string, period: OverviewAnalyticsPerio
       node_series: [],
     },
     complaints: {
-      implemented: false,
-      source: "deferred_customer_app",
-      total: null,
+      implemented: true,
+      source: "customer_reports",
+      total: 0,
+      active_count: 0,
+      resolved_count: 0,
+      dismissed_count: 0,
+      categories: [],
       series: [],
     },
   };
@@ -187,6 +191,130 @@ export function buildGasChartDatasets(
       pointHoverRadius: 5,
     },
   ];
+}
+
+const DEFAULT_COMPLAINT_CATEGORY_LABELS: Record<string, string> = {
+  payment_qr: "Payment / QR",
+  wont_start: "Won't Start",
+  door_lock: "Door Lock",
+  stopped_or_faulted: "Stopped / Faulted",
+  wash_dry_result: "Wash / Dry Result",
+  cleanliness: "Cleanliness",
+  other: "Other",
+};
+
+export function buildComplaintsChartConfig(
+  complaints: BranchOverviewAnalytics["complaints"],
+  granularity: "hour" | "day",
+  theme: ResolvedTheme,
+): ChartConfiguration {
+  const series = complaints.series ?? [];
+  const categoryColors = [
+    theme.accent,
+    theme.warning,
+    theme.negative,
+    theme.positive,
+    theme.idle,
+    theme.control,
+    theme.ink,
+  ];
+
+  // Determine ordered categories to render as stacked bars
+  const categories =
+    complaints.categories && complaints.categories.length > 0
+      ? complaints.categories
+      : Array.from(
+          new Set(
+            series.flatMap((pt) => Object.keys(pt.by_category ?? {})),
+          ),
+        ).map((category) => ({
+          category,
+          label: DEFAULT_COMPLAINT_CATEGORY_LABELS[category] ?? category,
+          count: series.reduce(
+            (sum, pt) => sum + (pt.by_category?.[category] ?? 0),
+            0,
+          ),
+        }));
+
+  const barDatasets =
+    categories.length > 0
+      ? categories.map((cat, idx) => ({
+          type: "bar" as const,
+          label: cat.label,
+          data: series.map((pt) => pt.by_category?.[cat.category] ?? 0),
+          backgroundColor: categoryColors[idx % categoryColors.length],
+          borderRadius: 3,
+          stack: "complaints-by-category",
+          order: 2,
+        }))
+      : [
+          {
+            type: "bar" as const,
+            label: "Complaints",
+            data: series.map((pt) => pt.count ?? 0),
+            backgroundColor: theme.accent,
+            borderRadius: 3,
+            stack: "complaints-by-category",
+            order: 2,
+          },
+        ];
+
+  const totalLineDataset = {
+    type: "line" as const,
+    label: "Total complaints",
+    data: series.map((pt) => pt.count ?? 0),
+    borderColor: theme.ink,
+    backgroundColor: theme.ink,
+    borderWidth: 2,
+    fill: false,
+    tension: 0.25,
+    pointRadius: series.length > 24 ? 2 : 3,
+    pointHoverRadius: 5,
+    order: 1,
+  };
+
+  return {
+    type: "bar",
+    data: {
+      labels: series.map((pt) => pt.label),
+      datasets: [...barDatasets, totalLineDataset],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: {
+        legend: {
+          display: true,
+          labels: {
+            color: theme.muted,
+            boxWidth: 12,
+            boxHeight: 12,
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          title: {
+            display: true,
+            text: granularity === "hour" ? "Hourly MYT" : "Daily MYT",
+            color: theme.faint,
+          },
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
+          grid: { color: theme.rule },
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          suggestedMax: 3,
+          title: { display: true, text: "Complaints", color: theme.muted },
+          ticks: { color: theme.muted, precision: 0 },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
 }
 
 export function PerformanceChart({
@@ -514,45 +642,21 @@ export function PerformanceChart({
   }, [activeData.gas_series, activeData.granularity, viewingAllBranches]);
 
   const complaintsChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => {
-      const series = activeData.complaints.series;
-      return {
-        type: "bar",
-        data: {
-          labels: series.map((pt) => pt.label),
-          datasets: [
-            {
-              label: "Complaints",
-              data: series.map((pt) => pt.count),
-              backgroundColor: theme.control,
-              borderRadius: 3,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: theme.reducedMotion ? false : undefined,
-          plugins: {
-            legend: { display: false },
-          },
-          scales: {
-            x: {
-              ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
-              grid: { color: theme.rule },
-            },
-            y: {
-              beginAtZero: true,
-              suggestedMax: 5,
-              title: { display: true, text: "Reports", color: theme.muted },
-              ticks: { color: theme.muted, precision: 0 },
-              grid: { color: theme.rule },
-            },
-          },
-        },
-      };
-    };
-  }, [activeData.complaints.series]);
+    return (theme: ResolvedTheme): ChartConfiguration =>
+      buildComplaintsChartConfig(
+        activeData.complaints,
+        activeData.granularity,
+        theme,
+      );
+  }, [activeData.complaints, activeData.granularity]);
+
+  const complaintsTotal = activeData.complaints.total ?? 0;
+  const activeComplaintsCount = activeData.complaints.active_count ?? 0;
+  const resolvedComplaintsCount = activeData.complaints.resolved_count ?? 0;
+  const hasComplaintsActivity =
+    analytics !== null &&
+    complaintsTotal > 0 &&
+    activeData.complaints.series.length > 0;
 
   const hasLoadedData = analytics !== null;
   const incidentMetrics = activeData.incident_metrics ?? EMPTY_INCIDENT_METRICS;
@@ -1101,25 +1205,63 @@ export function PerformanceChart({
 
       {/* Section 5: Customer Complaints */}
       <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Customer complaints</h3>
           <span className="text-xs font-medium text-faint">
-            {activeData.complaints.implemented ? "Count" : "Deferred"}
+            {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
           </span>
         </div>
 
-        <div className="mt-4 h-56 w-full min-w-0">
-          <ChartCanvas
-            ariaLabel="Customer complaints bar chart"
-            buildConfig={complaintsChartConfig}
-          />
-        </div>
+        <dl
+          aria-label="Customer complaints summary"
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
+        >
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Total complaints</dt>
+            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
+              {hasLoadedData ? complaintsTotal : "—"}
+            </dd>
+          </div>
 
-        {!activeData.complaints.implemented && (
-          <p className="mt-3 text-xs text-muted">
-            Customer complaints integration is not yet connected.
-          </p>
-        )}
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Active complaints</dt>
+            <dd
+              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
+                hasLoadedData && activeComplaintsCount > 0
+                  ? "text-warning"
+                  : "text-ink"
+              }`}
+            >
+              {hasLoadedData ? activeComplaintsCount : "—"}
+            </dd>
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Resolved complaints</dt>
+            <dd
+              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
+                hasLoadedData && resolvedComplaintsCount > 0
+                  ? "text-positive"
+                  : "text-ink"
+              }`}
+            >
+              {hasLoadedData ? resolvedComplaintsCount : "—"}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="mt-4 h-64 w-full min-w-0">
+          {!hasComplaintsActivity ? (
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+              No customer complaints recorded in this timeframe.
+            </div>
+          ) : (
+            <ChartCanvas
+              ariaLabel="Customer complaints by category combo chart"
+              buildConfig={complaintsChartConfig}
+            />
+          )}
+        </div>
       </div>
     </section>
   );

@@ -213,6 +213,90 @@ def _aggregate_incident_metrics(
     }
 
 
+COMPLAINT_CATEGORIES: list[tuple[str, str]] = [
+    ("payment_qr", "Payment / QR"),
+    ("wont_start", "Won't Start"),
+    ("door_lock", "Door Lock"),
+    ("stopped_or_faulted", "Stopped / Faulted"),
+    ("wash_dry_result", "Wash / Dry Result"),
+    ("cleanliness", "Cleanliness"),
+    ("other", "Other"),
+]
+COMPLAINT_CATEGORY_LABELS: dict[str, str] = dict(COMPLAINT_CATEGORIES)
+
+
+def _aggregate_customer_complaints(
+    report_rows: list[dict[str, Any]],
+    *,
+    buckets: list[dict[str, str]],
+    granularity: str,
+    zone: ZoneInfo,
+) -> dict[str, Any]:
+    """Aggregate customer reports into total/active/resolved counts and per-bucket category counts."""
+    bucket_keys = {entry["bucket"] for entry in buckets}
+    bucket_totals: dict[str, int] = {entry["bucket"]: 0 for entry in buckets}
+    bucket_by_category: dict[str, dict[str, int]] = {entry["bucket"]: {} for entry in buckets}
+    category_totals: dict[str, int] = {}
+
+    total = 0
+    active_count = 0
+    resolved_count = 0
+    dismissed_count = 0
+
+    for row in report_rows:
+        created_dt = _as_utc_dt(row.get("created_at"))
+        if created_dt is None:
+            continue
+        bucket_key = _bucket_key_for_dt(created_dt, granularity, zone)
+        if bucket_key not in bucket_keys:
+            continue
+
+        total += 1
+        status = str(row.get("status") or "").strip().lower()
+        if status in ("received", "investigating"):
+            active_count += 1
+        elif status == "resolved":
+            resolved_count += 1
+        elif status == "dismissed":
+            dismissed_count += 1
+
+        raw_cat = str(row.get("category") or "other").strip().lower()
+        category = raw_cat if raw_cat in COMPLAINT_CATEGORY_LABELS else "other"
+
+        bucket_totals[bucket_key] += 1
+        bucket_by_category[bucket_key][category] = bucket_by_category[bucket_key].get(category, 0) + 1
+        category_totals[category] = category_totals.get(category, 0) + 1
+
+    categories_out: list[dict[str, Any]] = [
+        {
+            "category": cat_id,
+            "label": label,
+            "count": category_totals[cat_id],
+        }
+        for cat_id, label in COMPLAINT_CATEGORIES
+        if category_totals.get(cat_id, 0) > 0
+    ]
+
+    return {
+        "implemented": True,
+        "source": "customer_reports",
+        "total": total,
+        "active_count": active_count,
+        "resolved_count": resolved_count,
+        "dismissed_count": dismissed_count,
+        "categories": categories_out,
+        "series": [
+            {
+                "bucket": entry["bucket"],
+                "label": entry["label"],
+                "count": bucket_totals[entry["bucket"]],
+                "by_category": dict(bucket_by_category[entry["bucket"]]),
+            }
+            for entry in buckets
+        ],
+    }
+
+
 def _resolve_program_labels(
     machines: list[dict[str, Any]],
     program_ids: set[str],
@@ -326,6 +410,7 @@ def _earliest_local_date(
     telemetry_rows: list[dict[str, Any]],
     incident_rows: list[dict[str, Any]] | None,
     zone: ZoneInfo,
+    customer_report_rows: list[dict[str, Any]] | None = None,
 ) -> date | None:
     earliest: date | None = None
 
@@ -357,6 +442,10 @@ def _earliest_local_date(
         dt = _as_utc_dt(row.get("opened_at"))
         if dt is not None:
             consider(dt.astimezone(zone).date())
+    for row in customer_report_rows or []:
+        dt = _as_utc_dt(row.get("created_at"))
+        if dt is not None:
+            consider(dt.astimezone(zone).date())
 
     return earliest
 
@@ -373,10 +462,18 @@ def aggregate_branch_overview_analytics(
     branch_count: int | None = None,
     branches: list[dict[str, Any]] | None = None,
     incident_rows: list[dict[str, Any]] | None = None,
+    customer_report_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Aggregate machine metrics, branch/program breakdowns, reliability, hourly demand, revenue, and gas PPM."""
     earliest_date = (
-        _earliest_local_date(cycle_rows, daily_runtime_rows, telemetry_rows, incident_rows, MYT_ZONE)
+        _earliest_local_date(
+            cycle_rows,
+            daily_runtime_rows,
+            telemetry_rows,
+            incident_rows,
+            MYT_ZONE,
+            customer_report_rows=customer_report_rows,
+        )
         if period == "all"
         else None
     )
@@ -656,6 +753,12 @@ def aggregate_branch_overview_analytics(
         granularity=granularity,
         zone=zone,
     )
+    complaints_metrics = _aggregate_customer_complaints(
+        customer_report_rows or [],
+        buckets=buckets,
+        granularity=granularity,
+        zone=zone,
+    )
 
     response: dict[str, Any] = {
         "branch_id": str(branch_id),
@@ -672,7 +775,7 @@ def aggregate_branch_overview_analytics(
             "gas_node_count": len(calibrated_node_keys),
             "total_lpg_nodes": len(lpg_nodes),
             "gas_aggregation_mode": gas_mode,
-            "complaints_total": None,
+            "complaints_total": complaints_metrics["total"],
             "incidents_total": incident_metrics["total_incidents"],
         },
         "programs": programs_catalog,
@@ -690,15 +793,7 @@ def aggregate_branch_overview_analytics(
             "node_series": gas_node_series,
         },
         "incident_metrics": incident_metrics,
-        "complaints": {
-            "implemented": False,
-            "source": "deferred_customer_app",
-            "total": None,
-            "series": [
-                {"bucket": entry["bucket"], "label": entry["label"], "count": None}
-                for entry in buckets
-            ],
-        },
+        "complaints": complaints_metrics,
     }
     if branch_count is not None:
         response["branch_count"] = branch_count
@@ -730,6 +825,7 @@ def _fetch_analytics_for_branches(
             branch_count=branch_count,
             branches=branches,
             incident_rows=[],
+            customer_report_rows=[],
         )
 
     _granularity, start_utc, buckets, _zone = _analytics_time_buckets(period, now_utc=effective_now)
@@ -901,6 +997,28 @@ def _fetch_analytics_for_branches(
             (org_id, branch_ids, start_utc, effective_now),
         ).fetchall()
 
+    if period == "all":
+        customer_report_rows = conn.execute(
+            """select id, branch_id, category, status, created_at
+               from public.customer_reports
+               where organization_id = %s
+                 and branch_id = any(%s)
+                 and created_at <= %s
+               order by created_at, id""",
+            (org_id, branch_ids, effective_now),
+        ).fetchall()
+    else:
+        customer_report_rows = conn.execute(
+            """select id, branch_id, category, status, created_at
+               from public.customer_reports
+               where organization_id = %s
+                 and branch_id = any(%s)
+                 and created_at >= %s
+                 and created_at <= %s
+               order by created_at, id""",
+            (org_id, branch_ids, start_utc, effective_now),
+        ).fetchall()
+
     return aggregate_branch_overview_analytics(
         branch_id=branch_id_label,
         period=period,
@@ -913,6 +1031,7 @@ def _fetch_analytics_for_branches(
         branch_count=branch_count,
         branches=branches,
         incident_rows=[dict(i) for i in incident_rows],
+        customer_report_rows=[dict(r) for r in customer_report_rows],
     )
 
 

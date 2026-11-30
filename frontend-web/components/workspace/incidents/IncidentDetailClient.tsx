@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -14,7 +13,7 @@ import type { IncidentDetail } from "@/lib/auth/business";
 import { resolveIncidentAction } from "@/app/branches/[branchId]/incidents/[incidentId]/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { formatMytShortDateTime } from "@/lib/formatDate";
-import { Button, Textarea } from "@/components/ui";
+import { Button, LinkButton, Textarea } from "@/components/ui";
 
 interface IncidentDetailClientProps {
   branchId: string;
@@ -161,16 +160,19 @@ export function IncidentDetailClient({
       {/* Header: Back to Incidents on the left + Device Name, Incident Code & Severity only */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Link
+          <LinkButton
             href={`/branches/${branchId}/incidents`}
-            className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full shrink-0 items-center justify-center gap-2 rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            variant="subtle"
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
           >
             <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
             <span>Back to Incidents</span>
-          </Link>
+          </LinkButton>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            <h1 className="min-w-0 break-words text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl">
               {incident.asset_name}
             </h1>
             <span className="inline-flex shrink-0 items-center rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-muted">
@@ -207,11 +209,11 @@ export function IncidentDetailClient({
                       {incident.diagnosis.fault_code}
                     </span>
                   )}
-                  <h2 className="text-base font-semibold text-ink">
+                  <h2 className="text-base font-semibold leading-snug text-ink">
                     {incident.diagnosis.title}
                   </h2>
                 </div>
-                <p className="text-sm text-ink">{incident.diagnosis.plain_explanation}</p>
+                <p className="text-sm leading-normal text-ink">{incident.diagnosis.plain_explanation}</p>
               </div>
             </div>
 
@@ -245,7 +247,7 @@ export function IncidentDetailClient({
           </div>
 
           <div
-            className={`rounded-lg border px-3.5 py-2.5 text-xs text-ink ${
+            className={`rounded-lg border px-4 py-3 text-sm leading-normal text-ink ${
               incident.severity === "critical"
                 ? "border-negative/40 bg-negative/10"
                 : "border-warning/30 bg-warning/10"
@@ -261,25 +263,37 @@ export function IncidentDetailClient({
             {incident.diagnosis.safety_precautions}
           </div>
 
-          {incident.diagnosis.likely_causes.length > 0 && (
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold text-ink">Likely Causes</h3>
-              <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
-                {incident.diagnosis.likely_causes.map((cause) => (
-                  <li key={cause}>{cause}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {(incident.diagnosis.likely_causes.length > 0 ||
+            incident.diagnosis.troubleshooting_steps.length > 0) && (
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                incident.diagnosis.likely_causes.length > 0 &&
+                incident.diagnosis.troubleshooting_steps.length > 0
+                  ? "md:grid-cols-2"
+                  : ""
+              }`}
+            >
+              {incident.diagnosis.likely_causes.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-rule bg-raised/30 p-4">
+                  <h3 className="text-sm font-semibold leading-snug text-ink">Likely Causes</h3>
+                  <ul className="list-disc space-y-1.5 pl-4 text-sm leading-normal text-muted">
+                    {incident.diagnosis.likely_causes.map((cause) => (
+                      <li key={cause}>{cause}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          {incident.diagnosis.troubleshooting_steps.length > 0 && (
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold text-ink">Troubleshooting Steps</h3>
-              <ol className="list-decimal space-y-1 pl-4 text-xs text-ink">
-                {incident.diagnosis.troubleshooting_steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
+              {incident.diagnosis.troubleshooting_steps.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-rule bg-raised/30 p-4">
+                  <h3 className="text-sm font-semibold leading-snug text-ink">Troubleshooting Steps</h3>
+                  <ol className="list-decimal space-y-1.5 pl-4 text-sm leading-normal text-ink">
+                    {incident.diagnosis.troubleshooting_steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -288,15 +302,18 @@ export function IncidentDetailClient({
       {/* Incident Response Section */}
       <section className="space-y-4 rounded-xl border border-line bg-surface p-5 md:p-6">
         <div className="flex flex-col gap-3 border-b border-rule pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-base font-semibold text-ink">Incident Response</h2>
+          <h2 className="text-base font-semibold leading-snug text-ink">Incident Response</h2>
 
-          <Link
+          <LinkButton
             href={inspectHref}
-            className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            variant={incident.domain === "machine" && !isResolved ? "primary" : "secondary"}
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
           >
             <span>{incident.domain === "machine" ? "Go to Machines" : "Inspect Device"}</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-          </Link>
+          </LinkButton>
         </div>
 
         {isResolved ? (
@@ -322,14 +339,14 @@ export function IncidentDetailClient({
               </span>
             </div>
             {incident.resolution_note && (
-              <p className="whitespace-pre-wrap break-words border-t border-positive/20 pt-2.5 text-sm text-ink">
+              <p className="whitespace-pre-wrap break-words border-t border-positive/20 pt-2.5 text-sm leading-normal text-ink">
                 {incident.resolution_note}
               </p>
             )}
           </div>
         ) : incident.domain === "machine" ? (
-          <div className="rounded-lg border border-rule bg-raised/40 p-4 text-xs leading-relaxed text-muted sm:text-sm">
-            <p className="text-ink">
+          <div className="rounded-lg border border-rule bg-raised/40 p-4 text-sm leading-relaxed text-ink">
+            <p>
               Machine breakdowns are serviced directly from the Machines workspace. Open this unit via{" "}
               <span className="font-semibold">Go to Machines</span>, put it under maintenance, perform the repair, and click{" "}
               <span className="font-semibold">Complete Service &amp; Return Online</span> — this incident closes automatically once the machine returns to Idle.
@@ -340,7 +357,7 @@ export function IncidentDetailClient({
             {isEdgeActive && (
               <div
                 role="alert"
-                className={`rounded-lg border p-3.5 text-xs ${
+                className={`rounded-lg border p-4 text-sm leading-relaxed ${
                   isLpgGasHazard
                     ? "border-negative/50 bg-negative/10 text-ink"
                     : "border-warning/40 bg-warning/10 text-warning"
@@ -364,19 +381,15 @@ export function IncidentDetailClient({
               </div>
             )}
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-muted">
-                Technician observation
-              </span>
-              <Textarea
-                rows={4}
-                required
-                minLength={3}
-                value={observation}
-                onChange={(e) => setObservation(e.target.value)}
-                placeholder="Enter inspection remarks or corrective observations regarding this incident..."
-              />
-            </label>
+            <Textarea
+              aria-label="Technician observation"
+              rows={4}
+              required
+              minLength={3}
+              value={observation}
+              onChange={(e) => setObservation(e.target.value)}
+              placeholder="Enter technician observation or inspection remarks regarding this incident..."
+            />
 
             <div className="flex flex-col sm:flex-row sm:justify-end">
               <Button variant="primary" size="sm" fullWidthOnMobile

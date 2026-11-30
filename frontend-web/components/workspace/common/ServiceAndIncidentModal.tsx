@@ -63,15 +63,6 @@ export interface ServiceAndIncidentModalProps {
   onCompleted?: () => Promise<void> | void;
 }
 
-const INPUT_CLASS =
-  "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-
-const PRIMARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
-
-const SECONDARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto";
-
 const QUICK_CODES_MACHINE = ["PREVENTIVE", "INSPECTION", "CLEANING", "E01", "E02", "E03", "E04", "E05"];
 const QUICK_CODES_LPG = [
   "TANK_SWAP",
@@ -609,8 +600,13 @@ export function ServiceAndIncidentModal({
           event.preventDefault();
         }
       }}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !busy) {
+          onClose();
+        }
+      }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-2xl flex-col overflow-hidden rounded-xl border border-control bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
     >
       <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4 sm:px-6">
         <div className="min-w-0 space-y-1">
@@ -622,15 +618,15 @@ export function ServiceAndIncidentModal({
           </div>
           <dl className="grid grid-cols-1 gap-x-5 gap-y-1 pt-1 text-xs sm:grid-cols-3">
             <div className="min-w-0">
-              <dt className="text-faint">Asset</dt>
+              <dt className="text-faint opacity-75">Asset</dt>
               <dd className="truncate font-medium text-ink">{assetLabel}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-faint">Hardware ID</dt>
+              <dt className="text-faint opacity-75">Hardware ID</dt>
               <dd className="truncate font-mono text-muted">{sourceId}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-faint">Current state</dt>
+              <dt className="text-faint opacity-75">Current state</dt>
               <dd className="font-semibold text-warning">
                 {maintenanceActive ? "MAINTENANCE" : assetStatus}
               </dd>
@@ -638,7 +634,9 @@ export function ServiceAndIncidentModal({
           </dl>
         </div>
 
-        <Button variant="secondary" size="icon"
+        <Button
+          variant="ghost"
+          size="icon"
           disabled={busy}
           onClick={onClose}
           aria-label="Close service modal"
@@ -682,20 +680,21 @@ export function ServiceAndIncidentModal({
             </div>
 
             {maintenanceActive ? (
-              <span className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-warning/40 bg-warning/15 px-3 py-2 text-xs font-semibold text-warning">
+              <span className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-warning/40 bg-warning/15 px-3.5 py-2 text-xs font-semibold text-warning">
                 <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                 <span>Maintenance Active</span>
               </span>
             ) : (
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="sm"
+                fullWidthOnMobile
                 disabled={busy || isMachineBlocked}
                 onClick={handleEnterMaintenance}
-                className={SECONDARY_BTN_CLASS}
               >
                 <Wrench className="size-4 shrink-0" aria-hidden="true" />
                 <span>{isCommandPending ? "Switching..." : "Put into maintenance mode"}</span>
-              </button>
+              </Button>
             )}
           </div>
 
@@ -745,8 +744,10 @@ export function ServiceAndIncidentModal({
 
           {domain === "lpg" && lpgOption === "swap_tank" && maintenanceActive && (
             <div
-              className={`rounded-xl border-l-2 bg-surface px-3.5 py-3 ${
-                stability?.stable ? "border-positive" : "border-warning"
+              className={`rounded-lg border px-3.5 py-3 ${
+                stability?.stable
+                  ? "border-positive/40 bg-positive/10"
+                  : "border-warning/40 bg-warning/10"
               }`}
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -764,18 +765,19 @@ export function ServiceAndIncidentModal({
                     {stability?.reason || "Checking last 3 valid load-cell readings…"}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  fullWidthOnMobile
                   disabled={loadingLpgStatus || busy}
                   onClick={() => void refreshLpgState()}
-                  className={SECONDARY_BTN_CLASS}
                 >
                   <RefreshCw
                     className={`size-3.5 shrink-0 ${loadingLpgStatus ? "animate-spin" : ""}`}
                     aria-hidden="true"
                   />
                   <span>Re-check scale</span>
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -828,7 +830,6 @@ export function ServiceAndIncidentModal({
                 onChange={(e) => setTechnicianName(e.target.value)}
                 placeholder="Technician or crew name"
                 maxLength={120}
-                className={INPUT_CLASS}
               />
             </label>
 
@@ -844,7 +845,6 @@ export function ServiceAndIncidentModal({
                 }}
                 placeholder={domain === "lpg" ? "TANK_SWAP or CALIBRATION" : "PREVENTIVE or E01"}
                 maxLength={64}
-                className={INPUT_CLASS}
               />
             </label>
           </div>
@@ -859,7 +859,7 @@ export function ServiceAndIncidentModal({
                   customCodeEditedRef.current = true;
                   setErrorCode(code);
                 }}
-                className={`min-h-11 rounded-lg border px-2.5 py-1 font-mono text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`min-h-11 rounded-full border px-3 py-1 font-mono text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
                   errorCode.trim().toUpperCase() === code
                     ? "border-accent bg-navy-selected text-ink"
                     : "border-rule bg-raised text-muted hover:border-control hover:text-ink"
@@ -900,23 +900,23 @@ export function ServiceAndIncidentModal({
       </div>
 
       <div className="flex flex-col-reverse gap-2.5 border-t border-rule bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-end sm:px-6">
-        <button
-          type="button"
+        <Button
+          variant="subtle"
+          fullWidthOnMobile
           disabled={busy}
           onClick={onClose}
-          className={SECONDARY_BTN_CLASS}
         >
           Close
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          fullWidthOnMobile
           disabled={busy || !maintenanceActive || isSwapBlockedByUnstableScale}
           onClick={() => void handleCompleteService()}
-          className={PRIMARY_BTN_CLASS}
         >
           {isSubmittingLog ? "Completing…" : "Complete service & return online"}
-        </button>
+        </Button>
       </div>
     </dialog>
   );

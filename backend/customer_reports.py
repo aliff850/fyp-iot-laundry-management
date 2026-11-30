@@ -39,6 +39,12 @@ def _project_report_row(
         "source_kind": "customer_portal" if row.get("source_kind") == "customer" else row.get("source_kind", "customer_portal"),
         "reporter_name": "" if redact_contact else (row.get("reporter_name") or ""),
         "reporter_contact": "" if redact_contact else (row.get("contact_value") or ""),
+        "reporter_contact_type": None if redact_contact else row.get("contact_type"),
+        "can_notify_customer": bool(
+            row.get("contact_consent")
+            and row.get("contact_type")
+            and row.get("contact_value")
+        ),
         "created_at": _utc_iso(row.get("created_at")),
         "updated_at": _utc_iso(row.get("updated_at")),
         "investigation_notes": row.get("investigation_notes"),
@@ -109,8 +115,9 @@ def list_branch_customer_reports(
     report_rows = conn.execute(
         """select cr.id, cr.reference_code, cr.branch_id, cr.source_id, cr.asset_name, cr.asset_type,
                   cr.category, cr.description, cr.status, cr.source_kind, cr.reporter_name,
-                  cr.contact_value, cr.investigation_notes, cr.assigned_specialist_role,
-                  cr.resolution_reason, cr.linked_incident_id, cr.created_at, cr.updated_at,
+                  cr.contact_type, cr.contact_value, cr.contact_consent, cr.investigation_notes,
+                  cr.assigned_specialist_role, cr.resolution_reason, cr.linked_incident_id,
+                  cr.created_at, cr.updated_at,
                   inc.reference_code as inc_reference_code,
                   inc.asset_name as inc_asset_name,
                   inc.fault_code as inc_fault_code,
@@ -202,7 +209,8 @@ def _resolve_target_report(conn: Any, organization_id: UUID, branch_id: UUID, re
 
     if parsed_uuid is not None:
         row = conn.execute(
-            """select id, reference_code, asset_name, asset_type, linked_incident_id
+            """select id, reference_code, asset_name, asset_type, linked_incident_id,
+                      reporter_name, contact_type, contact_value, contact_consent
                from public.customer_reports
                where organization_id = %s and branch_id = %s and id = %s
                for update""",
@@ -210,7 +218,8 @@ def _resolve_target_report(conn: Any, organization_id: UUID, branch_id: UUID, re
         ).fetchone()
     else:
         row = conn.execute(
-            """select id, reference_code, asset_name, asset_type, linked_incident_id
+            """select id, reference_code, asset_name, asset_type, linked_incident_id,
+                      reporter_name, contact_type, contact_value, contact_consent
                from public.customer_reports
                where organization_id = %s and branch_id = %s and reference_code = %s
                for update""",
@@ -379,9 +388,21 @@ def resolve_branch_report(
     reason: str,
     actor_user_id: str,
     actor_role: str,
+    notification_context_out: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     target = _resolve_target_report(conn, organization_id, branch_id, report_id)
     target_id = target["id"]
+    if notification_context_out is not None:
+        notification_context_out.update(
+            {
+                "reference_code": target.get("reference_code") or str(target_id),
+                "asset_name": target.get("asset_name") or "Machine",
+                "reporter_name": target.get("reporter_name"),
+                "contact_type": target.get("contact_type"),
+                "contact_value": target.get("contact_value"),
+                "contact_consent": bool(target.get("contact_consent")),
+            }
+        )
     new_status = "resolved" if action == "resolve" else "dismissed"
     conn.execute(
         """update public.customer_reports

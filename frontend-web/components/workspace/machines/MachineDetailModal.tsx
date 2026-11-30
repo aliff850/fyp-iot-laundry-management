@@ -1030,7 +1030,8 @@ export function MachineDetailModal({
                     aria-label={`Upload image for ${machine.label}`}
                   />
                   <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
-                    <Button variant="subtle" className="w-full"
+                    <button
+                      type="button"
                       disabled={imageBusy}
                       onClick={() => imageInputRef.current?.click()}
                       aria-label={
@@ -1038,6 +1039,7 @@ export function MachineDetailModal({
                           ? `Replace image for ${machine.label}`
                           : `Upload image for ${machine.label}`
                       }
+                      className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-56"
                     >
                       {displayedImageUrl ? (
                         <>
@@ -1045,7 +1047,7 @@ export function MachineDetailModal({
                           <img
                             src={displayedImageUrl}
                             alt={machine.label}
-                            className="size-full object-contain bg-canvas/60"
+                            className="h-full w-full object-contain"
                           />
                           <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-canvas/80 px-3 py-2 text-xs font-medium text-ink opacity-90 transition-opacity group-hover:opacity-100">
                             <Upload className="size-3.5 shrink-0" aria-hidden="true" />
@@ -1066,10 +1068,13 @@ export function MachineDetailModal({
                           </span>
                         </div>
                       )}
-                    </Button>
+                    </button>
 
                     {displayedImageUrl && (
-                      <Button variant="destructive-subtle" size="sm"
+                      <Button
+                        variant="destructive-subtle"
+                        size="sm"
+                        className="absolute right-2.5 top-2.5 z-10"
                         disabled={imageBusy}
                         onClick={handleRemoveMachineImage}
                         aria-label={`Remove image for ${machine.label}`}

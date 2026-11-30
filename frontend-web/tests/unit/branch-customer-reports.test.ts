@@ -159,9 +159,10 @@ describe("CustomerReportsView component", () => {
     expect(text).not.toContain("Simulated");
     expect(text).toContain("Review & Address");
 
-    // Specialist domain tag
+    // Specialist dispatch & incident linking removed
     expect(text).toContain("RPT-1039");
-    expect(text).toContain("machine maintenance");
+    expect(text).not.toContain("Flag specialist maintenance domain");
+    expect(text).not.toContain("Link to active incident");
 
     // Historical / Resolved ticket item
     expect(text).toContain("RPT-1038");
@@ -176,7 +177,7 @@ describe("CustomerReportsView component", () => {
 });
 
 describe("CustomerReportTriageModal component", () => {
-  it("renders investigation notes form, specialist domain selector, resolution reason input, and history for maintenance crew", () => {
+  it("renders investigation notes form, resolution reason input, and history without specialist dispatch or incident linking", () => {
     const raw = renderToString(
       React.createElement(CustomerReportTriageModal, {
         report: mockReportInvestigating,
@@ -195,6 +196,8 @@ describe("CustomerReportTriageModal component", () => {
     expect(text).toContain("Customer Complaint");
     expect(text).toContain("Reporter:");
     expect(text).toContain("Phone:");
+    expect(text).not.toContain("Flag specialist maintenance domain");
+    expect(text).not.toContain("Link to active incident");
     expect(text).not.toContain("CR-02");
     expect(text).not.toContain("CR-03");
     expect(text).toContain("1. Investigation & Maintenance Triage");
@@ -204,52 +207,37 @@ describe("CustomerReportTriageModal component", () => {
     expect(text).toContain("Dismiss Report");
     expect(text).toContain("Ticket Activity History");
     expect(text).toContain("Checked inlet water pressure");
+    expect(raw).toContain("bg-navy");
+    expect(raw).toContain("flex-col-reverse");
+    expect(raw).not.toContain("<label");
+    expect(raw).toContain('aria-label="Investigation notes"');
+    expect(raw).toContain('aria-label="Resolution or dismissal reason"');
     expect(raw).not.toContain("font-mono");
   });
 
-  it("renders linked active incident selector and deep-link badge without font-mono", () => {
-    const linkedReport: CustomerReportItem = {
-      ...mockReportInvestigating,
-      linked_incident_id: "inc-99",
-      linked_incident: {
-        id: "inc-99",
-        reference_code: "INC-9099",
-        asset_name: "Washer #01 (15kg)",
-        fault_code: "E01",
-        severity: "critical",
-        edge_condition_state: "active",
-        workflow_state: "open",
-      },
+  it("displays Email label (not Phone) for email contacts and shows customer notification notice when consented", () => {
+    const emailReport: CustomerReportItem = {
+      ...mockReportReceived,
+      reporter_contact: "customer@example.com",
+      reporter_contact_type: "email",
+      can_notify_customer: true,
     };
     const rawModal = renderToString(
       React.createElement(CustomerReportTriageModal, {
-        report: linkedReport,
+        report: emailReport,
         branchId: "b-01",
         userRole: "owner",
-        openIncidents: [
-          {
-            id: "inc-99",
-            reference_code: "INC-9099",
-            source_id: "washer-1",
-            asset_name: "Washer #01 (15kg)",
-            domain: "machine",
-            severity: "critical",
-            fault_code: "E01",
-            fault_name: "Water Inlet Failure",
-            edge_condition_state: "active",
-            workflow_state: "open",
-            summary: "Machine fault active: E01",
-            opened_at: "2026-11-23T09:00:00Z",
-          },
-        ],
         onClose: () => {},
         onReportUpdated: () => {},
       })
     );
     const cleanModal = rawModal.replace(/<!--.*?-->/g, "").replace(/&amp;/g, "&");
-    expect(cleanModal).toContain("Link to active incident");
-    expect(cleanModal).toContain("INC-9099 — Washer #01 (15kg) (E01)");
-    expect(cleanModal).toContain("Open linked incident INC-9099");
+    expect(cleanModal).toContain("Email:");
+    expect(cleanModal).toContain("customer@example.com");
+    expect(cleanModal).not.toContain("Phone:");
+    expect(cleanModal).toContain(
+      "Closing this ticket will send a SpinSense update to the customer."
+    );
     expect(rawModal).not.toContain("font-mono");
   });
 });
