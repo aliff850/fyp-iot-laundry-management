@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { ArrowRight, MapPin, Trash2, User, WashingMachine, Wind } from "lucide-react";
+import { ArrowRight, MapPin, Trash2, User } from "lucide-react";
 import type { WorkspaceBranch } from "@/lib/auth/business";
 import { Button } from "@/components/ui";
 
@@ -21,9 +21,6 @@ export function BranchDirectoryCard({
   onDelete,
   owner = false,
 }: BranchDirectoryCardProps) {
-  const washerCount = typeof branch.washer_count === "number" ? branch.washer_count : "—";
-  const dryerCount = typeof branch.dryer_count === "number" ? branch.dryer_count : "—";
-
   return (
     <article
       className={`rounded-lg border p-3.5 sm:p-4 transition-colors duration-150 motion-reduce:transition-none ${isSelected
@@ -88,29 +85,8 @@ export function BranchDirectoryCard({
         {branch.address}, {branch.city}, {branch.region} {branch.postal_code}
       </p>
 
-      {/* Structured Details: Equipment counts row and Branch Manager */}
+      {/* Structured Details: Branch Manager */}
       <dl className="mt-3.5 flex flex-col gap-2 border-t border-rule/70 pt-3">
-        {/* Row 1: Washers & Dryers */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-line bg-raised/40 px-3 py-2.5">
-            <dt className="truncate text-xs font-semibold tabular-nums text-ink sm:text-sm">
-              Washers ({washerCount})
-            </dt>
-            <dd className="shrink-0">
-              <WashingMachine className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-            </dd>
-          </div>
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-line bg-raised/40 px-3 py-2.5">
-            <dt className="truncate text-xs font-semibold tabular-nums text-ink sm:text-sm">
-              Dryers ({dryerCount})
-            </dt>
-            <dd className="shrink-0">
-              <Wind className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-            </dd>
-          </div>
-        </div>
-
-        {/* Row 2: Branch Manager */}
         <div className="flex flex-col gap-1 rounded-lg border border-line bg-raised/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <dt className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted">
             <User className="size-3.5 shrink-0 text-muted" aria-hidden="true" />

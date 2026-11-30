@@ -45,6 +45,11 @@ try:
 except ImportError:
     from pi5 import lpg_interpreter
 
+try:
+    import local_auth
+except ImportError:
+    from pi5.dashboard import local_auth
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("spinsense.dashboard")
 
@@ -63,12 +68,45 @@ DB_USER = os.getenv("SPINSENSE_DB_USER", "edge_user")
 DB_PASSWORD = os.getenv("SPINSENSE_DB_PASSWORD", "")
 DB_NAME = os.getenv("SPINSENSE_DB_NAME", "edge_iot")
 CLOUD_API_BASE = os.getenv("SPINSENSE_CLOUD_BASE", "").rstrip("/")
-SETUP_USERNAME = os.getenv("SPINSENSE_SETUP_USERNAME", "")
-SETUP_PASSWORD_HASH = os.getenv("SPINSENSE_SETUP_PASSWORD_HASH", "")
-SETUP_CSRF_SECRET = os.getenv("SPINSENSE_SETUP_CSRF_SECRET", "")
-STAFF_USERNAME = os.getenv("SPINSENSE_STAFF_USERNAME", "")
-STAFF_PASSWORD_HASH = os.getenv("SPINSENSE_STAFF_PASSWORD_HASH", "")
+_INITIAL_CREDS = local_auth.effective_credentials(
+    env_staff_user=os.getenv("SPINSENSE_STAFF_USERNAME", ""),
+    env_staff_hash=os.getenv("SPINSENSE_STAFF_PASSWORD_HASH", ""),
+    env_setup_user=os.getenv("SPINSENSE_SETUP_USERNAME", ""),
+    env_setup_hash=os.getenv("SPINSENSE_SETUP_PASSWORD_HASH", ""),
+    env_setup_csrf=os.getenv("SPINSENSE_SETUP_CSRF_SECRET", ""),
+    env_session_secret=os.getenv("SPINSENSE_STAFF_SESSION_SECRET", ""),
+)
+if _INITIAL_CREDS["session_secret"] and not app.secret_key:
+    app.secret_key = _INITIAL_CREDS["session_secret"]
+
+SETUP_USERNAME = _INITIAL_CREDS["setup_username"]
+SETUP_PASSWORD_HASH = _INITIAL_CREDS["setup_password_hash"]
+SETUP_CSRF_SECRET = _INITIAL_CREDS["setup_csrf_secret"]
+STAFF_USERNAME = _INITIAL_CREDS["staff_username"]
+STAFF_PASSWORD_HASH = _INITIAL_CREDS["staff_password_hash"]
 LOCAL_CONTROLS_ENABLED = os.getenv("SPINSENSE_LOCAL_CONTROLS_ENABLED", "").lower() == "true"
+
+
+def _current_creds() -> dict[str, str]:
+    return {
+        "staff_username": STAFF_USERNAME,
+        "staff_password_hash": STAFF_PASSWORD_HASH,
+        "setup_username": SETUP_USERNAME,
+        "setup_password_hash": SETUP_PASSWORD_HASH,
+        "setup_csrf_secret": SETUP_CSRF_SECRET,
+        "session_secret": str(app.secret_key or ""),
+    }
+
+
+def _apply_credentials(creds: dict[str, str]) -> None:
+    global STAFF_USERNAME, STAFF_PASSWORD_HASH, SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET
+    STAFF_USERNAME = creds.get("staff_username", STAFF_USERNAME)
+    STAFF_PASSWORD_HASH = creds.get("staff_password_hash", STAFF_PASSWORD_HASH)
+    SETUP_USERNAME = creds.get("setup_username", SETUP_USERNAME)
+    SETUP_PASSWORD_HASH = creds.get("setup_password_hash", SETUP_PASSWORD_HASH)
+    SETUP_CSRF_SECRET = creds.get("setup_csrf_secret", SETUP_CSRF_SECRET)
+    if creds.get("session_secret"):
+        app.secret_key = creds["session_secret"]
 _FAILED_LOGINS: Dict[str, list[float]] = {}
 _STAFF_FAILED_LOGINS: Dict[str, list[float]] = {}
 _LOGIN_LOCK = threading.Lock()
@@ -158,11 +196,20 @@ def _valid_staff_csrf() -> bool:
                 and origin == request.host_url.rstrip("/"))
 
 
+def _is_installer_session_valid() -> bool:
+    return bool(
+        session.get("installer") is True
+        and session.get("installer_expires_at", 0) > time.time()
+    )
+
+
 def _setup_auth_required(handler):
     @wraps(handler)
     def protected(*args, **kwargs):
         if not all((SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET)):
             return jsonify({"error": "Local setup is not configured"}), 503
+        if _is_installer_session_valid():
+            return handler(*args, **kwargs)
         address = request.remote_addr or "unknown"
         now = time.monotonic()
         authorization = request.headers.get("Authorization", "")
@@ -184,7 +231,9 @@ def _setup_auth_required(handler):
                     _FAILED_LOGINS.setdefault(address, []).append(now)
             response = jsonify({"error": "Local setup login required"})
             response.status_code = 401
-            response.headers["WWW-Authenticate"] = 'Basic realm="SpinSense gateway setup"'
+            accept = request.headers.get("Accept", "")
+            if "application/json" not in accept and request.headers.get("X-Requested-With") != "fetch":
+                response.headers["WWW-Authenticate"] = 'Basic realm="SpinSense gateway setup"'
             return response
         return handler(*args, **kwargs)
     return protected
@@ -383,9 +432,52 @@ def safety_page():
     return render_template("index.html", page="safety", staff_csrf=_staff_csrf())
 
 
+@app.route("/setup", methods=["GET", "POST"])
+def first_time_setup():
+    if not local_auth.is_first_time_setup_needed(_current_creds()):
+        if request.method == "GET":
+            return redirect(url_for("staff_login"))
+        return jsonify({"error": "First-time setup is already completed."}), 403
+
+    if request.method == "GET":
+        return render_template("setup.html")
+
+    origin = request.headers.get("Origin", "")
+    if origin and origin != request.host_url.rstrip("/"):
+        return jsonify({"error": "Invalid request origin."}), 403
+
+    payload = request.get_json(silent=True) or {}
+    staff_user = str(payload.get("staff_username") or "").strip()
+    staff_pass = str(payload.get("staff_password") or "")
+    setup_user = str(payload.get("setup_username") or "").strip()
+    setup_pass = str(payload.get("setup_password") or "")
+
+    if len(staff_user) < 2 or len(staff_user) > 64:
+        return jsonify({"error": "Staff username must be 2–64 characters."}), 422
+    if len(setup_user) < 2 or len(setup_user) > 64:
+        return jsonify({"error": "Installer username must be 2–64 characters."}), 422
+    if len(staff_pass) < 8:
+        return jsonify({"error": "Staff password must be at least 8 characters."}), 422
+    if len(setup_pass) < 8:
+        return jsonify({"error": "Installer password must be at least 8 characters."}), 422
+
+    creds = local_auth.initialize_local_auth(
+        staff_username=staff_user,
+        staff_password=staff_pass,
+        setup_username=setup_user,
+        setup_password=setup_pass,
+        existing_session_secret=str(app.secret_key or ""),
+        existing_csrf_secret=SETUP_CSRF_SECRET,
+    )
+    _apply_credentials(creds)
+    return jsonify({"configured": True, "message": "Local staff and installer accounts created."}), 201
+
+
 @app.route("/login", methods=["GET", "POST"])
 def staff_login():
     if not _staff_configured():
+        if request.method == "GET" and local_auth.is_first_time_setup_needed(_current_creds()):
+            return redirect(url_for("first_time_setup"))
         return jsonify({"error": "Local staff access is not configured"}), 503
     destination = request.values.get("next", "/")
     if destination not in ("/", "/machines", "/lpg-safety"):
@@ -430,10 +522,100 @@ def staff_logout():
     return redirect(url_for("staff_login"))
 
 
-@app.route("/api/setup/login")
-@_setup_auth_required
+@app.route("/api/setup/login", methods=["GET", "POST"])
 def setup_login():
-    return redirect("/?setup=1")
+    if request.method == "GET":
+        return redirect("/?setup=1")
+
+    if not all((SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET)):
+        return jsonify({"error": "Local setup is not configured"}), 503
+
+    origin = request.headers.get("Origin", "")
+    if origin and origin != request.host_url.rstrip("/"):
+        return jsonify({"error": "Invalid request origin."}), 403
+
+    address = request.remote_addr or "unknown"
+    now = time.monotonic()
+    with _LOGIN_LOCK:
+        recent = [stamp for stamp in _FAILED_LOGINS.get(address, []) if now - stamp < 900]
+        _FAILED_LOGINS[address] = recent
+        if len(recent) >= 10:
+            return jsonify({"error": "Too many installer login attempts. Try again later."}), 429
+
+    payload = request.get_json(silent=True) or {}
+    username = str(payload.get("username") or "").strip()
+    password = str(payload.get("password") or "")
+    if not (
+        username
+        and password
+        and secrets.compare_digest(username, SETUP_USERNAME)
+        and check_password_hash(SETUP_PASSWORD_HASH, password)
+    ):
+        with _LOGIN_LOCK:
+            _FAILED_LOGINS.setdefault(address, []).append(now)
+        return jsonify({"error": "Incorrect installer username or password."}), 401
+
+    with _LOGIN_LOCK:
+        _FAILED_LOGINS.pop(address, None)
+    session["installer"] = True
+    session["installer_expires_at"] = time.time() + 1800
+    session.permanent = True
+    return jsonify({"authenticated": True, "csrf_token": _csrf_token()}), 200
+
+
+@app.route("/api/setup/logout", methods=["POST"])
+def setup_logout():
+    origin = request.headers.get("Origin", "")
+    if origin and origin != request.host_url.rstrip("/"):
+        return jsonify({"error": "Invalid request origin."}), 403
+    session.pop("installer", None)
+    session.pop("installer_expires_at", None)
+    return jsonify({"authenticated": False}), 200
+
+
+@app.route("/api/setup/reset-passwords", methods=["POST"])
+@_setup_auth_required
+def reset_local_passwords():
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid or expired setup token. Please sign in as installer again."}), 403
+
+    payload = request.get_json(silent=True) or {}
+    target = str(payload.get("target") or "").strip().lower()
+    new_password = str(payload.get("new_password") or "")
+    new_username = str(payload.get("new_username") or "").strip()
+    current_password = str(payload.get("current_password") or "")
+
+    if target not in ("staff", "installer"):
+        return jsonify({"error": "Select either 'staff' or 'installer' account."}), 422
+    if len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters."}), 422
+    if new_username and (len(new_username) < 2 or len(new_username) > 64):
+        return jsonify({"error": "Username must be 2–64 characters."}), 422
+
+    from werkzeug.security import generate_password_hash
+
+    updated_creds = _current_creds()
+    if target == "installer":
+        if not (current_password and check_password_hash(SETUP_PASSWORD_HASH, current_password)):
+            return jsonify({"error": "Current installer password is incorrect."}), 401
+        if new_username:
+            updated_creds["setup_username"] = new_username
+        updated_creds["setup_password_hash"] = generate_password_hash(new_password)
+        message = "Installer password updated."
+    else:
+        if new_username:
+            updated_creds["staff_username"] = new_username
+        updated_creds["staff_password_hash"] = generate_password_hash(new_password)
+        message = "Staff password updated."
+
+    if not updated_creds.get("session_secret"):
+        updated_creds["session_secret"] = secrets.token_hex(32)
+    if not updated_creds.get("setup_csrf_secret"):
+        updated_creds["setup_csrf_secret"] = secrets.token_hex(32)
+
+    local_auth.save_local_auth_file(updated_creds)
+    _apply_credentials(updated_creds)
+    return jsonify({"updated": True, "target": target, "message": message, "csrf_token": _csrf_token()}), 200
 
 
 @app.route("/api/setup/gateway", methods=["GET"])

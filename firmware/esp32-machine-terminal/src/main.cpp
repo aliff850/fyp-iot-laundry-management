@@ -20,7 +20,7 @@ Adafruit_ST7789 tft(TERMINAL_TFT_CS, TERMINAL_TFT_DC, TERMINAL_TFT_RST);
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
 MachineEngine machine;
-String topicBase = String("branches/") + TERMINAL_BRANCH_ID + "/devices/washer-sim-01/";
+String topicBase = String("local/devices/washer-sim-01/");
 String topicSelect = topicBase + "select";
 String topicCheckout = topicBase + "checkout";
 String topicStatus = topicBase + "status";

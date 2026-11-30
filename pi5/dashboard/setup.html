@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpinSense Pi Gateway — First-Time Setup</title>
+  <link rel="icon" type="image/svg+xml" href="/static/spinsense.svg">
+  <link rel="preload" href="/static/fonts/Manrope-variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body class="min-h-screen bg-canvas font-sans text-sm text-ink antialiased">
+  <main class="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-4 py-8">
+    <section class="rounded-md border border-line bg-surface p-6 shadow-xl">
+      <div class="mb-5 flex items-center gap-3">
+        <img src="/static/spinsense.svg" alt="" width="28" height="28" aria-hidden="true" class="size-7 shrink-0 rounded-full">
+        <span class="text-lg font-semibold tracking-tight text-ink">SpinSense</span>
+      </div>
+      <h1 class="text-xl font-bold tracking-tight text-ink">First-Time Gateway Setup</h1>
+      <p class="mt-1 text-xs text-muted">
+        Create your local Staff and Installer accounts. Save or download these credentials before completing setup.
+      </p>
+
+      <p id="setupError" role="alert" class="mt-4 hidden rounded-md border border-negative/40 bg-negative/10 px-3 py-2.5 text-sm font-medium text-negative"></p>
+
+      <form id="firstTimeSetupForm" class="mt-5 space-y-5">
+        <div class="space-y-3 rounded-md border border-rule bg-raised/30 p-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-ink">Local Staff Account</h2>
+            <button id="genStaffPassBtn" type="button" class="inline-flex min-h-9 items-center rounded border border-line bg-raised px-2.5 text-xs font-medium text-ink hover:bg-navy-hover">Generate</button>
+          </div>
+          <div class="space-y-1">
+            <label for="setupStaffUser" class="block text-xs font-medium text-muted">Staff username</label>
+            <input id="setupStaffUser" type="text" required value="staff" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          </div>
+          <div class="space-y-1">
+            <label for="setupStaffPass" class="block text-xs font-medium text-muted">Staff password (min 8 chars)</label>
+            <input id="setupStaffPass" type="text" required minlength="8" autocomplete="new-password" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          </div>
+        </div>
+
+        <div class="space-y-3 rounded-md border border-rule bg-raised/30 p-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-ink">Installer Account (Gateway Pairing)</h2>
+            <button id="genInstallerPassBtn" type="button" class="inline-flex min-h-9 items-center rounded border border-line bg-raised px-2.5 text-xs font-medium text-ink hover:bg-navy-hover">Generate</button>
+          </div>
+          <div class="space-y-1">
+            <label for="setupInstallerUser" class="block text-xs font-medium text-muted">Installer username</label>
+            <input id="setupInstallerUser" type="text" required value="installer" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          </div>
+          <div class="space-y-1">
+            <label for="setupInstallerPass" class="block text-xs font-medium text-muted">Installer password (min 8 chars)</label>
+            <input id="setupInstallerPass" type="text" required minlength="8" autocomplete="new-password" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="copyCredsBtn" type="button" class="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-line bg-raised px-3 text-xs font-medium text-ink hover:bg-navy-hover">Copy credentials</button>
+          <button id="downloadCredsBtn" type="button" class="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-line bg-raised px-3 text-xs font-medium text-ink hover:bg-navy-hover">Download .txt</button>
+        </div>
+
+        <button id="completeSetupBtn" type="submit" class="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-navy px-4 text-sm font-semibold text-ink transition-colors hover:bg-navy-hover disabled:opacity-50">
+          Save &amp; Complete Setup
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const byId = id => document.getElementById(id);
+      const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+      function genPass(len = 14) {
+        const arr = new Uint8Array(len);
+        crypto.getRandomValues(arr);
+        return Array.from(arr, b => ALPHABET[b % ALPHABET.length]).join("");
+      }
+      function formatText() {
+        return [
+          "SpinSense Pi 5 Local Dashboard Credentials",
+          "==========================================",
+          `Staff Username:     ${byId("setupStaffUser").value.trim()}`,
+          `Staff Password:     ${byId("setupStaffPass").value}`,
+          `Installer Username: ${byId("setupInstallerUser").value.trim()}`,
+          `Installer Password: ${byId("setupInstallerPass").value}`,
+          "",
+        ].join("\n");
+      }
+      byId("setupStaffPass").value = genPass();
+      byId("setupInstallerPass").value = genPass();
+      byId("genStaffPassBtn").addEventListener("click", () => { byId("setupStaffPass").value = genPass(); });
+      byId("genInstallerPassBtn").addEventListener("click", () => { byId("setupInstallerPass").value = genPass(); });
+      byId("copyCredsBtn").addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(formatText());
+          byId("copyCredsBtn").textContent = "Copied!";
+          setTimeout(() => { byId("copyCredsBtn").textContent = "Copy credentials"; }, 2000);
+        } catch {}
+      });
+      byId("downloadCredsBtn").addEventListener("click", () => {
+        const blob = new Blob([formatText()], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "spinsense-pi5-credentials.txt";
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+      byId("firstTimeSetupForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const err = byId("setupError");
+        err.classList.add("hidden");
+        const btn = byId("completeSetupBtn");
+        btn.disabled = true;
+        btn.textContent = "Saving…";
+        try {
+          const res = await fetch("/setup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              staff_username: byId("setupStaffUser").value.trim(),
+              staff_password: byId("setupStaffPass").value,
+              setup_username: byId("setupInstallerUser").value.trim(),
+              setup_password: byId("setupInstallerPass").value,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            err.textContent = data.error || "Unable to complete setup.";
+            err.classList.remove("hidden");
+            return;
+          }
+          window.location.href = "/login";
+        } catch {
+          err.textContent = "Could not reach the Pi dashboard server.";
+          err.classList.remove("hidden");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Save & Complete Setup";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
