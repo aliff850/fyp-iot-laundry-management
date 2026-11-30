@@ -59,7 +59,7 @@ describe("CustomerReportCard component", () => {
     // Header info
     expect(text).toContain("#RPT-2001");
     expect(text).toContain("Needs Triage");
-    expect(text).toContain("machine maintenance");
+    expect(text).not.toContain("machine maintenance");
     expect(text).toContain("Reported:");
 
     // Asset & Category
@@ -94,7 +94,7 @@ describe("CustomerReportCard component", () => {
     // Header info & status
     expect(text).toContain("#RPT-2002");
     expect(text).toContain("Resolved");
-    expect(text).toContain("lpg maintenance");
+    expect(text).not.toContain("lpg maintenance");
 
     // Asset info
     expect(text).toContain("Dryer #03 (14kg)");
@@ -124,6 +124,24 @@ describe("CustomerReportCard component", () => {
 
     expect(text).toContain("Triage Ticket");
     expect(text).not.toContain("Review & Address");
+  });
+
+  it("displays Email label instead of Phone when reporter provided an email address", () => {
+    const raw = renderToString(
+      React.createElement(CustomerReportCard, {
+        report: {
+          ...ongoingReport,
+          reporter_contact: "farhan@example.com",
+          reporter_contact_type: "email",
+        },
+        onSelectReport: vi.fn(),
+      })
+    );
+    const text = raw.replace(/<!--.*?-->/g, "");
+
+    expect(text).toContain("Email:");
+    expect(text).toContain("farhan@example.com");
+    expect(text).not.toContain("Phone:");
   });
 });
 

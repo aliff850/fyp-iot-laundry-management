@@ -38,6 +38,7 @@ import {
   writeNotificationStorageJson,
   type DeviceTransitionSnapshot,
 } from "@/components/workspace/notifications/notificationLogic";
+import { Button, Select } from "@/components/ui";
 
 export type NotificationCategoryFilter = "all" | "machine" | "lpg";
 
@@ -117,10 +118,10 @@ function BranchTag({
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
       <span
-        className={`inline-flex max-w-full items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] leading-tight ${
+        className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs leading-tight ${
           isCurrent
-            ? "border-accent/40 bg-accent/15 font-semibold text-accent"
-            : "border-control/40 bg-navy/70 font-medium text-ink"
+            ? "border-accent/40 bg-accent/15 font-semibold text-ink"
+            : "border-rule bg-raised font-medium text-muted"
         }`}
       >
         <Building2 className="size-3 shrink-0" aria-hidden="true" />
@@ -473,8 +474,8 @@ export function NotificationCenter({
           {unreadCount > 0 && (
             <span
               id="notificationsBadge"
-              className={`absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums ${
-                hasCriticalUnread ? "bg-negative text-ink" : "bg-accent text-surface"
+              className={`absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold leading-none tabular-nums ${
+                hasCriticalUnread ? "bg-negative text-canvas" : "bg-ink text-navy"
               }`}
             >
               {unreadCount > 99 ? "99+" : unreadCount}
@@ -488,18 +489,16 @@ export function NotificationCenter({
             id="notificationsDropdown"
             role="region"
             aria-label="Recent notifications"
-            className="fixed right-3 top-16 z-40 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col overflow-hidden rounded-md border border-line bg-surface text-ink shadow-xl sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-96"
+            className="fixed right-3 top-16 z-40 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-xl sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-96"
           >
             <div className="flex items-center justify-between gap-2 border-b border-rule px-4 py-2.5">
               <span className="text-sm font-semibold text-ink">Notifications</span>
-              <button
+              <Button variant="subtle" size="sm"
                 id="notificationsMarkRead"
-                type="button"
                 onClick={() => markNotificationsRead()}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded px-3 text-xs font-medium text-accent transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Mark read
-              </button>
+              </Button>
             </div>
 
             {pollError && (
@@ -525,31 +524,31 @@ export function NotificationCenter({
                       <Link
                         href={notificationHref(item)}
                         onClick={() => setIsDropdownOpen(false)}
-                        className={`block px-4 py-3 transition-colors hover:bg-raised/40 focus-visible:outline-2 focus-visible:outline-accent ${
-                          isCurrentBranch ? "border-l-2 border-l-accent bg-navy/25" : ""
+                        className={`block px-4 py-3 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent ${
+                          isCurrentBranch ? "bg-raised/25" : ""
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/60">
+                          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/60">
                             <NotificationKindIcon kind={item.kind} severity={item.severity} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <span className="truncate text-xs font-semibold text-ink">
+                                <span className="truncate text-sm font-semibold leading-snug text-ink">
                                   {item.title}
                                 </span>
                                 <span
-                                  className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${visuals.badgeClass}`}
+                                  className={`rounded-lg border px-1.5 py-0.5 text-xs font-medium ${visuals.badgeClass}`}
                                 >
                                   {visuals.kindLabel}
                                 </span>
                               </div>
-                              <span className="shrink-0 text-[11px] tabular-nums text-faint">
+                              <span className="shrink-0 text-xs tabular-nums text-faint">
                                 {formatNotificationTimestamp(item.occurred_at)}
                               </span>
                             </div>
-                            <p className="mt-1 break-words text-xs text-muted">
+                            <p className="mt-1 break-words text-xs leading-normal text-muted">
                               {detailText}
                             </p>
                             <BranchTag
@@ -567,14 +566,12 @@ export function NotificationCenter({
             </ul>
 
             <div className="border-t border-rule bg-raised/30 p-2">
-              <button
+              <Button variant="primary" size="sm" className="w-full"
                 id="displayAllNotificationsBtn"
-                type="button"
                 onClick={openModal}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-navy px-3 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Display all notifications
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -592,28 +589,29 @@ export function NotificationCenter({
             }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-3 sm:p-4"
           >
-          <div className="flex h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none flex-col overflow-hidden rounded-md border border-control bg-surface text-ink shadow-2xl sm:h-11/12 sm:w-11/12">
+          <div className="flex h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-2xl sm:h-11/12 sm:w-11/12">
             <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-line bg-raised/60">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
                   <Bell className="size-5 text-accent" aria-hidden="true" />
                 </div>
                 <h2
                   id="allNotificationsTitle"
-                  className="truncate text-base font-semibold text-ink sm:text-lg"
+                  className="truncate text-base font-semibold leading-snug text-ink"
                 >
                   Notifications
                 </h2>
               </div>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0"
                 aria-label="Close notifications modal"
                 onClick={closeModal}
-                className="inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <X className="size-5" aria-hidden="true" />
                 <span className="sr-only">Close</span>
-              </button>
+              </Button>
             </div>
 
             <div className="flex flex-col gap-3 border-b border-rule bg-raised/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -640,8 +638,8 @@ export function NotificationCenter({
                       }}
                       className={
                         active
-                          ? "inline-flex min-h-11 items-center justify-center rounded-md border border-control bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                          : "inline-flex min-h-11 items-center justify-center rounded-md border border-line bg-raised/40 px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                          ? "inline-flex min-h-11 items-center justify-center rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                          : "inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                       }
                     >
                       {`${label} (${count})`}
@@ -652,7 +650,7 @@ export function NotificationCenter({
 
               {branches.length > 1 && (
                 <div className="w-full sm:w-auto sm:min-w-56">
-                  <select
+                  <Select
                     aria-label="Filter by branch"
                     value={branchFilter}
                     onChange={(event) => {
@@ -660,7 +658,6 @@ export function NotificationCenter({
                       setModalPage(1);
                       if (modalListRef.current) modalListRef.current.scrollTop = 0;
                     }}
-                    className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <option value="all">All permitted branches</option>
                     {branches.map((branch) => (
@@ -668,7 +665,7 @@ export function NotificationCenter({
                         {branch.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
             </div>
@@ -700,54 +697,54 @@ export function NotificationCenter({
                         <Link
                           href={notificationHref(item)}
                           onClick={() => setIsModalOpen(false)}
-                          className={`block px-4 py-3.5 transition-colors hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
-                            isCurrentBranch ? "border-l-2 border-l-accent bg-navy/25" : ""
+                          className={`block px-4 py-3.5 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
+                            isCurrentBranch ? "bg-raised/25" : ""
                           }`}
                         >
                           <div className="flex items-start gap-3">
-                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/60">
+                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/60">
                               <NotificationKindIcon kind={item.kind} severity={item.severity} />
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                  <span className="truncate text-xs font-semibold text-ink">
+                                  <span className="truncate text-sm font-semibold leading-snug text-ink">
                                     {item.title}
                                   </span>
                                   <span
-                                    className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${visuals.badgeClass}`}
+                                    className={`rounded-lg border px-1.5 py-0.5 text-xs font-medium ${visuals.badgeClass}`}
                                   >
                                     {visuals.kindLabel}
                                   </span>
-                                  <span className="rounded border border-rule bg-raised/40 px-1.5 py-0.5 text-[11px] text-muted">
+                                  <span className="rounded-lg border border-rule bg-raised/40 px-1.5 py-0.5 text-xs text-muted">
                                     {categoryLabel}
                                   </span>
                                 </div>
-                                <span className="shrink-0 text-[11px] tabular-nums text-faint">
+                                <span className="shrink-0 text-xs tabular-nums text-faint">
                                   {formatNotificationTimestamp(item.occurred_at)}
                                 </span>
                               </div>
-                              <p className="mt-1 break-words text-xs text-muted">
+                              <p className="mt-1 break-words text-sm leading-normal text-muted">
                                 {detailText}
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                                 <span
-                                  className={`inline-flex max-w-full items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] leading-tight ${
+                                  className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs leading-tight ${
                                     isCurrentBranch
-                                      ? "border-accent/40 bg-accent/15 font-semibold text-accent"
-                                      : "border-control/40 bg-navy/70 font-medium text-ink"
+                                      ? "border-accent/40 bg-accent/15 font-semibold text-ink"
+                                      : "border-rule bg-raised font-medium text-muted"
                                   }`}
                                 >
                                   <Building2 className="size-3 shrink-0" aria-hidden="true" />
                                   <span className="truncate">{item.branch_name || "Branch"}</span>
                                 </span>
                                 {referenceCode && (
-                                  <span className="rounded border border-rule bg-raised/40 px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+                                  <span className="rounded-lg border border-rule bg-raised/40 px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
                                     {`Ref: ${referenceCode}`}
                                   </span>
                                 )}
                                 {item.source_id && (
-                                  <span className="text-[11px] tabular-nums text-faint">
+                                  <span className="text-xs tabular-nums text-faint">
                                     {`Device: ${item.device_label || item.source_id} (${item.source_id})`}
                                   </span>
                                 )}
@@ -771,28 +768,24 @@ export function NotificationCenter({
                   {`Page ${clampedPage} of ${totalPages} (${totalCount} notifications)`}
                 </p>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
+                  <Button variant="subtle" className="flex-1 sm:flex-initial"
                     disabled={clampedPage <= 1}
                     onClick={() => {
                       setModalPage((prev) => Math.max(1, prev - 1));
                       if (modalListRef.current) modalListRef.current.scrollTop = 0;
                     }}
-                    className="inline-flex min-h-11 min-w-11 flex-1 items-center justify-center rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:flex-initial"
                   >
                     Previous
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="subtle" className="flex-1 sm:flex-initial"
                     disabled={clampedPage >= totalPages}
                     onClick={() => {
                       setModalPage((prev) => Math.min(totalPages, prev + 1));
                       if (modalListRef.current) modalListRef.current.scrollTop = 0;
                     }}
-                    className="inline-flex min-h-11 min-w-11 flex-1 items-center justify-center rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:flex-initial"
                   >
                     Next
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -816,9 +809,9 @@ export function NotificationCenter({
               <div
                 key={toastKey}
                 role={isSticky ? "alert" : "status"}
-                className={`pointer-events-auto flex w-full items-start gap-3 rounded-md border ${visuals.borderClass} bg-surface p-3.5 text-ink shadow-xl`}
+                className={`pointer-events-auto flex w-full items-start gap-3 rounded-xl border ${visuals.borderClass} bg-surface p-3.5 text-ink shadow-xl`}
               >
-                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/60">
+                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/60">
                   <NotificationKindIcon kind={event.kind} severity={event.severity} />
                 </div>
                 <Link
@@ -829,7 +822,7 @@ export function NotificationCenter({
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-xs font-semibold text-ink">{event.title}</p>
                     <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${visuals.badgeClass}`}
+                      className={`shrink-0 rounded-lg border px-1.5 py-0.5 text-xs font-medium ${visuals.badgeClass}`}
                     >
                       {visuals.kindLabel}
                     </span>
@@ -842,19 +835,20 @@ export function NotificationCenter({
                     branchName={event.branch_name}
                     currentBranchId={currentBranchId}
                   />
-                  <p className="mt-1 text-[11px] tabular-nums text-faint">
+                  <p className="mt-1 text-xs tabular-nums text-faint">
                     {formatNotificationTimestamp(event.occurred_at)}
                   </p>
                 </Link>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0"
                   aria-label="Dismiss notification"
                   onClick={() => dismissToast(toastKey)}
-                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <X className="size-4" aria-hidden="true" />
                   <span className="sr-only">Dismiss</span>
-                </button>
+                </Button>
               </div>
             );
           })}

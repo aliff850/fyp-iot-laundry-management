@@ -20,6 +20,7 @@ from push_notifications import router as push_notifications_router
 from public_customer import router as public_customer_router
 from incidents import router as incidents_router
 from maintenance_logs import router as maintenance_logs_router
+from maintenance_schedules import router as maintenance_schedules_router
 from geocoding import router as geocoding_router
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +61,7 @@ app.include_router(push_notifications_router)
 app.include_router(public_customer_router)
 app.include_router(incidents_router)
 app.include_router(maintenance_logs_router)
+app.include_router(maintenance_schedules_router)
 app.include_router(geocoding_router)
 
 @app.middleware("http")

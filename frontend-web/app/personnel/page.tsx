@@ -7,7 +7,6 @@ import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
 import { OrganizationSettingsForm } from "@/components/workspace/personnel/OrganizationSettingsForm";
 import { PersonnelDirectoryTable } from "@/components/workspace/personnel/PersonnelDirectoryTable";
 import {
-  getBranchDirectory,
   getJoinRequests,
   getMembership,
   getOrganizationPersonnel,
@@ -17,11 +16,10 @@ export const metadata: Metadata = { title: "Organization" };
 export const dynamic = "force-dynamic";
 
 export default async function PersonnelPage() {
-  const [current, requestsResult, personnelResult, branchDirectoryResult] = await Promise.all([
+  const [current, requestsResult, personnelResult] = await Promise.all([
     getMembership("/me"),
     getJoinRequests(),
     getOrganizationPersonnel(),
-    getBranchDirectory(),
   ]);
 
   if (!current.ok && current.status === 401) redirect("/login?next=%2Fpersonnel");
@@ -41,7 +39,6 @@ export default async function PersonnelPage() {
   const orgLogoUrl = current.value.organization?.logo_url ?? null;
   const requests = requestsResult.ok ? requestsResult.value : [];
   const personnel = personnelResult.ok ? personnelResult.value : [];
-  const branches = branchDirectoryResult.ok ? branchDirectoryResult.value.branches : [];
 
   const pendingRequests = requests.filter(
     (r) => r.state === "pending" || r.state === "approval_pending",
@@ -67,7 +64,7 @@ export default async function PersonnelPage() {
 
         {/* Section 1: Organization Details & Permissions */}
         <section
-          className="rounded-md border border-line bg-surface p-5 md:p-6"
+          className="rounded-xl border border-line bg-surface p-5 md:p-6"
           aria-labelledby="org-heading"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
@@ -94,11 +91,10 @@ export default async function PersonnelPage() {
 
         {!requestsResult.ok && <Notice>{requestsResult.message}</Notice>}
         {!personnelResult.ok && <Notice>{personnelResult.message}</Notice>}
-        {!branchDirectoryResult.ok && <Notice>{branchDirectoryResult.message}</Notice>}
 
         {/* Section 2: Pending Join Requests */}
         <section
-          className="rounded-md border border-line bg-surface p-5 md:p-6"
+          className="rounded-xl border border-line bg-surface p-5 md:p-6"
           aria-labelledby="requests-heading"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
@@ -116,7 +112,7 @@ export default async function PersonnelPage() {
               {pendingRequests.map((request) => (
                 <div
                   key={request.id}
-                  className="flex flex-col justify-between rounded-md border border-line bg-raised/40 p-4 transition-colors hover:bg-raised/60"
+                  className="flex flex-col justify-between rounded-lg border border-line bg-raised/40 p-4 transition-colors hover:bg-raised/60"
                 >
                   <div>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -159,7 +155,7 @@ export default async function PersonnelPage() {
 
         {/* Section 3: Approved Organization Personnel Directory */}
         <section
-          className="rounded-md border border-line bg-surface p-5 md:p-6"
+          className="rounded-xl border border-line bg-surface p-5 md:p-6"
           aria-labelledby="personnel-heading"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
@@ -171,15 +167,14 @@ export default async function PersonnelPage() {
           <PersonnelDirectoryTable
             variant="organization"
             personnel={personnel}
-            branches={branches}
-            canManage={owner}
+            canManage={false}
           />
         </section>
 
         {/* Section 4: Decision History */}
         {resolvedRequests.length > 0 && (
           <section
-            className="rounded-md border border-line bg-surface p-5 md:p-6"
+            className="rounded-xl border border-line bg-surface p-5 md:p-6"
             aria-labelledby="history-heading"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">

@@ -1,5 +1,4 @@
 import React from "react";
-import { PersonnelBranchSelect } from "@/components/workspace/personnel/PersonnelBranchSelect";
 import { PersonnelRoleSelect } from "@/components/workspace/personnel/PersonnelRoleSelect";
 import { RemoveFromBranchButton } from "@/components/workspace/personnel/RemoveFromBranchButton";
 import { formatMytDate } from "@/lib/formatDate";
@@ -19,13 +18,12 @@ export interface PersonnelDirectoryTableProps {
 export function PersonnelDirectoryTable({
   variant,
   personnel,
-  branches = [],
   branchId = "",
   canManage = true,
 }: PersonnelDirectoryTableProps) {
   if (personnel.length === 0) {
     return (
-      <div className="mt-4 rounded-md border border-rule bg-raised/20 p-6 text-center">
+      <div className="mt-4 rounded-lg border border-rule bg-raised/20 p-6 text-center">
         <p className="text-xs text-muted">
           {variant === "branch"
             ? "No personnel are currently assigned to this branch."
@@ -35,9 +33,14 @@ export function PersonnelDirectoryTable({
     );
   }
 
+  const isBranchVariant = variant === "branch";
+  const assignedBranchManagerId = isBranchVariant
+    ? (personnel.find((person) => person.role === "branch_manager")?.user_id ?? null)
+    : null;
+
   return (
-    <div className="mt-4 overflow-x-auto rounded-md border border-rule">
-      <table className="w-full min-w-180 border-collapse text-left text-sm">
+    <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
+      <table className="w-full min-w-160 border-collapse text-left font-sans text-sm">
         <thead>
           <tr className="border-b border-rule bg-raised/30 text-xs font-normal text-muted">
             <th className="px-4 py-3">Member</th>
@@ -49,13 +52,17 @@ export function PersonnelDirectoryTable({
                 ? "Assigned Locations"
                 : "Branch Assignment"}
             </th>
-            <th className="px-4 py-3">Role Management</th>
+            {isBranchVariant && <th className="px-4 py-3">Role Management</th>}
             <th className="px-4 py-3">Joined</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-rule">
-          {personnel.map(person => {
+          {personnel.map((person) => {
             const roleBadge = formatRoleBadge(person.role);
+            const allowBranchManager =
+              assignedBranchManagerId === null ||
+              assignedBranchManagerId === person.user_id;
+
             return (
               <tr
                 key={person.user_id}
@@ -85,19 +92,10 @@ export function PersonnelDirectoryTable({
                 </td>
                 <td className="px-4 py-3 text-xs text-muted">
                   {variant === "organization" ? (
-                    canManage ? (
-                      <PersonnelBranchSelect
-                        userId={person.user_id}
-                        fullName={person.full_name}
-                        branches={branches}
-                        assignedBranchIds={person.assigned_branch_ids}
-                        assignedBranchNames={person.assigned_branches}
-                        isOwnerRow={person.role === "owner"}
-                      />
-                    ) : person.role === "owner" ? (
+                    person.role === "owner" ? (
                       <span className="text-faint">All locations (Owner)</span>
                     ) : (
-                      <span>
+                      <span className="text-ink">
                         {person.assigned_branches &&
                         person.assigned_branches.length > 0
                           ? person.assigned_branches.join(", ")
@@ -120,19 +118,22 @@ export function PersonnelDirectoryTable({
                     <span className="text-muted">Assigned to branch</span>
                   )}
                 </td>
-                <td className="px-4 py-3">
-                  {canManage ? (
-                    <PersonnelRoleSelect
-                      userId={person.user_id}
-                      currentRole={person.role}
-                      isOwnerRow={person.role === "owner"}
-                    />
-                  ) : (
-                    <span className="text-xs text-faint">
-                      {roleBadge.label} (View only)
-                    </span>
-                  )}
-                </td>
+                {isBranchVariant && (
+                  <td className="px-4 py-3">
+                    {canManage ? (
+                      <PersonnelRoleSelect
+                        userId={person.user_id}
+                        currentRole={person.role}
+                        isOwnerRow={person.role === "owner"}
+                        allowBranchManager={allowBranchManager}
+                      />
+                    ) : (
+                      <span className="text-xs text-faint">
+                        {roleBadge.label} (View only)
+                      </span>
+                    )}
+                  </td>
+                )}
                 <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums text-faint">
                   {formatMytDate(person.created_at)}
                 </td>
@@ -152,40 +153,34 @@ export function formatRoleBadge(role: string | null): {
   if (!role) {
     return {
       label: "Unassigned",
-      className:
-        "rounded border border-line bg-raised px-2 py-0.5 text-xs font-medium text-muted",
+      className: "text-xs font-normal text-muted",
     };
   }
   switch (role) {
     case "owner":
       return {
         label: "Owner",
-        className:
-          "rounded border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent",
+        className: "text-xs font-medium text-ink",
       };
     case "branch_manager":
       return {
         label: "Branch Manager",
-        className:
-          "rounded border border-line bg-raised px-2 py-0.5 text-xs font-medium text-ink",
+        className: "text-xs font-medium text-ink",
       };
     case "machine_maintenance":
       return {
         label: "Machine Maintenance",
-        className:
-          "rounded border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning",
+        className: "text-xs font-medium text-ink",
       };
     case "lpg_maintenance":
       return {
         label: "LPG Maintenance",
-        className:
-          "rounded border border-positive/30 bg-positive/10 px-2 py-0.5 text-xs font-medium text-positive",
+        className: "text-xs font-medium text-ink",
       };
     default:
       return {
         label: role,
-        className:
-          "rounded border border-line bg-raised px-2 py-0.5 text-xs font-medium text-muted",
+        className: "text-xs font-normal text-muted",
       };
   }
 }

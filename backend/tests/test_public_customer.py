@@ -515,3 +515,38 @@ def test_public_machine_projection_maps_maintenance_state():
     assert projected["availability"] == "maintenance"
     assert projected["availability_reason"] is None
     assert "fault_code" not in projected
+
+
+def test_public_report_fresh_insert_generates_uuid_and_receipt(monkeypatch):
+    body = public_customer.PublicReportCreate(
+        request_id=REQ_ID,
+        category="wont_start",
+        description="Machine does not start after payment.",
+        reporter_name=None,
+        contact_type=None,
+        contact_value=None,
+        contact_consent=False,
+    )
+    scope = {"type": "http", "method": "POST", "path": "/", "headers": [], "client": ("127.0.0.1", 12345)}
+    req = Request(scope)
+    resp = Response()
+    now_dt = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        {"id": BRANCH_A, "organization_id": ORG_A},
+        {"id": DEV_1, "gateway_id": GW_1, "source_id": "washer-sim-01", "label": "Washer 01", "device_type": "washer"},
+        None,  # no existing report for request_id
+        None,  # no prior rate-limit row
+        {"id": DEV_2, "reference_code": "RPT-12345678", "created_at": now_dt},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(public_customer, "_database", db)
+    receipt = public_customer.submit_public_machine_report(BRANCH_A, "washer-sim-01", body, req, resp)
+    assert receipt["report_id"] == str(DEV_2)
+    assert receipt["reference_code"] == "RPT-12345678"
+    assert receipt["received_at"] == "2026-11-30T09:00:00Z"

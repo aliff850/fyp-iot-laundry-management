@@ -18,6 +18,11 @@ import {
   type ResolvedTheme,
 } from "@/components/workspace/branches/ChartCanvas";
 import { BusinessInsightsSections } from "@/components/workspace/branches/BusinessInsightsSections";
+import {
+  TimeframeSelect,
+  type TimeframeOption,
+} from "@/components/workspace/common/TimeframeSelect";
+import { Select } from "@/components/ui";
 
 export type MachineMetricView = "cycles" | "runtime" | "revenue";
 
@@ -28,16 +33,19 @@ export interface PerformanceChartProps {
   branches?: Array<Pick<WorkspaceBranch, "id" | "name">>;
   showMachineMetrics?: boolean;
   showBusinessInsights?: boolean;
+  machineMetricsOnly?: boolean;
+  showRevenue?: boolean;
   onFetchPeriod?: (
     branchId: string,
     period: OverviewAnalyticsPeriod
   ) => Promise<FetchOverviewAnalyticsResult>;
 }
 
-const PERIOD_OPTIONS: { key: OverviewAnalyticsPeriod; label: string }[] = [
-  { key: "day", label: "Today" },
-  { key: "week", label: "7 days" },
-  { key: "month", label: "30 days" },
+const PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<OverviewAnalyticsPeriod>> = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "7 days" },
+  { value: "month", label: "30 days" },
+  { value: "all", label: "All-Time" },
 ];
 
 const METRIC_OPTIONS: { key: MachineMetricView; label: string }[] = [
@@ -98,11 +106,16 @@ function emptyFallbackAnalytics(branchId: string, period: OverviewAnalyticsPerio
       node_count: 0,
       nodes: [],
       series: [],
+      node_series: [],
     },
     complaints: {
-      implemented: false,
-      source: "deferred_customer_app",
-      total: null,
+      implemented: true,
+      source: "customer_reports",
+      total: 0,
+      active_count: 0,
+      resolved_count: 0,
+      dismissed_count: 0,
+      categories: [],
       series: [],
     },
   };
@@ -123,6 +136,187 @@ export function selectRevenueSeriesValues(analytics: Pick<BranchOverviewAnalytic
   };
 }
 
+export function buildGasChartDatasets(
+  gasSeries: BranchOverviewAnalytics["gas_series"],
+  viewingAllBranches: boolean,
+  theme: Pick<
+    ResolvedTheme,
+    "positive" | "accent" | "warning" | "idle" | "negative" | "control"
+  >,
+) {
+  const pointRadius = gasSeries.series.length > 24 ? 2 : 3;
+  const nodeSeries = (gasSeries.node_series ?? []).filter((n) => n.calibrated);
+  const lineColors = [
+    theme.positive,
+    theme.accent,
+    theme.warning,
+    theme.idle,
+    theme.negative,
+    theme.control,
+  ];
+
+  if (nodeSeries.length > 0) {
+    const isSingle = nodeSeries.length === 1;
+    return nodeSeries.map((node, idx) => {
+      const color = lineColors[idx % lineColors.length];
+      const baseLabel = node.label || node.source_id;
+      const label =
+        viewingAllBranches && node.branch_name
+          ? `${baseLabel} (${node.branch_name})`
+          : baseLabel;
+      return {
+        label,
+        data: node.values,
+        borderColor: color,
+        backgroundColor: isSingle ? withHexAlpha(color, "22") : color,
+        fill: isSingle,
+        spanGaps: false,
+        tension: 0.2,
+        pointRadius,
+        pointHoverRadius: 5,
+      };
+    });
+  }
+
+  return [
+    {
+      label: "Average gas (PPM)",
+      data: gasSeries.series.map((pt) => pt.avg_ppm),
+      borderColor: theme.positive,
+      backgroundColor: withHexAlpha(theme.positive, "22"),
+      fill: true,
+      spanGaps: false,
+      tension: 0.2,
+      pointRadius,
+      pointHoverRadius: 5,
+    },
+  ];
+}
+
+const DEFAULT_COMPLAINT_CATEGORY_LABELS: Record<string, string> = {
+  payment_qr: "Payment / QR",
+  wont_start: "Won't Start",
+  door_lock: "Door Lock",
+  stopped_or_faulted: "Stopped / Faulted",
+  wash_dry_result: "Wash / Dry Result",
+  cleanliness: "Cleanliness",
+  other: "Other",
+};
+
+export function buildComplaintsChartConfig(
+  complaints: BranchOverviewAnalytics["complaints"],
+  granularity: "hour" | "day",
+  theme: ResolvedTheme,
+): ChartConfiguration {
+  const series = complaints.series ?? [];
+  const categoryColors = [
+    theme.accent,
+    theme.warning,
+    theme.negative,
+    theme.positive,
+    theme.idle,
+    theme.control,
+    theme.ink,
+  ];
+
+  // Determine ordered categories to render as stacked bars
+  const categories =
+    complaints.categories && complaints.categories.length > 0
+      ? complaints.categories
+      : Array.from(
+          new Set(
+            series.flatMap((pt) => Object.keys(pt.by_category ?? {})),
+          ),
+        ).map((category) => ({
+          category,
+          label: DEFAULT_COMPLAINT_CATEGORY_LABELS[category] ?? category,
+          count: series.reduce(
+            (sum, pt) => sum + (pt.by_category?.[category] ?? 0),
+            0,
+          ),
+        }));
+
+  const barDatasets =
+    categories.length > 0
+      ? categories.map((cat, idx) => ({
+          type: "bar" as const,
+          label: cat.label,
+          data: series.map((pt) => pt.by_category?.[cat.category] ?? 0),
+          backgroundColor: categoryColors[idx % categoryColors.length],
+          borderRadius: 3,
+          stack: "complaints-by-category",
+          order: 2,
+        }))
+      : [
+          {
+            type: "bar" as const,
+            label: "Complaints",
+            data: series.map((pt) => pt.count ?? 0),
+            backgroundColor: theme.accent,
+            borderRadius: 3,
+            stack: "complaints-by-category",
+            order: 2,
+          },
+        ];
+
+  const totalLineDataset = {
+    type: "line" as const,
+    label: "Total complaints",
+    data: series.map((pt) => pt.count ?? 0),
+    borderColor: theme.ink,
+    backgroundColor: theme.ink,
+    borderWidth: 2,
+    fill: false,
+    tension: 0.25,
+    pointRadius: series.length > 24 ? 2 : 3,
+    pointHoverRadius: 5,
+    order: 1,
+  };
+
+  return {
+    type: "bar",
+    data: {
+      labels: series.map((pt) => pt.label),
+      datasets: [...barDatasets, totalLineDataset],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: {
+        legend: {
+          display: true,
+          labels: {
+            color: theme.muted,
+            boxWidth: 12,
+            boxHeight: 12,
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          title: {
+            display: true,
+            text: granularity === "hour" ? "Hourly MYT" : "Daily MYT",
+            color: theme.faint,
+          },
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
+          grid: { color: theme.rule },
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          suggestedMax: 3,
+          title: { display: true, text: "Complaints", color: theme.muted },
+          ticks: { color: theme.muted, precision: 0 },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
+}
+
 export function PerformanceChart({
   branchId,
   initialAnalytics,
@@ -130,6 +324,8 @@ export function PerformanceChart({
   branches,
   showMachineMetrics = true,
   showBusinessInsights = false,
+  machineMetricsOnly = false,
+  showRevenue = true,
   onFetchPeriod,
 }: PerformanceChartProps) {
   const multiBranchMode = branches !== undefined;
@@ -189,7 +385,11 @@ export function PerformanceChart({
         ? `${calNode.label} (${calNode.branch_name})`
         : calNode.label;
     }
-    return `${gas.node_count} nodes averaged`;
+    const count =
+      gas.node_series && gas.node_series.length > 0
+        ? gas.node_series.length
+        : gas.node_count;
+    return `${count} nodes (separate lines)`;
   }, [activeData, viewingAllBranches]);
 
   const machineChartConfig = useMemo(() => {
@@ -394,30 +594,30 @@ export function PerformanceChart({
   const gasChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration => {
       const series = activeData.gas_series.series;
+      const datasets = buildGasChartDatasets(
+        activeData.gas_series,
+        viewingAllBranches,
+        theme,
+      );
       return {
         type: "line",
         data: {
           labels: series.map((pt) => pt.label),
-          datasets: [
-            {
-              label: "Average gas (PPM)",
-              data: series.map((pt) => pt.avg_ppm),
-              borderColor: theme.positive,
-              backgroundColor: withHexAlpha(theme.positive, "22"),
-              fill: true,
-              spanGaps: false,
-              tension: 0.2,
-              pointRadius: series.length > 24 ? 2 : 3,
-              pointHoverRadius: 5,
-            },
-          ],
+          datasets,
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           animation: theme.reducedMotion ? false : undefined,
           plugins: {
-            legend: { display: false },
+            legend: {
+              display: datasets.length > 1,
+              labels: {
+                color: theme.muted,
+                boxWidth: 12,
+                boxHeight: 12,
+              },
+            },
           },
           scales: {
             x: {
@@ -439,48 +639,24 @@ export function PerformanceChart({
         },
       };
     };
-  }, [activeData.gas_series.series, activeData.granularity]);
+  }, [activeData.gas_series, activeData.granularity, viewingAllBranches]);
 
   const complaintsChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => {
-      const series = activeData.complaints.series;
-      return {
-        type: "bar",
-        data: {
-          labels: series.map((pt) => pt.label),
-          datasets: [
-            {
-              label: "Complaints",
-              data: series.map((pt) => pt.count),
-              backgroundColor: theme.control,
-              borderRadius: 3,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: theme.reducedMotion ? false : undefined,
-          plugins: {
-            legend: { display: false },
-          },
-          scales: {
-            x: {
-              ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
-              grid: { color: theme.rule },
-            },
-            y: {
-              beginAtZero: true,
-              suggestedMax: 5,
-              title: { display: true, text: "Reports", color: theme.muted },
-              ticks: { color: theme.muted, precision: 0 },
-              grid: { color: theme.rule },
-            },
-          },
-        },
-      };
-    };
-  }, [activeData.complaints.series]);
+    return (theme: ResolvedTheme): ChartConfiguration =>
+      buildComplaintsChartConfig(
+        activeData.complaints,
+        activeData.granularity,
+        theme,
+      );
+  }, [activeData.complaints, activeData.granularity]);
+
+  const complaintsTotal = activeData.complaints.total ?? 0;
+  const activeComplaintsCount = activeData.complaints.active_count ?? 0;
+  const resolvedComplaintsCount = activeData.complaints.resolved_count ?? 0;
+  const hasComplaintsActivity =
+    analytics !== null &&
+    complaintsTotal > 0 &&
+    activeData.complaints.series.length > 0;
 
   const hasLoadedData = analytics !== null;
   const incidentMetrics = activeData.incident_metrics ?? EMPTY_INCIDENT_METRICS;
@@ -552,15 +728,143 @@ export function PerformanceChart({
   const summary = activeData.summary;
   const formattedRevenue = `RM ${Number(summary.estimated_revenue_myr || 0).toFixed(2)}`;
   const formattedRuntime = `${Number(summary.running_minutes || 0).toFixed(1)} min`;
-  const formattedGas =
-    summary.avg_gas_ppm !== null && summary.avg_gas_ppm !== undefined
+  const calibratedNodeAvgs = activeData.gas_series.nodes
+    .filter((n) => n.calibrated && n.period_avg_ppm !== null && Number.isFinite(n.period_avg_ppm))
+    .map((n) => Number(n.period_avg_ppm));
+  const isMultiNodeGas = calibratedNodeAvgs.length > 1;
+  const formattedGas = isMultiNodeGas
+    ? `${Math.max(...calibratedNodeAvgs).toFixed(1)} ppm`
+    : summary.avg_gas_ppm !== null && summary.avg_gas_ppm !== undefined
       ? `${Number(summary.avg_gas_ppm).toFixed(1)} ppm`
       : "—";
+
+  const visibleMetricOptions = showRevenue
+    ? METRIC_OPTIONS
+    : METRIC_OPTIONS.filter((opt) => opt.key !== "revenue");
+
+  if (machineMetricsOnly) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Machine metric chart"
+            className="flex flex-wrap gap-2"
+          >
+            {visibleMetricOptions.map((opt) => {
+              const active = metricView === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMetricView(opt.key)}
+                  className={
+                    active
+                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  }
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <TimeframeSelect
+            ariaLabel="Analytics timeframe"
+            value={period}
+            options={PERIOD_OPTIONS}
+            disabled={isPending}
+            onChange={handleSelectPeriod}
+          />
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
+          <div className="h-64 w-full min-w-0 sm:h-72">
+            {activeData.machines.length === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No approved machines in this branch.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel={`Machine metrics bar chart showing ${metricView}`}
+                buildConfig={machineChartConfig}
+              />
+            )}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
+            <table className="min-w-full divide-y divide-rule text-left text-sm">
+              <thead className="bg-surface/80">
+                <tr>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
+                    Machine
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Cycles
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Runtime (min)
+                  </th>
+                  {showRevenue && (
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                      Revenue (RM)
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-rule bg-surface">
+                {activeData.machines.length === 0 ? (
+                  <tr>
+                    <td colSpan={showRevenue ? 4 : 3} className="px-3.5 py-3 text-sm text-muted">
+                      No recorded machine activity for this timeframe.
+                    </td>
+                  </tr>
+                ) : (
+                  activeData.machines.map((machine) => (
+                    <tr
+                      key={`${machine.branch_id ?? ""}:${machine.source_id}`}
+                      className="hover:bg-raised/30"
+                    >
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
+                        {machine.label || machine.source_id}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                        {machine.completed_cycles}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                        {machine.running_minutes.toFixed(1)}
+                      </td>
+                      {showRevenue && (
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                          {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <section
       aria-labelledby="branch-analytics-heading"
-      className="space-y-4 rounded-md border border-line bg-surface p-4 sm:space-y-6 sm:p-5"
+      className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:space-y-6 sm:p-5"
     >
       {/* Top Toolbar: Heading + Optional Branch Filter + Period Selector */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -577,13 +881,13 @@ export function PerformanceChart({
               <label htmlFor="branch-analytics-filter" className="sr-only">
                 Filter analytics by branch
               </label>
-              <select
+              <Select
                 id="branch-analytics-filter"
                 aria-label="Filter analytics by branch"
                 value={selectedBranchId}
                 disabled={isPending}
                 onChange={(e) => handleSelectBranch(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 sm:w-auto"
+                className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 sm:w-auto"
               >
                 <option value="all">All branches</option>
                 {branches.map((branch) => (
@@ -591,35 +895,17 @@ export function PerformanceChart({
                     {branch.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
-          <div
-            role="group"
-            aria-label="Analytics timeframe"
-            className="flex flex-wrap gap-2"
-          >
-            {PERIOD_OPTIONS.map((opt) => {
-              const active = period === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={isPending}
-                  onClick={() => handleSelectPeriod(opt.key)}
-                  className={
-                    active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  }
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <TimeframeSelect
+            ariaLabel="Analytics timeframe"
+            value={period}
+            options={PERIOD_OPTIONS}
+            disabled={isPending}
+            onChange={handleSelectPeriod}
+          />
         </div>
       </div>
 
@@ -627,7 +913,7 @@ export function PerformanceChart({
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-md border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+          className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
         >
           {errorMessage}
         </div>
@@ -638,26 +924,28 @@ export function PerformanceChart({
         aria-label="Overview performance summary"
         className="grid grid-cols-2 gap-3 lg:grid-cols-4"
       >
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Completed cycles</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? summary.completed_cycles : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Total runtime</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedRuntime : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Est. revenue</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedRevenue : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">Avg gas PPM</dt>
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
+          <dt className="text-xs font-medium text-muted">
+            {isMultiNodeGas ? "Peak node avg gas" : "Avg gas PPM"}
+          </dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedGas : "—"}
           </dd>
@@ -666,7 +954,7 @@ export function PerformanceChart({
 
       {/* Section 1: Machine Metrics Bar Chart (Toggleable) + Exact Breakdown Table */}
       {showMachineMetrics && (
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Machine metrics</h3>
 
@@ -685,8 +973,8 @@ export function PerformanceChart({
                   onClick={() => setMetricView(opt.key)}
                   className={
                     active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   }
                 >
                   {opt.label}
@@ -698,7 +986,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
           {activeData.machines.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               {viewingAllBranches
                 ? (branches?.length ?? 0) === 0
                   ? "No branches recorded yet."
@@ -713,7 +1001,7 @@ export function PerformanceChart({
           )}
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
           <table className="min-w-full divide-y divide-rule text-left text-sm">
             <thead className="bg-surface/80">
               <tr>
@@ -784,7 +1072,7 @@ export function PerformanceChart({
       )}
 
       {/* Section 2: Estimated Revenue Timeline (Hourly for Today; Cumulative for 7d/30d) */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">
             {revenueView.heading}
@@ -796,7 +1084,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0">
           {activeData.revenue_series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No revenue intervals recorded yet.
             </div>
           ) : (
@@ -809,7 +1097,7 @@ export function PerformanceChart({
       </div>
 
       {/* Section 3: Average Environmental Gas (PPM) */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">
             Average environmental gas
@@ -819,7 +1107,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0">
           {activeData.gas_series.series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No gas telemetry recorded for this timeframe.
             </div>
           ) : (
@@ -838,7 +1126,7 @@ export function PerformanceChart({
       </div>
 
       {/* Section 4: Incident Metrics */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Incident metrics</h3>
           <span className="text-xs font-medium text-faint">
@@ -850,14 +1138,14 @@ export function PerformanceChart({
           aria-label="Incident metrics summary"
           className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
         >
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Incidents</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? incidentMetrics.total_incidents : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Critical alerts</dt>
             <dd
               className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
@@ -870,28 +1158,28 @@ export function PerformanceChart({
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Unresolved</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? unresolvedIncidentsCount : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Resolved</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? incidentMetrics.resolved_count : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Avg resolution</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {formattedResolveDuration}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">By domain</dt>
             <dd className="mt-1 text-sm font-bold tabular-nums text-ink sm:text-base">
               {hasLoadedData
@@ -903,7 +1191,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-56 w-full min-w-0">
           {!hasIncidentActivity ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No incidents recorded in this timeframe.
             </div>
           ) : (
@@ -916,26 +1204,64 @@ export function PerformanceChart({
       </div>
 
       {/* Section 5: Customer Complaints */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Customer complaints</h3>
           <span className="text-xs font-medium text-faint">
-            {activeData.complaints.implemented ? "Count" : "Deferred"}
+            {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
           </span>
         </div>
 
-        <div className="mt-4 h-56 w-full min-w-0">
-          <ChartCanvas
-            ariaLabel="Customer complaints bar chart"
-            buildConfig={complaintsChartConfig}
-          />
-        </div>
+        <dl
+          aria-label="Customer complaints summary"
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
+        >
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Total complaints</dt>
+            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
+              {hasLoadedData ? complaintsTotal : "—"}
+            </dd>
+          </div>
 
-        {!activeData.complaints.implemented && (
-          <p className="mt-3 text-xs text-muted">
-            Customer complaints integration is not yet connected.
-          </p>
-        )}
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Active complaints</dt>
+            <dd
+              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
+                hasLoadedData && activeComplaintsCount > 0
+                  ? "text-warning"
+                  : "text-ink"
+              }`}
+            >
+              {hasLoadedData ? activeComplaintsCount : "—"}
+            </dd>
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
+            <dt className="text-xs font-medium text-muted">Resolved complaints</dt>
+            <dd
+              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
+                hasLoadedData && resolvedComplaintsCount > 0
+                  ? "text-positive"
+                  : "text-ink"
+              }`}
+            >
+              {hasLoadedData ? resolvedComplaintsCount : "—"}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="mt-4 h-64 w-full min-w-0">
+          {!hasComplaintsActivity ? (
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+              No customer complaints recorded in this timeframe.
+            </div>
+          ) : (
+            <ChartCanvas
+              ariaLabel="Customer complaints by category combo chart"
+              buildConfig={complaintsChartConfig}
+            />
+          )}
+        </div>
       </div>
     </section>
   );

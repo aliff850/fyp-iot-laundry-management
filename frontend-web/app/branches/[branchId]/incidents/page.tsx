@@ -6,7 +6,7 @@ import { BranchWorkspaceShell } from "@/components/workspace/layout/BranchWorksp
 import { BranchIncidentsClient } from "@/components/workspace/incidents/BranchIncidentsClient";
 import { getBranch, getBranchIncidents, getMembership } from "@/lib/auth/business";
 
-export const metadata: Metadata = { title: "Active Incidents" };
+export const metadata: Metadata = { title: "Incidents" };
 export const dynamic = "force-dynamic";
 
 interface BranchIncidentsPageProps {

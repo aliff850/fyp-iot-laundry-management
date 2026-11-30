@@ -15,8 +15,9 @@ import {
   useActionToast,
   withActionToast,
 } from "@/components/workspace/common/ActionToastContext";
-import { inputClass, primaryButton, secondaryButton, textLink } from "@/lib/auth/styles";
+import { inputClass, secondaryButton, textLink } from "@/lib/auth/styles";
 import type { ManagerOption } from "@/lib/auth/business";
+import { Button, Input, Select } from "@/components/ui";
 
 export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
   const router = useRouter();
@@ -192,7 +193,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
   ) => (
     <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
       <span>{label}</span>
-      <input
+      <Input
         name={name}
         value={values[name]}
         onChange={event => setValues(v => ({ ...v, [name]: event.target.value }))}
@@ -201,7 +202,6 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
         maxLength={maxLength}
         pattern={pattern}
         placeholder={placeholder}
-        className={inputClass}
       />
     </label>
   );
@@ -229,7 +229,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
         </li>
       </ol>
 
-      <section className="rounded-md border border-line bg-surface p-5 md:p-6">
+      <section className="rounded-xl border border-line bg-surface p-5 md:p-6">
         {step === 0 && (
           <div className="grid gap-4 md:grid-cols-2">
             <div className="md:col-span-2">{field("name", "Branch name", true, "text", 120, undefined, "e.g., MSU Shah Alam")}</div>
@@ -240,7 +240,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
             {field("contact_phone", "Contact phone", true, "tel", 32, "^[+()0-9 .-]+$", "e.g., +60123456789")}
 
             {/* Opening Hours Section: 24 Hours / Always Open Toggle with Custom Fallback */}
-            <div className="md:col-span-2 space-y-3.5 rounded-md border border-line bg-canvas/40 p-4">
+            <div className="md:col-span-2 space-y-3.5 rounded-lg border border-line bg-canvas/40 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Clock className="size-4 text-accent" aria-hidden="true" />
@@ -259,7 +259,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                     type="button"
                     aria-pressed={is24Hours}
                     onClick={() => handleToggle24Hours(!is24Hours)}
-                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-4 py-2 text-xs sm:text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${is24Hours
+                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-xs sm:text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${is24Hours
                       ? "border-accent bg-accent/15 text-ink font-semibold"
                       : "border-control bg-surface text-muted hover:border-ink hover:text-ink hover:bg-raised"
                       }`}
@@ -274,27 +274,25 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                   <div className="grid gap-3 sm:grid-cols-2 pt-2 border-t border-rule">
                     <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
                       <span>Opening time</span>
-                      <input
+                      <Input
                         type="time"
                         value={openTime}
                         onChange={e => handleTimeChange(e.target.value, closeTime)}
                         required
-                        className={inputClass}
                       />
                     </label>
                     <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
                       <span>Closing time</span>
-                      <input
+                      <Input
                         type="time"
                         value={closeTime}
                         onChange={e => handleTimeChange(openTime, e.target.value)}
                         required
-                        className={inputClass}
                       />
                     </label>
                   </div>
                 ) : (
-                  <div className="rounded-md border border-rule bg-surface/60 px-3.5 py-2.5 text-xs text-muted">
+                  <div className="rounded-xl border border-rule bg-surface/60 px-3.5 py-2.5 text-xs text-muted">
                     Operating 24/7 continuous laundry machine availability without scheduled closing.
                   </div>
                 )}
@@ -342,13 +340,13 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
               </p>
             </div>
             {managers.length === 0 ? (
-              <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+              <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
                 No eligible managers found in this organization.
               </p>
             ) : (
               <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
                 <span>Manager</span>
-                <select
+                <Select
                   name="primary_manager_user_id"
                   value={values.primary_manager_user_id}
                   onChange={event => setValues(v => ({ ...v, primary_manager_user_id: event.target.value }))}
@@ -359,7 +357,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                       {m.full_name} ({m.role === "owner" ? "Owner" : m.role === "branch_manager" ? "Branch manager" : "Eligible (Unassigned)"})
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
           </div>
@@ -373,7 +371,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                 Verify location information and assigned manager before creating this branch.
               </p>
             </div>
-            <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 rounded-md border border-rule bg-raised/30 p-4 text-sm">
+            <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 rounded-lg border border-rule bg-raised/30 p-4 text-sm">
               <div>
                 <dt className="text-xs text-muted">Name</dt>
                 <dd className="mt-0.5 font-semibold text-ink">{values.name}</dd>
@@ -430,18 +428,16 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
         ))}
 
       {photoUploadState.error && photoUploadState.failedBranchId ? (
-        <div className="space-y-3 rounded-md border border-line bg-surface p-4 text-xs text-muted">
+        <div className="space-y-3 rounded-xl border border-line bg-surface p-4 text-xs text-muted">
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <button
-              type="button"
+            <Button variant="secondary" size="sm"
               disabled={draftImages.length === 0 || photoUploadState.uploading}
               onClick={() =>
                 void uploadPendingImages(photoUploadState.failedBranchId!, draftImages)
               }
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-ink bg-ink px-3.5 text-xs font-semibold text-surface transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
             >
               Retry failed uploads
-            </button>
+            </Button>
             <Link
               href={`/branches/${photoUploadState.failedBranchId}/details`}
               className={secondaryButton}
@@ -464,14 +460,12 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
         </Link>
         <div className="flex flex-wrap items-center gap-3">
           {step > 0 && (
-            <button type="button" className={secondaryButton} onClick={() => setStep(s => s - 1)}>
+            <Button variant="subtle" onClick={() => setStep(s => s - 1)}>
               Back
-            </button>
+            </Button>
           )}
           {step < 2 ? (
-            <button
-              type="button"
-              className={primaryButton}
+            <Button variant="primary"
               onClick={() => {
                 if (step === 0) {
                   if (
@@ -519,19 +513,18 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
               }}
             >
               Continue
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button variant="primary"
               type="submit"
               disabled={pending || !requestId || photoUploadState.uploading || Boolean(state.branchId)}
-              className={primaryButton}
             >
               {pending
                 ? "Creating…"
                 : photoUploadState.uploading
                   ? "Uploading photos…"
                   : "Create branch"}
-            </button>
+            </Button>
           )}
         </div>
       </div>

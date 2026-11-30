@@ -55,7 +55,7 @@ export function WorkspaceShell({
     <div className="flex min-h-screen flex-col font-sans text-sm leading-normal text-ink scheme-dark">
       <a
         href="#main-content"
-        className="sr-only rounded-md bg-ink p-3 text-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50"
+        className="sr-only rounded-lg bg-ink p-3 text-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50"
       >
         Skip to content
       </a>

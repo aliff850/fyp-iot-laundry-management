@@ -3,6 +3,9 @@
 import React, { useEffect, useRef } from "react";
 import Chart from "chart.js/auto";
 import type { ChartConfiguration } from "chart.js";
+import { buildTheme } from "@/components/workspace/branches/ChartCanvas";
+
+Chart.defaults.font.family = '"Manrope", sans-serif';
 
 export type ChartTokenName =
   | "accent"
@@ -37,26 +40,20 @@ export interface MachineStatisticsChartProps {
   ariaLabel?: string;
 }
 
-const TOKEN_FALLBACKS: Record<string, string> = {
-  accent: "#ef6268",
-  positive: "#79c5a6",
-  warning: "#dfb463",
-  "navy-selected": "#223d5b",
-  muted: "#b4b4ba",
-  control: "#8c8a93",
-  ink: "#f2f2f3",
-  line: "#2c2b30",
-  surface: "#131217",
-};
-
 function resolveThemeColor(token: string): string {
-  if (typeof window !== "undefined") {
-    const val = getComputedStyle(document.documentElement)
-      .getPropertyValue(`--color-${token}`)
-      .trim();
-    if (val) return val;
-  }
-  return TOKEN_FALLBACKS[token] ?? "#f2f2f3";
+  const theme = buildTheme();
+  const map: Record<string, string> = {
+    accent: theme.accent,
+    positive: theme.positive,
+    warning: theme.warning,
+    "navy-selected": theme.navySelected,
+    muted: theme.muted,
+    control: theme.control,
+    ink: theme.ink,
+    line: theme.line,
+    surface: theme.surface,
+  };
+  return map[token] ?? theme.ink;
 }
 
 export function MachineStatisticsChart({
@@ -214,7 +211,7 @@ export function MachineStatisticsChart({
   }, [type, stacked, showLegend, precision, labels, datasets, unit]);
 
   return (
-    <figure className="space-y-4 rounded-md border border-rule bg-raised p-4">
+    <figure className="space-y-4 rounded-lg border border-rule bg-raised p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">{title}</h3>
         {subtitle && <span className="text-xs text-muted">{subtitle}</span>}

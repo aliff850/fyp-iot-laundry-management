@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, Clock, Phone } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
+import { Heading, StatusBadge } from "@/components/ui";
 import {
   WorkspaceVerticalNav,
   type WorkspaceVerticalNavItem,
@@ -77,7 +78,7 @@ export function BranchWorkspaceShell({
     },
     {
       id: "incidents",
-      label: "Active Incidents",
+      label: "Incidents",
       href: `/branches/${branch.id}/incidents`,
       icon: "incidents",
       visible: isOwner || isManager || isMachineTech || isLpgTech,
@@ -170,7 +171,7 @@ export function BranchWorkspaceShell({
           {/* Right Column: Hero Card & Active Tab Content */}
           <div className="min-w-0 flex-1 space-y-6 md:space-y-8">
             {/* Branch Identity & Meta Hero Card */}
-            <div className="overflow-hidden rounded-md border border-line bg-surface">
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
               {headerImage?.image_url && (
                 <div className="relative h-28 w-full overflow-hidden border-b border-rule bg-raised sm:h-36 md:h-40">
                   <Image
@@ -188,29 +189,20 @@ export function BranchWorkspaceShell({
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                      <Heading as="h1" preset="pageTitle">
                         {branch.name}
-                      </h1>
-                      <span
-                        className={`rounded border px-2.5 py-0.5 text-xs font-medium ${
-                          branch.service_status === "open"
-                            ? "border-positive/30 bg-positive/10 text-positive"
-                            : "border-warning/30 bg-warning/10 text-warning"
-                        }`}
+                      </Heading>
+                      <StatusBadge
+                        tone={branch.service_status === "open" ? "positive" : "warning"}
+                        dot
                       >
                         {branch.service_status === "open"
                           ? "Open to customers"
                           : "Closed to customers"}
-                      </span>
-                      <span
-                        className={`rounded border px-2.5 py-0.5 text-xs font-medium ${
-                          branch.is_published
-                            ? "border-navy-selected bg-navy text-ink"
-                            : "border-line bg-raised text-muted"
-                        }`}
-                      >
+                      </StatusBadge>
+                      <StatusBadge tone={branch.is_published ? "accent" : "neutral"}>
                         {branch.is_published ? "Published" : "Unpublished"}
-                      </span>
+                      </StatusBadge>
                     </div>
                     <p className="text-xs text-muted">
                       {branch.address}, {branch.city}, {branch.region} {branch.postal_code}

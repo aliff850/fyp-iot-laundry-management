@@ -372,3 +372,156 @@ def test_machine_maintenance_can_test_cycles_and_service_but_cannot_edit_setting
         ("owner", "branch_manager", "machine_maintenance"),
         ("owner", "branch_manager", "machine_maintenance"),
     ]
+
+
+def test_list_machine_state_includes_lifetime_usage_without_financial_fields(monkeypatch):
+    conn = MagicMock()
+    now = datetime.now(timezone.utc)
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "source_id": "washer-sim-01",
+            "device_type": "washer",
+            "source_kind": "simulated",
+            "label": "Washer 01",
+            "capacity_kg": 15,
+            "state_payload": {
+                "state": "idle",
+                "settings": {"price_myr": "6.00", "duration_seconds": 35},
+                "programs": {"standard": {"price_myr": "6.00", "duration_seconds": 35}},
+            },
+            "cloud_seen_at": now,
+            "gateway_seen_at": now,
+            "active_incident_id": None,
+            "active_incidents_count": 0,
+            "completed_cycles": 41,
+            "total_running_seconds": 1441,
+        }
+    ]
+    monkeypatch.setattr(machines, "_database", mock_db(conn))
+    monkeypatch.setattr(
+        machines,
+        "_authorize_branch_access",
+        lambda *_args: ({"organization_id": ORG, "role": "machine_maintenance"}, {}),
+    )
+
+    result = machines.list_machine_state(BRANCH, {"id": uuid4()})
+    assert len(result["machines"]) == 1
+    machine = result["machines"][0]
+    assert machine["usage"] == {
+        "completed_cycles": 41,
+        "total_running_seconds": 1441,
+        "total_running_minutes": 24.0,
+    }
+    assert "price_myr" not in (machine["data"]["settings"] or {})
+
+
+def test_upload_and_delete_machine_image_uses_devices_capabilities(monkeypatch):
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        {"id": DEVICE},
+        {"id": DEVICE, "capabilities": {"supports_wash": True, "image_path": "old/path.png"}},
+    ]
+    monkeypatch.setattr(machines, "_database", mock_db(conn))
+    monkeypatch.setattr(machines, "_configuration", lambda: ("https://example.supabase.co", "anon", "db"))
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "test-secret")
+    monkeypatch.setattr(
+        machines,
+        "_authorize_branch_access",
+        lambda *_args: ({"organization_id": ORG, "role": "machine_maintenance"}, {}),
+    )
+    monkeypatch.setattr(
+        machines,
+        "decode_and_inspect_image",
+        lambda *_args, **_kw: (b"\x89PNGdata", "image/png", "png", "abcdef123456"),
+    )
+    uploaded = []
+    deleted = []
+    monkeypatch.setattr(
+        machines,
+        "upload_storage_object",
+        lambda _u, _s, bucket, path, *_a, **_kw: (uploaded.append((bucket, path)) or f"https://cdn.example/{bucket}/{path}"),
+    )
+    monkeypatch.setattr(
+        machines,
+        "delete_storage_object_best_effort",
+        lambda _u, _s, bucket, path, **_kw: deleted.append((bucket, path)),
+    )
+
+    body = machines.MachineImageUpload(content_type="image/png", data_base64="A" * 32)
+    res = machines.upload_machine_image(BRANCH, "washer-sim-01", body, {"id": uuid4()})
+    assert res["source_id"] == "washer-sim-01"
+    assert res["image_url"].startswith("https://cdn.example/branch-images/")
+    assert len(uploaded) == 1
+    assert deleted == [("branch-images", "old/path.png")]
+
+    conn2 = MagicMock()
+    conn2.execute.return_value.fetchone.return_value = {
+        "id": DEVICE,
+        "capabilities": {
+            "supports_wash": True,
+            "image_url": res["image_url"],
+            "image_path": uploaded[0][1],
+        },
+    }
+    monkeypatch.setattr(machines, "_database", mock_db(conn2))
+    del_res = machines.delete_machine_image(BRANCH, "washer-sim-01", {"id": uuid4()})
+    assert del_res == {"source_id": "washer-sim-01", "image_url": None}
+    assert deleted[-1] == ("branch-images", uploaded[0][1])
+
+
+def test_update_machine_label_trims_and_persists(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+    from uuid import UUID
+    from fastapi import HTTPException
+    import machine_operations
+
+    branch_id = UUID("11111111-1111-4111-8111-111111111111")
+    org_id = UUID("22222222-2222-4222-8222-222222222222")
+    user_id = "33333333-3333-4333-8333-333333333333"
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = {
+        "source_id": "washer-sim-01",
+        "label": "Front Washer 01",
+    }
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(machine_operations, "_database", db)
+    monkeypatch.setattr(
+        machine_operations,
+        "_authorize_branch_access",
+        lambda _conn, _uid, _bid, _roles: ({"organization_id": org_id, "role": "machine_maintenance"}, {"id": branch_id}),
+    )
+
+    res = machine_operations.update_machine_label(
+        branch_id,
+        "washer-sim-01",
+        machine_operations.MachineLabelUpdate(label="  Front   Washer   01  "),
+        user={"id": user_id},
+    )
+    assert res == {"source_id": "washer-sim-01", "label": "Front Washer 01"}
+
+    # Blank whitespace-only label is rejected with 422
+    with pytest.raises(HTTPException) as exc_blank:
+        machine_operations.update_machine_label(
+            branch_id,
+            "washer-sim-01",
+            machine_operations.MachineLabelUpdate(label="   "),
+            user={"id": user_id},
+        )
+    assert exc_blank.value.status_code == 422
+
+    # Missing machine returns 404
+    conn.execute.return_value.fetchone.return_value = None
+    with pytest.raises(HTTPException) as exc_404:
+        machine_operations.update_machine_label(
+            branch_id,
+            "missing-washer",
+            machine_operations.MachineLabelUpdate(label="Washer 99"),
+            user={"id": user_id},
+        )
+    assert exc_404.value.status_code == 404

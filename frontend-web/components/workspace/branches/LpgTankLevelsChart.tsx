@@ -260,7 +260,7 @@ export function LpgTankLevelsChart({
   return (
     <section
       aria-labelledby="overview-lpg-tank-heading"
-      className="rounded-md border border-line bg-surface p-4 sm:p-5"
+      className="rounded-xl border border-line bg-surface p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="overview-lpg-tank-heading" className="text-base font-bold text-ink">
@@ -272,7 +272,7 @@ export function LpgTankLevelsChart({
       {errorMessage && (
         <div
           role="status"
-          className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
+          className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
         >
           {errorMessage}
         </div>
@@ -280,7 +280,7 @@ export function LpgTankLevelsChart({
 
       <div className="mt-4 h-60 w-full min-w-0 sm:h-64">
         {entries.length === 0 ? (
-          <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+          <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
             No approved LPG edge nodes in this branch.
           </div>
         ) : (
@@ -296,7 +296,7 @@ export function LpgTankLevelsChart({
           {entries.map((entry) => (
             <li
               key={entry.source_id}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-rule bg-raised px-3 py-2"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-rule bg-raised px-3 py-2"
             >
               <span className="truncate font-medium text-ink">{entry.label}</span>
               <span className={`shrink-0 font-semibold tabular-nums ${toneTextClass(entry.tone)}`}>

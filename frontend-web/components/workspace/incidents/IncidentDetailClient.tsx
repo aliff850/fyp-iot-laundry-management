@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -14,6 +13,7 @@ import type { IncidentDetail } from "@/lib/auth/business";
 import { resolveIncidentAction } from "@/app/branches/[branchId]/incidents/[incidentId]/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { formatMytShortDateTime } from "@/lib/formatDate";
+import { Button, LinkButton, Textarea } from "@/components/ui";
 
 interface IncidentDetailClientProps {
   branchId: string;
@@ -37,31 +37,31 @@ function formatResolverRole(
       return {
         label: "Owner",
         className:
-          "inline-flex items-center rounded border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent",
+          "inline-flex items-center rounded-lg border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent",
       };
     case "branch_manager":
       return {
         label: "Branch Manager",
         className:
-          "inline-flex items-center rounded border border-line bg-raised px-2 py-0.5 text-xs font-medium text-ink",
+          "inline-flex items-center rounded-lg border border-line bg-raised px-2 py-0.5 text-xs font-medium text-ink",
       };
     case "machine_maintenance":
       return {
         label: "Machine Maintenance",
         className:
-          "inline-flex items-center rounded border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning",
+          "inline-flex items-center rounded-lg border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning",
       };
     case "lpg_maintenance":
       return {
         label: "LPG Maintenance",
         className:
-          "inline-flex items-center rounded border border-positive/30 bg-positive/10 px-2 py-0.5 text-xs font-medium text-positive",
+          "inline-flex items-center rounded-lg border border-positive/30 bg-positive/10 px-2 py-0.5 text-xs font-medium text-positive",
       };
     default:
       return {
         label: role,
         className:
-          "inline-flex items-center rounded border border-line bg-raised px-2 py-0.5 text-xs font-medium text-muted",
+          "inline-flex items-center rounded-lg border border-line bg-raised px-2 py-0.5 text-xs font-medium text-muted",
       };
   }
 }
@@ -160,19 +160,22 @@ export function IncidentDetailClient({
       {/* Header: Back to Incidents on the left + Device Name, Incident Code & Severity only */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Link
+          <LinkButton
             href={`/branches/${branchId}/incidents`}
-            className="inline-flex min-h-11 min-w-11 w-full shrink-0 items-center justify-center gap-2 rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            variant="subtle"
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
           >
             <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
             <span>Back to Incidents</span>
-          </Link>
+          </LinkButton>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            <h1 className="min-w-0 break-words text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl">
               {incident.asset_name}
             </h1>
-            <span className="inline-flex shrink-0 items-center rounded border border-rule bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-muted">
+            <span className="inline-flex shrink-0 items-center rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-muted">
               {incident.reference_code}
             </span>
           </div>
@@ -180,12 +183,12 @@ export function IncidentDetailClient({
 
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center rounded border px-2.5 py-1 text-xs font-semibold ${severityBadge.className}`}
+            className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-semibold ${severityBadge.className}`}
           >
             {severityBadge.label}
           </span>
           {isResolved && (
-            <span className="inline-flex items-center gap-1.5 rounded border border-positive/40 bg-positive/10 px-2.5 py-1 text-xs font-semibold text-positive">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-positive/40 bg-positive/10 px-2.5 py-1 text-xs font-semibold text-positive">
               <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
               <span>Resolved</span>
             </span>
@@ -195,28 +198,28 @@ export function IncidentDetailClient({
 
       {/* Incident Explanation Section */}
       {incident.diagnosis && (
-        <section className="space-y-4 rounded-md border border-line bg-surface p-5 md:p-6">
+        <section className="space-y-4 rounded-xl border border-line bg-surface p-5 md:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-2.5">
               <ShieldAlert className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden="true" />
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {incident.diagnosis.fault_code && (
-                    <span className="rounded border border-rule bg-raised px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
+                    <span className="rounded-lg border border-rule bg-raised px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
                       {incident.diagnosis.fault_code}
                     </span>
                   )}
-                  <h2 className="text-base font-semibold text-ink">
+                  <h2 className="text-base font-semibold leading-snug text-ink">
                     {incident.diagnosis.title}
                   </h2>
                 </div>
-                <p className="text-sm text-ink">{incident.diagnosis.plain_explanation}</p>
+                <p className="text-sm leading-normal text-ink">{incident.diagnosis.plain_explanation}</p>
               </div>
             </div>
 
             {isLpgGasHazard && (
               <span
-                className={`inline-flex shrink-0 self-start items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                className={`inline-flex shrink-0 self-start items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums ${
                   isEdgeActive
                     ? "border-negative/40 bg-negative/15 text-negative"
                     : "border-positive/40 bg-positive/10 text-positive"
@@ -244,7 +247,7 @@ export function IncidentDetailClient({
           </div>
 
           <div
-            className={`rounded-md border px-3.5 py-2.5 text-xs text-ink ${
+            className={`rounded-lg border px-4 py-3 text-sm leading-normal text-ink ${
               incident.severity === "critical"
                 ? "border-negative/40 bg-negative/10"
                 : "border-warning/30 bg-warning/10"
@@ -260,46 +263,61 @@ export function IncidentDetailClient({
             {incident.diagnosis.safety_precautions}
           </div>
 
-          {incident.diagnosis.likely_causes.length > 0 && (
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold text-ink">Likely Causes</h3>
-              <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
-                {incident.diagnosis.likely_causes.map((cause) => (
-                  <li key={cause}>{cause}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {(incident.diagnosis.likely_causes.length > 0 ||
+            incident.diagnosis.troubleshooting_steps.length > 0) && (
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                incident.diagnosis.likely_causes.length > 0 &&
+                incident.diagnosis.troubleshooting_steps.length > 0
+                  ? "md:grid-cols-2"
+                  : ""
+              }`}
+            >
+              {incident.diagnosis.likely_causes.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-rule bg-raised/30 p-4">
+                  <h3 className="text-sm font-semibold leading-snug text-ink">Likely Causes</h3>
+                  <ul className="list-disc space-y-1.5 pl-4 text-sm leading-normal text-muted">
+                    {incident.diagnosis.likely_causes.map((cause) => (
+                      <li key={cause}>{cause}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          {incident.diagnosis.troubleshooting_steps.length > 0 && (
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold text-ink">Troubleshooting Steps</h3>
-              <ol className="list-decimal space-y-1 pl-4 text-xs text-ink">
-                {incident.diagnosis.troubleshooting_steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
+              {incident.diagnosis.troubleshooting_steps.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-rule bg-raised/30 p-4">
+                  <h3 className="text-sm font-semibold leading-snug text-ink">Troubleshooting Steps</h3>
+                  <ol className="list-decimal space-y-1.5 pl-4 text-sm leading-normal text-ink">
+                    {incident.diagnosis.troubleshooting_steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
             </div>
           )}
         </section>
       )}
 
       {/* Incident Response Section */}
-      <section className="space-y-4 rounded-md border border-line bg-surface p-5 md:p-6">
+      <section className="space-y-4 rounded-xl border border-line bg-surface p-5 md:p-6">
         <div className="flex flex-col gap-3 border-b border-rule pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-base font-semibold text-ink">Incident Response</h2>
+          <h2 className="text-base font-semibold leading-snug text-ink">Incident Response</h2>
 
-          <Link
+          <LinkButton
             href={inspectHref}
-            className="inline-flex min-h-11 min-w-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            variant={incident.domain === "machine" && !isResolved ? "primary" : "secondary"}
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
           >
             <span>{incident.domain === "machine" ? "Go to Machines" : "Inspect Device"}</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-          </Link>
+          </LinkButton>
         </div>
 
         {isResolved ? (
-          <div className="space-y-2.5 rounded-md border border-positive/30 bg-positive/10 p-4 text-sm text-ink">
+          <div className="space-y-2.5 rounded-lg border border-positive/30 bg-positive/10 p-4 text-sm text-ink">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <CheckCircle2
@@ -321,14 +339,14 @@ export function IncidentDetailClient({
               </span>
             </div>
             {incident.resolution_note && (
-              <p className="whitespace-pre-wrap break-words border-t border-positive/20 pt-2.5 text-sm text-ink">
+              <p className="whitespace-pre-wrap break-words border-t border-positive/20 pt-2.5 text-sm leading-normal text-ink">
                 {incident.resolution_note}
               </p>
             )}
           </div>
         ) : incident.domain === "machine" ? (
-          <div className="rounded-md border border-rule bg-raised/40 p-4 text-xs leading-relaxed text-muted sm:text-sm">
-            <p className="text-ink">
+          <div className="rounded-lg border border-rule bg-raised/40 p-4 text-sm leading-relaxed text-ink">
+            <p>
               Machine breakdowns are serviced directly from the Machines workspace. Open this unit via{" "}
               <span className="font-semibold">Go to Machines</span>, put it under maintenance, perform the repair, and click{" "}
               <span className="font-semibold">Complete Service &amp; Return Online</span> — this incident closes automatically once the machine returns to Idle.
@@ -339,7 +357,7 @@ export function IncidentDetailClient({
             {isEdgeActive && (
               <div
                 role="alert"
-                className={`rounded-md border p-3.5 text-xs ${
+                className={`rounded-lg border p-4 text-sm leading-relaxed ${
                   isLpgGasHazard
                     ? "border-negative/50 bg-negative/10 text-ink"
                     : "border-warning/40 bg-warning/10 text-warning"
@@ -363,29 +381,23 @@ export function IncidentDetailClient({
               </div>
             )}
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-muted">
-                Technician observation
-              </span>
-              <textarea
-                rows={4}
-                required
-                minLength={3}
-                value={observation}
-                onChange={(e) => setObservation(e.target.value)}
-                placeholder="Enter inspection remarks or corrective observations regarding this incident..."
-                className="w-full rounded-md border border-control bg-canvas px-3 py-2.5 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-accent"
-              />
-            </label>
+            <Textarea
+              aria-label="Technician observation"
+              rows={4}
+              required
+              minLength={3}
+              value={observation}
+              onChange={(e) => setObservation(e.target.value)}
+              placeholder="Enter technician observation or inspection remarks regarding this incident..."
+            />
 
             <div className="flex flex-col sm:flex-row sm:justify-end">
-              <button
+              <Button variant="primary" size="sm" fullWidthOnMobile
                 type="submit"
                 disabled={isPending || !canResolve}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto"
               >
                 {isPending ? "Saving…" : "Mark incident as resolved"}
-              </button>
+              </Button>
             </div>
           </form>
         )}

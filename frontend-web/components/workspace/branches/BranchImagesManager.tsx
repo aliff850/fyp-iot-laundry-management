@@ -10,6 +10,7 @@ import {
 } from "@/app/branches/[branchId]/details/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { BranchImage } from "@/lib/auth/business";
+import { Button } from "@/components/ui";
 
 export const MAX_BRANCH_PHOTOS = 10;
 export const MAX_BRANCH_PHOTO_BYTES = 5_242_880;
@@ -230,8 +231,8 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
       aria-labelledby={props.mode === "managed" ? "branch-images-heading" : "branch-draft-images-heading"}
       className={
         props.mode === "managed"
-          ? "rounded-md border border-line bg-surface p-5 md:p-6 space-y-4"
-          : "md:col-span-2 space-y-3.5 rounded-md border border-line bg-canvas/40 p-4"
+          ? "rounded-xl border border-line bg-surface p-5 md:p-6 space-y-4"
+          : "md:col-span-2 space-y-3.5 rounded-lg border border-line bg-canvas/40 p-4"
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -264,16 +265,14 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
             multiple
             disabled={isDisabled || remainingSlots === 0}
             onChange={handleFilePick}
-            className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-xs text-ink file:mr-3 file:rounded file:border-0 file:bg-raised file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-xs text-ink file:mr-3 file:rounded file:border-0 file:bg-raised file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
           />
         </label>
 
         {props.mode === "managed" ? (
-          <button
-            type="button"
+          <Button variant="primary" size="sm" fullWidthOnMobile className="shrink-0"
             disabled={isDisabled || queuedFiles.length === 0}
             onClick={handleManagedUpload}
-            className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-navy-selected bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
             <Upload className="size-3.5 shrink-0" aria-hidden="true" />
             <span>
@@ -283,12 +282,12 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
                   ? `Upload ${queuedFiles.length} photos`
                   : "Upload photo"}
             </span>
-          </button>
+          </Button>
         ) : null}
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-md border border-rule bg-canvas px-4 py-6 text-center text-xs text-muted">
+        <div className="rounded-lg border border-rule bg-canvas px-4 py-6 text-center text-xs text-muted">
           No photos attached yet. Branches without photos remain valid and display &ldquo;No images available&rdquo; to customers.
         </div>
       ) : (
@@ -296,7 +295,7 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
           {items.map((item, idx) => (
             <li
               key={item.id}
-              className="flex flex-col overflow-hidden rounded-md border border-rule bg-canvas"
+              className="flex flex-col overflow-hidden rounded-lg border border-rule bg-canvas"
             >
               <div className="relative aspect-video w-full overflow-hidden border-b border-rule bg-raised">
                 <Image
@@ -311,7 +310,7 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
 
               <div className="flex flex-wrap items-center justify-between gap-2 p-2.5">
                 {idx === 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/15 px-2 py-1 text-xs font-semibold text-accent">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/15 px-2 py-1 text-xs font-semibold text-accent">
                     <Star className="size-3 shrink-0" aria-hidden="true" />
                     Cover
                   </span>
@@ -323,26 +322,22 @@ export function BranchImagesManager(props: BranchImagesManagerProps) {
 
                 <div className="flex flex-wrap items-center gap-2">
                   {idx > 0 ? (
-                    <button
-                      type="button"
+                    <Button variant="secondary" size="sm"
                       disabled={isDisabled}
                       onClick={() => handleSetCover(item.id)}
-                      className="inline-flex min-h-11 items-center justify-center rounded border border-control bg-navy px-2.5 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                     >
                       Set as cover
-                    </button>
+                    </Button>
                   ) : null}
 
-                  <button
-                    type="button"
+                  <Button variant="destructive-subtle" size="sm"
                     disabled={isDisabled}
                     aria-label={`Remove photo ${idx + 1}`}
                     onClick={() => handleRemove(item.id)}
-                    className="inline-flex min-h-11 items-center justify-center gap-1 rounded border border-negative/50 bg-negative/10 px-2.5 text-xs font-medium text-negative transition-colors hover:bg-negative/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                   >
                     <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
                     <span>Remove</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             </li>

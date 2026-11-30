@@ -24,6 +24,7 @@ import {
   type UpdateBranchState,
 } from "@/app/branches/[branchId]/details/actions";
 import { deleteWorkspaceBranch } from "@/app/branches/actions";
+import { Button, Input, Select } from "@/components/ui";
 
 const BranchLocationPicker = dynamic(
   () =>
@@ -33,7 +34,7 @@ const BranchLocationPicker = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-72 w-full items-center justify-center rounded-md border border-line bg-canvas text-xs text-muted">
+      <div className="flex h-72 w-full items-center justify-center rounded-lg border border-line bg-canvas text-xs text-muted">
         Loading interactive map…
       </div>
     ),
@@ -187,7 +188,7 @@ export function BranchDetailsForm({
       <form
         action={action}
         aria-label="Edit branch details"
-        className="rounded-md border border-line bg-surface p-5 md:p-6 space-y-6"
+        className="rounded-xl border border-line bg-surface p-5 md:p-6 space-y-6"
       >
         {/* Branch Identity & Service Status */}
         <section className="space-y-4">
@@ -195,59 +196,56 @@ export function BranchDetailsForm({
           <div className="grid gap-4 md:grid-cols-2">
             <label className="block space-y-1.5 text-xs text-muted">
               <span>Branch name</span>
-              <input
+              <Input
                 name="name"
                 required
                 maxLength={120}
                 defaultValue={branch.name}
-                className="min-h-11 w-full rounded border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
               />
             </label>
 
             <label className="block space-y-1.5 text-xs text-muted">
               <span>Service status</span>
-              <select
+              <Select
                 name="service_status"
                 value={serviceStatus}
                 onChange={(e) => setServiceStatus(e.target.value as "open" | "closed")}
-                className="min-h-11 w-full rounded border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                className="min-h-11 w-full rounded-lg border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <option value="open">Open to customers</option>
                 <option value="closed">Closed to customers</option>
-              </select>
+              </Select>
             </label>
 
             <label className="block space-y-1.5 text-xs text-muted">
               <span>Contact phone</span>
-              <input
+              <Input
                 name="contact_phone"
                 required
                 maxLength={32}
-                defaultValue={branch.contact_phone}
-                className="min-h-11 w-full rounded border border-line bg-canvas px-3 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                defaultValue={branch.contact_phone} className="font-mono"
               />
             </label>
 
             {isOwner && managers.length > 0 ? (
               <label className="block space-y-1.5 text-xs text-muted">
                 <span>Primary branch manager</span>
-                <select
+                <Select
                   name="primary_manager_user_id"
                   required
                   defaultValue={branch.primary_manager_user_id}
-                  className="min-h-11 w-full rounded border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {managers.map((manager) => (
                     <option key={manager.user_id} value={manager.user_id}>
                       {manager.full_name} ({roleLabel(manager.role)})
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             ) : (
               <div className="block space-y-1.5 text-xs text-muted">
                 <span>Primary branch manager</span>
-                <div className="flex min-h-11 w-full items-center rounded border border-line bg-canvas/60 px-3 text-sm text-ink">
+                <div className="flex min-h-11 w-full items-center rounded-lg border border-line bg-canvas/60 px-3 text-sm text-ink">
                   {branch.primary_manager?.full_name || "Assigned Branch Manager"}
                 </div>
               </div>
@@ -263,15 +261,15 @@ export function BranchDetailsForm({
               <>
                 <label className="block space-y-1.5 text-xs text-muted">
                   <span>Customer directory visibility</span>
-                  <select
+                  <Select
                     name="is_published"
                     value={isPublished ? "true" : "false"}
                     onChange={(e) => setIsPublished(e.target.value === "true")}
-                    className="min-h-11 w-full rounded border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                    className="min-h-11 w-full rounded-lg border border-line bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <option value="false">Unpublished (hidden from customer app)</option>
                     <option value="true">Published in customer app</option>
-                  </select>
+                  </Select>
                 </label>
                 {isPublished && (
                   <p className="text-xs leading-relaxed text-warning">
@@ -282,7 +280,7 @@ export function BranchDetailsForm({
             ) : (
               <div className="block space-y-1.5 text-xs text-muted">
                 <span>Customer directory visibility</span>
-                <div className="flex min-h-11 w-full items-center rounded border border-line bg-canvas/60 px-3 text-sm text-ink">
+                <div className="flex min-h-11 w-full items-center rounded-lg border border-line bg-canvas/60 px-3 text-sm text-ink">
                   {branch.is_published ? "Published in customer app" : "Unpublished (owner only)"}
                 </div>
               </div>
@@ -294,7 +292,7 @@ export function BranchDetailsForm({
         <section className="space-y-4 border-t border-line pt-5">
           <h2 className="text-sm font-semibold text-ink">Operating Hours</h2>
           <input type="hidden" name="opening_hours" value={openingHoursValue} />
-          <div className="rounded border border-line bg-canvas p-3.5 space-y-3">
+          <div className="rounded-lg border border-line bg-canvas p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {HOURS_PRESETS.map((preset) => {
@@ -314,7 +312,7 @@ export function BranchDetailsForm({
                           setCloseTime(preset.close);
                         }
                       }}
-                      className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? "border-accent bg-accent/15 text-accent"
                           : "border-line bg-surface text-muted hover:text-ink"
@@ -332,20 +330,18 @@ export function BranchDetailsForm({
               <div className="grid gap-3 sm:grid-cols-2 pt-1">
                 <label className="block space-y-1 text-xs text-muted">
                   <span>Opens at</span>
-                  <input
+                  <Input
                     type="time"
                     value={openTime}
-                    onChange={(e) => setOpenTime(e.target.value || "07:00")}
-                    className="h-9 w-full rounded border border-line bg-surface px-2.5 font-mono text-xs text-ink"
+                    onChange={(e) => setOpenTime(e.target.value || "07:00")} size="sm" className="font-mono"
                   />
                 </label>
                 <label className="block space-y-1 text-xs text-muted">
                   <span>Closes at</span>
-                  <input
+                  <Input
                     type="time"
                     value={closeTime}
-                    onChange={(e) => setCloseTime(e.target.value || "23:00")}
-                    className="h-9 w-full rounded border border-line bg-surface px-2.5 font-mono text-xs text-ink"
+                    onChange={(e) => setCloseTime(e.target.value || "23:00")} size="sm" className="font-mono"
                   />
                 </label>
               </div>
@@ -358,7 +354,7 @@ export function BranchDetailsForm({
             value={scheduleEnabled ? JSON.stringify(weeklyHours) : "null"}
           />
 
-          <div className="rounded border border-line bg-canvas p-3.5 space-y-3">
+          <div className="rounded-lg border border-line bg-canvas p-3.5 space-y-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-xs font-medium text-ink">
                 <input
@@ -371,13 +367,11 @@ export function BranchDetailsForm({
               </label>
 
               {scheduleEnabled && (
-                <button
-                  type="button"
+                <Button variant="subtle" size="sm"
                   onClick={() => setWeeklyHours(buildDefaultSchedule(is24Hours, openTime, closeTime))}
-                  className="min-h-11 rounded border border-control bg-surface px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-ink/40"
                 >
                   Apply daily hours to Mon–Sun
-                </button>
+                </Button>
               )}
             </div>
 
@@ -392,7 +386,7 @@ export function BranchDetailsForm({
                   return (
                     <div
                       key={key}
-                      className="flex flex-col gap-2 rounded border border-rule bg-surface p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 rounded-lg border border-rule bg-surface p-2.5 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="flex items-center gap-3">
                         <span className="w-10 text-xs font-semibold text-ink">{label}</span>
@@ -405,7 +399,7 @@ export function BranchDetailsForm({
                               [key]: isDayOpen ? [] : [{ open: "07:00", close: "23:00" }],
                             }));
                           }}
-                          className={`min-h-11 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          className={`min-h-11 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                             isDayOpen
                               ? "border-navy-selected bg-navy-selected text-ink"
                               : "border-control bg-canvas text-muted"
@@ -419,7 +413,7 @@ export function BranchDetailsForm({
                         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                           <label className="block space-y-1 text-xs text-muted">
                             <span className="sm:sr-only">Opens</span>
-                            <input
+                            <Input
                               type="time"
                               aria-label={`${label} opening time`}
                               value={openVal}
@@ -429,13 +423,12 @@ export function BranchDetailsForm({
                                   ...prev,
                                   [key]: [{ open: nextOpen, close: first?.close ?? "23:00" }],
                                 }));
-                              }}
-                              className="min-h-11 w-full rounded border border-control bg-canvas px-2.5 font-mono text-xs text-ink"
+                              }} size="sm" className="font-mono"
                             />
                           </label>
                           <label className="block space-y-1 text-xs text-muted">
                             <span className="sm:sr-only">Closes</span>
-                            <input
+                            <Input
                               type="time"
                               aria-label={`${label} closing time`}
                               value={closeVal}
@@ -445,8 +438,7 @@ export function BranchDetailsForm({
                                   ...prev,
                                   [key]: [{ open: first?.open ?? "07:00", close: nextClose }],
                                 }));
-                              }}
-                              className="min-h-11 w-full rounded border border-control bg-canvas px-2.5 font-mono text-xs text-ink"
+                              }} size="sm" className="font-mono"
                             />
                           </label>
                         </div>
@@ -465,42 +457,38 @@ export function BranchDetailsForm({
           <div className="grid gap-4 md:grid-cols-2">
             <label className="block space-y-1.5 text-xs text-muted md:col-span-2">
               <span>Street address</span>
-              <input
+              <Input
                 name="address"
                 required
                 maxLength={240}
                 defaultValue={branch.address}
-                className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm text-ink"
               />
             </label>
             <label className="block space-y-1.5 text-xs text-muted">
               <span>City</span>
-              <input
+              <Input
                 name="city"
                 required
                 maxLength={100}
                 defaultValue={branch.city}
-                className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm text-ink"
               />
             </label>
             <label className="block space-y-1.5 text-xs text-muted">
               <span>State / region</span>
-              <input
+              <Input
                 name="region"
                 required
                 maxLength={100}
                 defaultValue={branch.region}
-                className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm text-ink"
               />
             </label>
             <label className="block space-y-1.5 text-xs text-muted">
               <span>Postal code</span>
-              <input
+              <Input
                 name="postal_code"
                 required
                 maxLength={20}
-                defaultValue={branch.postal_code}
-                className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm font-mono text-ink"
+                defaultValue={branch.postal_code} className="font-mono"
               />
             </label>
           </div>
@@ -523,14 +511,13 @@ export function BranchDetailsForm({
         </section>
 
         <div className="flex justify-end border-t border-line pt-4">
-          <button
+          <Button variant="primary" fullWidthOnMobile
             type="submit"
             disabled={pending}
             aria-busy={pending}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-ink bg-ink px-4 py-2 text-sm font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none sm:w-auto"
           >
             {pending ? "Saving changes…" : "Save changes"}
-          </button>
+          </Button>
         </div>
       </form>
 
@@ -543,7 +530,7 @@ export function BranchDetailsForm({
       />
 
       {isOwner ? (
-        <section className="rounded-md border border-negative/40 bg-surface p-5 md:p-6">
+        <section className="rounded-xl border border-negative/40 bg-surface p-5 md:p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-ink">Delete Branch</h2>
@@ -553,32 +540,26 @@ export function BranchDetailsForm({
             </div>
 
             {!confirmingDelete ? (
-              <button
-                type="button"
+              <Button variant="destructive-subtle" size="sm"
                 onClick={() => setConfirmingDelete(true)}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-negative/50 bg-negative/10 px-3.5 text-xs font-medium text-negative transition-colors hover:bg-negative/20 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
                 Delete branch
-              </button>
+              </Button>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <Button variant="secondary" size="sm"
                   disabled={isDeleting}
                   onClick={() => setConfirmingDelete(false)}
-                  className="inline-flex min-h-11 items-center rounded-md border border-control bg-navy px-3.5 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
                 >
                   Cancel
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button variant="destructive" size="sm"
                   disabled={isDeleting}
                   onClick={handleDeleteBranch}
-                  className="inline-flex min-h-11 items-center rounded-md border border-negative bg-negative px-3.5 text-xs font-semibold text-surface transition-colors hover:border-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
                 >
                   {isDeleting ? "Deleting…" : "Confirm delete"}
-                </button>
+                </Button>
               </div>
             )}
           </div>

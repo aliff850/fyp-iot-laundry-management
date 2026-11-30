@@ -11,6 +11,7 @@ import {
   useActionToast,
   withActionToast,
 } from "@/components/workspace/common/ActionToastContext";
+import { Button } from "@/components/ui";
 
 export interface OrganizationLogoCardProps {
   organizationName: string;
@@ -69,12 +70,12 @@ export function OrganizationLogoCard({
               width={56}
               height={56}
               unoptimized
-              className="size-14 shrink-0 rounded-md border border-rule bg-canvas object-cover"
+              className="size-14 shrink-0 rounded-lg border border-rule bg-canvas object-cover"
             />
           ) : (
             <div
               aria-label={`${organizationName} initials fallback`}
-              className="flex size-14 shrink-0 items-center justify-center rounded-md border border-rule bg-raised text-base font-bold text-ink"
+              className="flex size-14 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised text-base font-bold text-ink"
             >
               {initialsFromName(organizationName)}
             </div>
@@ -92,13 +93,12 @@ export function OrganizationLogoCard({
 
         {activeLogoUrl && (
           <form action={removeAction}>
-            <button
+            <Button variant="secondary" size="sm" fullWidthOnMobile
               type="submit"
               disabled={uploadPending || removePending}
-              className="min-h-11 w-full rounded-md border border-control bg-canvas px-4 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-50 sm:w-auto"
             >
               {removePending ? "Removing…" : "Remove logo"}
-            </button>
+            </Button>
           </form>
         )}
       </div>
@@ -134,17 +134,16 @@ export function OrganizationLogoCard({
               }
               setSelectedFileName(file.name);
             }}
-            className="min-h-11 w-full min-w-0 rounded-md border border-control bg-canvas px-3 py-2 text-xs text-ink file:mr-3 file:rounded file:border-0 file:bg-raised file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+            className="min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-xs text-ink file:mr-3 file:rounded file:border-0 file:bg-raised file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
           />
         </label>
 
-        <button
+        <Button variant="primary" size="sm" fullWidthOnMobile
           type="submit"
           disabled={uploadPending || removePending || Boolean(clientError) || !selectedFileName}
-          className="min-h-11 w-full whitespace-nowrap rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-50 sm:w-auto"
         >
           {uploadPending ? "Uploading…" : "Upload logo"}
-        </button>
+        </Button>
       </form>
     </>
   );
@@ -160,7 +159,7 @@ export function OrganizationLogoCard({
   return (
     <section
       aria-labelledby="org-logo-heading"
-      className="rounded-md border border-rule bg-surface p-4 sm:p-6"
+      className="rounded-xl border border-rule bg-surface p-4 sm:p-6"
     >
       {content}
     </section>

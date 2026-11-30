@@ -35,16 +35,18 @@ def handle_result(message, client=None):
     try:
         result = json.loads(message.payload)
         parts = message.topic.split("/")
-        if len(parts) != 5 or parts[0] != "branches" or parts[2] != "devices" or parts[4] != "command-results":
+        is_local = len(parts) == 4 and parts[0] == "local" and parts[1] == "devices" and parts[3] == "command-results"
+        is_legacy = len(parts) == 5 and parts[0] == "branches" and parts[2] == "devices" and parts[4] == "command-results"
+        if not (is_local or is_legacy):
             return
         cid = result.get("command_id")
-        source = parts[3]
+        source = parts[2] if is_local else parts[3]
         if result.get("source_id") != source or result.get("status") not in ("applied", "rejected"):
             return
         conn = db()
         try:
             binding = active_binding(conn)
-            if not binding or parts[1] != binding["branch_id"]:
+            if not binding or (is_legacy and parts[1] != binding["branch_id"]):
                 return
             with conn.cursor() as cur:
                 cur.execute("""UPDATE machine_commands SET status=%s, reason=%s, result_at=UTC_TIMESTAMP(6)
@@ -58,8 +60,9 @@ def handle_result(message, client=None):
             conn.commit()
             expected = "succeeded" if result["status"] == "applied" else "failed"
             if client and stored and stored["status"] == expected:
-                client.publish(f"branches/{binding['branch_id']}/devices/{source}/command-result-acks",
-                               json.dumps({"command_id": cid}), qos=1)
+                ack_payload = json.dumps({"command_id": cid})
+                client.publish(f"local/devices/{source}/command-result-acks", ack_payload, qos=1)
+                client.publish(f"branches/{binding['branch_id']}/devices/{source}/command-result-acks", ack_payload, qos=1)
         finally:
             conn.close()
     except (ValueError, TypeError, KeyError, pymysql.MySQLError):
@@ -102,8 +105,9 @@ def dispatch(client):
                     "action": row["action"], "arguments": json.loads(row["arguments_json"]),
                     "expires_at": row["expires_at"].replace(tzinfo=timezone.utc).isoformat(),
                     "expires_epoch_ms": int(row["expires_at"].replace(tzinfo=timezone.utc).timestamp() * 1000)}
-                topic = f"branches/{binding['branch_id']}/devices/{row['source_id']}/commands"
-                client.publish(topic, json.dumps(payload), qos=1)
+                encoded_payload = json.dumps(payload)
+                client.publish(f"local/devices/{row['source_id']}/commands", encoded_payload, qos=1)
+                client.publish(f"branches/{binding['branch_id']}/devices/{row['source_id']}/commands", encoded_payload, qos=1)
         conn.commit()
     finally:
         conn.close()
@@ -126,8 +130,10 @@ def main():
                     cur.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s
                         AND status='active' AND source_kind='simulated'
                         AND device_type IN ('washer','dryer','washer_dryer')""", (binding["gateway_id"],))
-                    wanted = {f"branches/{binding['branch_id']}/devices/{row['source_id']}/command-results"
-                        for row in cur.fetchall()}
+                    sources = [row["source_id"] for row in cur.fetchall()]
+                    wanted = {f"local/devices/{s}/command-results" for s in sources} | {
+                        f"branches/{binding['branch_id']}/devices/{s}/command-results" for s in sources
+                    }
             for topic in subscribed - wanted:
                 c.unsubscribe(topic)
             for topic in wanted - subscribed:

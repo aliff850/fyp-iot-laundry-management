@@ -8,6 +8,7 @@ import {
 } from "@/app/branches/[branchId]/lpg/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { LpgNodeConfig, SafetyNodeDevice } from "@/lib/auth/business";
+import { Input } from "@/components/ui";
 
 export interface LpgTareWeightModuleProps {
   branchId: string;
@@ -25,13 +26,13 @@ const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 45000;
 
 const INPUT_CLASS =
-  "min-h-11 w-full min-w-0 rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
+  "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
 
 const PRIMARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-ink bg-ink px-3.5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
+  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-ink bg-ink px-3.5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
 
 const SECONDARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto";
+  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto";
 
 function randomRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -199,7 +200,7 @@ export function LpgTareWeightModule({
   return (
     <section
       aria-label="Tare Weight Configuration"
-      className="space-y-4 rounded-md border border-line bg-raised/40 p-4"
+      className="space-y-4 rounded-lg border border-line bg-raised/40 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
         <div className="flex items-center gap-2">
@@ -208,7 +209,7 @@ export function LpgTareWeightModule({
         </div>
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 rounded-md border border-line bg-surface p-3.5 text-xs sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3.5 text-xs sm:grid-cols-3">
         <div className="min-w-0">
           <dt className="text-faint">Live scale</dt>
           <dd className="mt-0.5 font-medium tabular-nums text-ink">
@@ -236,7 +237,7 @@ export function LpgTareWeightModule({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
           <span>Empty cylinder tare (kg)</span>
-          <input
+          <Input
             type="number"
             min="0"
             max="200"
@@ -254,7 +255,7 @@ export function LpgTareWeightModule({
 
         <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
           <span>Rated LPG capacity (kg)</span>
-          <input
+          <Input
             type="number"
             min="0.1"
             max="500"

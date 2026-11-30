@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
+import { Button } from "@/components/ui";
 
 export type ActionToastKind = "info" | "success" | "error";
 
@@ -41,19 +42,19 @@ export function ActionToastCard({
   const isError = kind === "error";
   const isInfo = kind === "info";
   const borderClass = isError
-    ? "border-negative/40 border-l-4 border-l-negative"
+    ? "border-negative/50"
     : isInfo
-      ? "border-warning/40 border-l-4 border-l-warning"
-      : "border-positive/40 border-l-4 border-l-positive";
+      ? "border-warning/50"
+      : "border-positive/50";
   const timeText = timestamp ? formatSavedTime(timestamp) : "";
 
   return (
     <div
       role={isError ? "alert" : "status"}
       aria-live={isError ? "assertive" : "polite"}
-      className={`pointer-events-auto flex w-full items-start gap-3 rounded-md border ${borderClass} bg-surface p-3.5 text-ink shadow-2xl`}
+      className={`pointer-events-auto flex w-full items-start gap-3 rounded-xl border ${borderClass} bg-surface p-3.5 text-ink shadow-2xl`}
     >
-      <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md border border-rule bg-raised">
+      <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised">
         {isError ? (
           <AlertTriangle
             className="size-4 shrink-0 text-negative"
@@ -98,14 +99,14 @@ export function ActionToastCard({
         </div>
       </div>
 
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="icon"
         onClick={onDismiss}
         aria-label="Dismiss notification"
-        className="inline-flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
       >
         <X className="size-4" aria-hidden="true" />
-      </button>
+      </Button>
     </div>
   );
 }

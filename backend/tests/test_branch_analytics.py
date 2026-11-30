@@ -125,7 +125,7 @@ def test_multi_branch_aggregation_separates_identical_source_ids():
     assert result["summary"]["estimated_revenue_myr"] == "10.00"
     assert result["summary"]["avg_gas_ppm"] == 15.0
     assert result["summary"]["gas_node_count"] == 2
-    assert result["summary"]["gas_aggregation_mode"] == "multi_node_average"
+    assert result["summary"]["gas_aggregation_mode"] == "multi_node_separate"
 
     assert len(result["machines"]) == 2
     assert result["machines"][0]["branch_name"] == "MSU Shah Alam"
@@ -140,6 +140,18 @@ def test_multi_branch_aggregation_separates_identical_source_ids():
     assert result["gas_series"]["nodes"][0]["period_avg_ppm"] == 10.0
     assert result["gas_series"]["nodes"][1]["branch_name"] == "Subang SS15"
     assert result["gas_series"]["nodes"][1]["period_avg_ppm"] == 20.0
+
+    # Per-node series are returned separately (never cross-averaged between branches)
+    assert len(result["gas_series"]["node_series"]) == 2
+    ns0, ns1 = result["gas_series"]["node_series"]
+    assert ns0["branch_name"] == "MSU Shah Alam"
+    assert ns0["source_id"] == "esp32-lpg-01"
+    assert [v for v in ns0["values"] if v is not None] == [10.0]
+    assert ns1["branch_name"] == "Subang SS15"
+    assert ns1["source_id"] == "esp32-lpg-01"
+    assert [v for v in ns1["values"] if v is not None] == [20.0]
+    assert len(ns0["values"]) == len(result["gas_series"]["series"])
+    assert len(ns1["values"]) == len(result["gas_series"]["series"])
 
     # Branch comparison sorted by revenue descending
     assert [b["branch_name"] for b in result["branch_breakdown"]] == ["Subang SS15", "MSU Shah Alam"]
@@ -306,6 +318,8 @@ def test_organization_analytics_queries_all_owner_branches(monkeypatch):
     res_telemetry.fetchall.return_value = []
     res_incidents = MagicMock()
     res_incidents.fetchall.return_value = []
+    res_reports = MagicMock()
+    res_reports.fetchall.return_value = []
 
     conn.execute.side_effect = [
         res_branches,
@@ -314,6 +328,7 @@ def test_organization_analytics_queries_all_owner_branches(monkeypatch):
         res_cycles,
         res_telemetry,
         res_incidents,
+        res_reports,
     ]
 
     @contextmanager
@@ -512,3 +527,199 @@ def inspect_source_fetch_sql() -> str:
     import inspect
 
     return inspect.getsource(branch_analytics._fetch_analytics_for_branches).lower()
+
+
+def test_machine_maintenance_branch_analytics_redacts_revenue(monkeypatch):
+    conn = MagicMock()
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branch_analytics, "_database", db)
+    monkeypatch.setattr(
+        branch_analytics,
+        "_authorize_branch_access",
+        lambda _conn, _uid, _bid, allowed_roles: (
+            {"organization_id": ORG_ID, "role": "machine_maintenance"},
+            {"id": BRANCH_A, "name": "MSU Shah Alam"},
+        )
+        if "machine_maintenance" in allowed_roles
+        else (_ for _ in ()).throw(HTTPException(403, "Forbidden")),
+    )
+    monkeypatch.setattr(
+        branch_analytics,
+        "_fetch_analytics_for_branches",
+        lambda **_kwargs: {
+            "branch_id": str(BRANCH_A),
+            "period": "day",
+            "granularity": "hour",
+            "timezone": "Asia/Kuala_Lumpur",
+            "coverage": "recorded_cloud_telemetry",
+            "summary": {
+                "completed_cycles": 5,
+                "running_seconds": 300,
+                "running_minutes": 5.0,
+                "estimated_revenue_myr": "30.00",
+                "avg_gas_ppm": None,
+                "gas_node_count": 0,
+                "total_lpg_nodes": 0,
+                "gas_aggregation_mode": "uncalibrated",
+                "complaints_total": None,
+                "incidents_total": 0,
+            },
+            "machines": [
+                {
+                    "source_id": "washer-01",
+                    "label": "Washer 01",
+                    "completed_cycles": 5,
+                    "running_minutes": 5.0,
+                    "estimated_revenue_myr": "30.00",
+                }
+            ],
+            "programs": [{"program_id": "standard", "estimated_revenue_myr": "30.00"}],
+            "revenue_series": [{"bucket": "10:00", "period_revenue_myr": "30.00"}],
+            "gas_series": {"aggregation_mode": "uncalibrated", "node_count": 0, "nodes": [], "series": []},
+            "complaints": {"implemented": False, "source": "deferred_customer_app", "total": None, "series": []},
+        },
+    )
+
+    res = branch_analytics.get_branch_overview_analytics(
+        BRANCH_A, period="day", user={"id": USER_ID}
+    )
+    assert res["summary"]["completed_cycles"] == 5
+    assert res["summary"]["estimated_revenue_myr"] == "0.00"
+    assert res["machines"][0]["estimated_revenue_myr"] == "0.00"
+    assert res["revenue_series"] == []
+
+
+def test_all_time_period_aggregates_history_older_than_30_days():
+    now_utc = datetime(2026, 11, 29, 8, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="all",
+        now_utc=now_utc,
+        machines=[
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "sim-washer-01",
+                "label": "Washer 01",
+                "device_type": "washer",
+                "state_payload": None,
+            }
+        ],
+        lpg_nodes=[],
+        cycle_rows=[
+            {
+                "cycle_id": "cyc-old",
+                "gateway_id": "gw-a",
+                "branch_id": str(BRANCH_A),
+                "source_id": "sim-washer-01",
+                "program_id": "standard",
+                "price_myr": Decimal("6.00"),
+                "running_seconds": 1800,
+                "outcome": "completed",
+                "finished_at": datetime(2026, 9, 15, 4, 0, tzinfo=timezone.utc),
+            },
+            {
+                "cycle_id": "cyc-new",
+                "gateway_id": "gw-a",
+                "branch_id": str(BRANCH_A),
+                "source_id": "sim-washer-01",
+                "program_id": "standard",
+                "price_myr": Decimal("6.00"),
+                "running_seconds": 1800,
+                "outcome": "completed",
+                "finished_at": datetime(2026, 11, 29, 6, 0, tzinfo=timezone.utc),
+            },
+        ],
+        daily_runtime_rows=[
+            {"gateway_id": "gw-a", "cycle_id": "cyc-old", "local_date": "2026-09-15", "running_seconds": 1800},
+            {"gateway_id": "gw-a", "cycle_id": "cyc-new", "local_date": "2026-11-29", "running_seconds": 1800},
+        ],
+        telemetry_rows=[],
+        incident_rows=[],
+    )
+    assert result["period"] == "all"
+    assert result["granularity"] == "day"
+    assert result["summary"]["completed_cycles"] == 2
+    assert result["summary"]["running_minutes"] == 60.0
+    assert result["summary"]["estimated_revenue_myr"] == "12.00"
+    assert result["revenue_series"][0]["bucket"] == "2026-09-15"
+    assert result["revenue_series"][-1]["bucket"] == "2026-11-29"
+
+
+def test_aggregate_customer_complaints_counts_and_categories():
+    now_utc = datetime(2026, 11, 15, 6, 30, tzinfo=timezone.utc)  # 14:30 MYT
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="day",
+        machines=[],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        now_utc=now_utc,
+        customer_report_rows=[
+            {
+                "id": "r1",
+                "branch_id": str(BRANCH_A),
+                "category": "payment_qr",
+                "status": "received",
+                "created_at": datetime(2026, 11, 15, 1, 10, tzinfo=timezone.utc),  # 09:10 MYT
+            },
+            {
+                "id": "r2",
+                "branch_id": str(BRANCH_A),
+                "category": "wont_start",
+                "status": "investigating",
+                "created_at": datetime(2026, 11, 15, 1, 25, tzinfo=timezone.utc),  # 09:25 MYT
+            },
+            {
+                "id": "r3",
+                "branch_id": str(BRANCH_A),
+                "category": "payment_qr",
+                "status": "resolved",
+                "created_at": datetime(2026, 11, 15, 2, 5, tzinfo=timezone.utc),  # 10:05 MYT
+            },
+            {
+                "id": "r4",
+                "branch_id": str(BRANCH_A),
+                "category": "cleanliness",
+                "status": "dismissed",
+                "created_at": datetime(2026, 11, 15, 2, 40, tzinfo=timezone.utc),  # 10:40 MYT
+            },
+        ],
+    )
+
+    assert result["summary"]["complaints_total"] == 4
+    complaints = result["complaints"]
+    assert complaints["implemented"] is True
+    assert complaints["source"] == "customer_reports"
+    assert complaints["total"] == 4
+    assert complaints["active_count"] == 2
+    assert complaints["resolved_count"] == 1
+    assert complaints["dismissed_count"] == 1
+    assert [c["category"] for c in complaints["categories"]] == [
+        "payment_qr",
+        "wont_start",
+        "cleanliness",
+    ]
+    assert complaints["categories"][0] == {
+        "category": "payment_qr",
+        "label": "Payment / QR",
+        "count": 2,
+    }
+
+    by_bucket = {pt["bucket"]: pt for pt in complaints["series"]}
+    assert by_bucket["2026-11-15T09:00"]["count"] == 2
+    assert by_bucket["2026-11-15T09:00"]["by_category"] == {
+        "payment_qr": 1,
+        "wont_start": 1,
+    }
+    assert by_bucket["2026-11-15T10:00"]["count"] == 2
+    assert by_bucket["2026-11-15T10:00"]["by_category"] == {
+        "payment_qr": 1,
+        "cleanliness": 1,
+    }

@@ -274,8 +274,8 @@ void maintainNetwork(unsigned long currentMillis) {
 void setup() {
   Serial.begin(115200);
   bootId = esp_random();
-  mqttTopic = String("branches/") + BRANCH_ID + "/devices/" + DEVICE_ID + "/telemetry";
-  mqttModeTopic = String("branches/") + BRANCH_ID + "/devices/" + DEVICE_ID + "/mode";
+  mqttTopic = String("local/devices/") + DEVICE_ID + "/telemetry";
+  mqttModeTopic = String("local/devices/") + DEVICE_ID + "/mode";
   mqttClient.setBufferSize(1024);
   mqttClient.setCallback(onMqttMessage);
   delay(1000);

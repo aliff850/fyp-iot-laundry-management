@@ -591,7 +591,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             Card(
               color: SpinSenseColors.raised,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 side: const BorderSide(color: SpinSenseColors.negative),
               ),
               child: Padding(

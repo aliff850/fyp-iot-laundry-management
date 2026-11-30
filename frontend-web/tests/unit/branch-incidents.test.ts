@@ -184,10 +184,14 @@ describe("incident workflow and deep links", () => {
     );
     const gasText = gasHtml.replace(/<!--.*?-->/g, "").replace(/&amp;/g, "&");
     expect(gasText).toContain("Inspect Device");
-    expect(gasText).toContain("Technician observation");
+    expect(gasHtml).toContain('aria-label="Technician observation"');
+    expect(gasHtml).not.toContain("<label");
     expect(gasText).toContain("Mark incident as resolved");
     const gasResolveBtn = gasHtml.match(/<button[^>]*>Mark incident as resolved<\/button>/)?.[0] ?? "";
     expect(gasResolveBtn).toContain("disabled");
+    expect(gasResolveBtn).toContain("bg-navy");
+    const backLink = gasHtml.match(/<a[^>]*href="\/branches\/branch-1\/incidents"[^>]*>/)?.[0] ?? "";
+    expect(backLink).not.toContain("bg-navy");
     expect(gasText).toContain("IMMINENT FIRE & EXPLOSION HAZARD");
     expect(gasText).toContain("Sustained leak active");
     expect(gasText).toContain("145.2 ppm");

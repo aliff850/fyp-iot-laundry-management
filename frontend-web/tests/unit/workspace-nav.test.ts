@@ -53,7 +53,7 @@ describe("WorkspaceNav component", () => {
 
     // Validates active vs inactive attributes and classes
     expect(text).toContain('aria-current="page"');
-    expect(text).toContain("border-accent");
+    expect(text).toContain("border-ink");
     expect(text).toContain("text-ink");
     expect(text).toContain("font-semibold");
     expect(text).toContain("border-transparent");

@@ -21,7 +21,7 @@ class PublicMachineCard extends StatelessWidget {
     return Card(
       child: InkWell(
         onTap: onInspect,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: SpinSenseRadii.cardBorder,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -81,7 +81,7 @@ class PublicMachineCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
                     color: SpinSenseColors.raised,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: SpinSenseRadii.wellBorder,
                     border: Border.all(color: SpinSenseColors.rule),
                   ),
                   child: Text(

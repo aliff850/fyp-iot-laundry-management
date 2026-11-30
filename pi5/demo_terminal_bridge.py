@@ -49,12 +49,19 @@ def handle_selection(client, message, secret):
         conn = db()
         try:
             current = binding(conn)
-            if not current or message.topic != f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select":
+            local_select = f"local/devices/{TERMINAL_TOPIC_SOURCE}/select"
+            legacy_select = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select" if current else ""
+            if not current or message.topic not in (local_select, legacy_select):
                 return
+            is_local_topic = message.topic == local_select
+            response_topic = (
+                f"local/devices/{TERMINAL_TOPIC_SOURCE}/checkout"
+                if is_local_topic
+                else f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/checkout"
+            )
             action = request.get("action", "select")
             if action == "cancel":
                 state = demo_checkout.cancel_request(conn, current["gateway_id"], SOURCE, request_id)
-                response_topic = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/checkout"
                 result = {"request_id": request_id, "status": state}
                 client.publish(response_topic, json.dumps(result, separators=(",", ":")), qos=1)
                 return
@@ -62,7 +69,6 @@ def handle_selection(client, message, secret):
                 raise ValueError("Unsupported terminal action")
             program_id = request["program_id"]
             token = request_token(secret, current["gateway_id"], request_id)
-            response_topic = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/checkout"
             try:
                 demo_checkout.create(conn, current["gateway_id"], SOURCE, program_id, request_id, token)
                 row = demo_checkout.read(conn, token)
@@ -144,8 +150,9 @@ def publish_status(client, current, secret):
         if row and row["request_id"] and not row["confirmed_at"] and row["expires_at"] > datetime.now(timezone.utc).replace(tzinfo=None):
             token = request_token(secret, current["gateway_id"], row["request_id"])
             payload["checkout_url"] = f"http://10.42.0.1:5000/demo/checkout/{token}"
-        topic = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/status"
-        client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=0)
+        encoded_status = json.dumps(payload, separators=(",", ":"))
+        client.publish(f"local/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
+        client.publish(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
     finally:
         conn.close()
 
@@ -176,11 +183,14 @@ def main():
             finally:
                 conn.close()
             if current:
-                topic = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select"
-                result, _mid = connected_client.subscribe(topic, qos=1)
-                if result == mqtt.MQTT_ERR_SUCCESS:
-                    with subscriptions_lock:
-                        subscriptions.add(topic)
+                for topic in (
+                    f"local/devices/{TERMINAL_TOPIC_SOURCE}/select",
+                    f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select",
+                ):
+                    result, _mid = connected_client.subscribe(topic, qos=1)
+                    if result == mqtt.MQTT_ERR_SUCCESS:
+                        with subscriptions_lock:
+                            subscriptions.add(topic)
         except (pymysql.MySQLError, ValueError, KeyError):
             log.exception("Terminal bridge could not restore MQTT subscription")
 
@@ -201,7 +211,14 @@ def main():
                     current = binding(conn)
                 finally:
                     conn.close()
-                wanted = {f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select"} if current else set()
+                wanted = (
+                    {
+                        f"local/devices/{TERMINAL_TOPIC_SOURCE}/select",
+                        f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select",
+                    }
+                    if current
+                    else set()
+                )
                 if client.is_connected():
                     with subscriptions_lock:
                         removed = subscriptions - wanted

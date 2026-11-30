@@ -24,9 +24,9 @@ describe("Bottom-left floating ActionToast system", () => {
     );
     expect(infoHtml).toContain("bottom-20 left-4");
     expect(infoHtml).toContain("md:bottom-5 md:left-5");
-    expect(infoHtml).toContain("border-l-4 border-l-warning");
+    expect(infoHtml).toContain("border-warning/50");
     expect(infoHtml).toContain('role="status"');
-    expect(infoHtml).toContain("size-11 min-h-11 min-w-11");
+    expect(infoHtml).toContain("size-11");
 
     const successHtml = renderToString(
       React.createElement(ActionToast, {

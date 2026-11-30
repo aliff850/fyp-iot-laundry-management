@@ -24,16 +24,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className="h-full scheme-dark">
       <body className="relative min-h-screen bg-canvas font-sans text-sm leading-normal text-ink antialiased">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
-        >
-          <div
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-            style={{ backgroundImage: "url('/branding/BG.png')" }}
-          />
-          <div className="absolute inset-0 bg-black/70" />
-        </div>
         <SessionCleanup />
         <ActionToastProvider>{children}</ActionToastProvider>
       </body>

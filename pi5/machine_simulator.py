@@ -40,15 +40,20 @@ def main() -> None:
     username = os.environ.get("MQTT_USERNAME", "")
     password = os.environ.get("MQTT_PASSWORD", "")
     port = int(os.environ.get("MQTT_PORT", "1883"))
-    if not branch_id or not source_id or not broker or not username or not password:
-        raise RuntimeError("Branch, source, broker, and dedicated MQTT credentials are required")
-    uuid.UUID(branch_id)
+    if not source_id or not broker or not username or not password:
+        raise RuntimeError("Source, broker, and dedicated MQTT credentials are required")
+    if branch_id:
+        uuid.UUID(branch_id)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
         raise ValueError("SIMULATOR_SOURCE_ID must be a stable topic-safe identifier")
     if category not in {"washer", "dryer", "washer_dryer"}:
         raise ValueError("Unsupported simulator machine category")
 
-    topic = f"branches/{branch_id}/devices/{source_id}/telemetry"
+    topic = (
+        f"branches/{branch_id}/devices/{source_id}/telemetry"
+        if branch_id
+        else f"local/devices/{source_id}/telemetry"
+    )
     boot_id = uuid.uuid4().hex
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"spinsense-sim-{source_id}")
     client.username_pw_set(username, password)

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Map as LeafletMap } from "leaflet";
 import type { WorkspaceBranch } from "@/lib/auth/business";
 import { attachResilientOsmTileLayer } from "@/lib/maps/tileLayer";
+import { Button } from "@/components/ui";
 
 const MALAYSIA_CENTER: [number, number] = [4.2105, 101.9758];
 const MALAYSIA_DEFAULT_ZOOM = 6;
@@ -83,7 +84,7 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
   }
 
   return (
-    <section className="relative z-0 isolate flex h-full flex-col rounded-md border border-line bg-surface px-5 py-4 md:p-6" aria-labelledby="branch-map-title">
+    <section className="relative z-0 isolate flex h-full flex-col rounded-xl border border-line bg-surface px-5 py-4 md:p-6" aria-labelledby="branch-map-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 id="branch-map-title" className="text-base font-semibold">Location Map</h3>
@@ -94,13 +95,11 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
           </p>
         </div>
         {located.length > 0 && (
-          <button
-            type="button"
+          <Button variant="subtle" size="sm"
             onClick={resetView}
-            className="inline-flex min-h-9 items-center rounded border border-line bg-raised px-2.5 py-1 text-xs text-muted hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             Fit all
-          </button>
+          </Button>
         )}
       </div>
 
@@ -108,7 +107,7 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
         ref={container}
         role="application"
         aria-label="Branch locations on OpenStreetMap"
-        className="relative z-0 isolate mt-4 h-96 w-full overflow-hidden rounded-md border border-line md:h-[480px]"
+        className="relative z-0 isolate mt-4 h-96 w-full overflow-hidden rounded-lg border border-line md:h-[480px]"
       />
 
       {located.length > 0 ? (
@@ -120,7 +119,7 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
               type="button"
               onClick={() => select(branch)}
               aria-pressed={selectedId === branch.id}
-              className="inline-flex min-h-8 items-center rounded border border-line bg-navy px-2.5 py-1 text-xs text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-navy-selected"
+              className="inline-flex min-h-8 items-center rounded-lg border border-line bg-navy px-2.5 py-1 text-xs text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-navy-selected"
             >
               {branch.name}
             </button>

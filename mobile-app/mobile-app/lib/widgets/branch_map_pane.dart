@@ -141,7 +141,7 @@ class _BranchMapPaneState extends State<BranchMapPane> {
             label: '${branch.organizationName} ${branch.name} marker',
             child: InkWell(
               onTap: () => widget.onSelectBranch(branch),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: SpinSenseRadii.cardBorder,
               child: Center(
                 child: OrganizationLogoBadge(
                   organizationName: branch.organizationName,
@@ -253,7 +253,7 @@ class _BranchMapPaneState extends State<BranchMapPane> {
                 child: Card(
                   color: SpinSenseColors.raised,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: SpinSenseRadii.cardBorder,
                     side: const BorderSide(color: SpinSenseColors.warning),
                   ),
                   child: Padding(
@@ -380,7 +380,7 @@ class _BranchMapPaneState extends State<BranchMapPane> {
                   clipBehavior: Clip.antiAlias,
                   color: SpinSenseColors.surface,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: SpinSenseRadii.cardBorder,
                     side: const BorderSide(color: SpinSenseColors.accent, width: 1.5),
                   ),
                   child: Column(

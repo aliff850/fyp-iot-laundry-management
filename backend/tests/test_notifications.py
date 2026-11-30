@@ -445,3 +445,82 @@ def test_durable_machine_and_lpg_maintenance_history_shown_after_returning_to_id
     assert lpg_ev["title"] == "LPG set to maintenance"
     assert lpg_ev["active"] is False
     assert "Owner Admin" in lpg_ev["detail"]
+
+
+def test_maintenance_due_emits_single_deterministic_notification_and_rolls_overdue(monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    now = datetime.now(timezone.utc)
+    today_myt = now.astimezone(ZoneInfo("Asia/Kuala_Lumpur")).date()
+    today_iso = today_myt.isoformat()
+    yesterday_iso = (today_myt - timedelta(days=1)).isoformat()
+    persisted = []
+    monkeypatch.setattr(
+        notifications,
+        "persist_rolled_schedules",
+        lambda org_id, branch_id, entries: persisted.append((org_id, branch_id, entries)),
+    )
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "id": BRANCH_A,
+                "name": "MSU Shah Alam",
+                "maintenance_schedules": [
+                    {
+                        "id": "sched-due",
+                        "start_date": today_iso,
+                        "next_due_date": today_iso,
+                        "interval_days": 14,
+                        "machine_source_ids": ["washer-01"],
+                    },
+                    {
+                        "id": "sched-overdue",
+                        "start_date": yesterday_iso,
+                        "next_due_date": yesterday_iso,
+                        "interval_days": 21,
+                        "machine_source_ids": ["washer-02"],
+                    },
+                ],
+            }
+        ],
+        [
+            {
+                "id": DEV_M1,
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "device_type": "washer",
+                "source_kind": "simulated",
+                "label": "Washer 01",
+                "status": "active",
+                "cloud_seen_at": now,
+                "gateway_seen_at": now,
+                "state_payload": {"state": "IDLE"},
+            }
+        ],
+        [],
+        [],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(
+        notifications,
+        "_membership",
+        lambda _conn, _uid: _member("machine_maintenance", "active"),
+    )
+
+    res = notifications.get_notifications(
+        category="machine", branch_id=None, limit=100, user={"id": USER}
+    )
+    due_events = [ev for ev in res["events"] if ev["kind"] == "machine_maintenance_due"]
+    assert len(due_events) == 1
+    assert due_events[0]["id"] == f"maint-due:{BRANCH_A}:sched-due:washer-01:{today_iso}"
+    assert due_events[0]["title"] == "Maintenance Due for Washer 01"
+    assert due_events[0]["severity"] == "warning"
+    assert len(persisted) == 1
+    rolled_by_id = {e["id"]: e for e in persisted[0][2]}
+    assert rolled_by_id["sched-overdue"]["next_due_date"] == (
+        today_myt - timedelta(days=1) + timedelta(days=21)
+    ).isoformat()

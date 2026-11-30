@@ -4,6 +4,8 @@ import { renderToString } from "react-dom/server";
 import Chart from "chart.js/auto";
 import {
   PerformanceChart,
+  buildComplaintsChartConfig,
+  buildGasChartDatasets,
   formatIncidentDuration,
   selectRevenueSeriesValues,
 } from "@/components/workspace/branches/PerformanceChart";
@@ -72,10 +74,12 @@ function buildAnalytics(
       },
     ],
     gas_series: {
-      aggregation_mode: "multi_node_average",
+      aggregation_mode: "multi_node_separate",
       node_count: 2,
       nodes: [
         {
+          branch_id: BRANCH_ID,
+          branch_name: "MSU Shah Alam",
           source_id: "esp32-lpg-01",
           label: "Node 01",
           calibrated: true,
@@ -83,6 +87,8 @@ function buildAnalytics(
           sample_count: 10,
         },
         {
+          branch_id: "33333333-3333-3333-3333-333333333333",
+          branch_name: "Subang SS15",
           source_id: "esp32-lpg-02",
           label: "Node 02",
           calibrated: true,
@@ -94,14 +100,49 @@ function buildAnalytics(
         { bucket: "2026-11-15T09:00", label: "09:00", avg_ppm: 18.4, contributing_nodes: 2 },
         { bucket: "2026-11-15T10:00", label: "10:00", avg_ppm: null, contributing_nodes: 0 },
       ],
+      node_series: [
+        {
+          branch_id: BRANCH_ID,
+          branch_name: "MSU Shah Alam",
+          source_id: "esp32-lpg-01",
+          label: "Node 01",
+          calibrated: true,
+          values: [14.2, null],
+        },
+        {
+          branch_id: "33333333-3333-3333-3333-333333333333",
+          branch_name: "Subang SS15",
+          source_id: "esp32-lpg-02",
+          label: "Node 02",
+          calibrated: true,
+          values: [22.6, null],
+        },
+      ],
     },
     complaints: {
-      implemented: false,
-      source: "deferred_customer_app",
-      total: null,
+      implemented: true,
+      source: "customer_reports",
+      total: 3,
+      active_count: 2,
+      resolved_count: 1,
+      dismissed_count: 0,
+      categories: [
+        { category: "payment_qr", label: "Payment / QR", count: 2 },
+        { category: "wont_start", label: "Won't Start", count: 1 },
+      ],
       series: [
-        { bucket: "2026-11-15T09:00", label: "09:00", count: null },
-        { bucket: "2026-11-15T10:00", label: "10:00", count: null },
+        {
+          bucket: "2026-11-15T09:00",
+          label: "09:00",
+          count: 2,
+          by_category: { payment_qr: 1, wont_start: 1 },
+        },
+        {
+          bucket: "2026-11-15T10:00",
+          label: "10:00",
+          count: 1,
+          by_category: { payment_qr: 1 },
+        },
       ],
     },
     ...overrides,
@@ -133,8 +174,8 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     expect(text).toContain("90.0 min");
     expect(text).toContain("Est. revenue");
     expect(text).toContain("RM 37.50");
-    expect(text).toContain("Avg gas PPM");
-    expect(text).toContain("18.4 ppm");
+    expect(text).toContain("Peak node avg gas");
+    expect(text).toContain("22.6 ppm");
 
     expect(text).toContain("Machine metrics");
     expect(text).toContain("Running minutes");
@@ -142,9 +183,13 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     expect(text).toContain("Hourly estimated revenue");
     expect(text).toContain("Hourly MYT");
     expect(text).toContain("Average environmental gas");
-    expect(text).toContain("2 nodes averaged");
+    expect(text).toContain("2 nodes (separate lines)");
+    expect(text).not.toContain("2 nodes averaged");
     expect(text).toContain("Customer complaints");
-    expect(text).toContain("Customer complaints integration is not yet connected.");
+    expect(text).toContain("Total complaints");
+    expect(text).toContain("Active complaints");
+    expect(text).toContain("Resolved complaints");
+    expect(text).not.toContain("Customer complaints integration is not yet connected.");
   });
 
   it("renders breakdown rows for multiple machines and enforces clean typography constraints", () => {
@@ -491,5 +536,122 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     const emptyText = emptyHtml.replace(/<!--.*?-->/g, "");
     expect(emptyText).toContain("None recorded");
     expect(emptyText).toContain("No incidents recorded in this timeframe.");
+  });
+
+  it("buildGasChartDatasets renders separate per-node lines with distinct colors when 2+ nodes exist", () => {
+    const theme = {
+      positive: "#68c9a3",
+      accent: "#38bdf8",
+      warning: "#e2b763",
+      idle: "#89a8cf",
+      negative: "#f28c9d",
+      control: "#8b90a0",
+    };
+
+    const multiAnalytics = buildAnalytics();
+    const multiDatasets = buildGasChartDatasets(multiAnalytics.gas_series, true, theme);
+    expect(multiDatasets).toHaveLength(2);
+    expect(multiDatasets[0].label).toBe("Node 01 (MSU Shah Alam)");
+    expect(multiDatasets[0].data).toEqual([14.2, null]);
+    expect(multiDatasets[0].borderColor).toBe("#68c9a3");
+    expect(multiDatasets[0].fill).toBe(false);
+    expect(multiDatasets[1].label).toBe("Node 02 (Subang SS15)");
+    expect(multiDatasets[1].data).toEqual([22.6, null]);
+    expect(multiDatasets[1].borderColor).toBe("#38bdf8");
+    expect(multiDatasets[1].fill).toBe(false);
+
+    // Single node keeps translucent area fill and clean label
+    const singleDatasets = buildGasChartDatasets(
+      {
+        ...multiAnalytics.gas_series,
+        aggregation_mode: "single_node",
+        node_count: 1,
+        node_series: [multiAnalytics.gas_series.node_series![0]],
+      },
+      false,
+      theme,
+    );
+    expect(singleDatasets).toHaveLength(1);
+    expect(singleDatasets[0].label).toBe("Node 01");
+    expect(singleDatasets[0].fill).toBe(true);
+
+    // Legacy backend payload without node_series falls back safely
+    const fallbackDatasets = buildGasChartDatasets(
+      {
+        ...multiAnalytics.gas_series,
+        node_series: undefined,
+      },
+      true,
+      theme,
+    );
+    expect(fallbackDatasets).toHaveLength(1);
+    expect(fallbackDatasets[0].data).toEqual([18.4, null]);
+  });
+
+  it("buildComplaintsChartConfig creates a stacked-by-category bar + total line combo chart", () => {
+    const theme = {
+      surface: "#181a20",
+      ink: "#f2f3f5",
+      muted: "#b3b7c2",
+      faint: "#9297a6",
+      line: "#2a2e39",
+      rule: "#222630",
+      accent: "#38bdf8",
+      positive: "#68c9a3",
+      idle: "#89a8cf",
+      warning: "#e2b763",
+      negative: "#f28c9d",
+      control: "#8b90a0",
+      navySelected: "#233f62",
+      reducedMotion: false,
+    };
+
+    const analytics = buildAnalytics();
+    const config = buildComplaintsChartConfig(analytics.complaints, "hour", theme);
+    const datasets = config.data.datasets as Array<{
+      type?: string;
+      label?: string;
+      data: number[];
+      stack?: string;
+    }>;
+
+    // 2 category bar datasets + 1 total line overlay
+    expect(datasets).toHaveLength(3);
+    expect(datasets[0].type).toBe("bar");
+    expect(datasets[0].label).toBe("Payment / QR");
+    expect(datasets[0].data).toEqual([1, 1]);
+    expect(datasets[0].stack).toBe("complaints-by-category");
+
+    expect(datasets[1].type).toBe("bar");
+    expect(datasets[1].label).toBe("Won't Start");
+    expect(datasets[1].data).toEqual([1, 0]);
+    expect(datasets[1].stack).toBe("complaints-by-category");
+
+    expect(datasets[2].type).toBe("line");
+    expect(datasets[2].label).toBe("Total complaints");
+    expect(datasets[2].data).toEqual([2, 1]);
+
+    // Empty state rendering when total === 0
+    const emptyHtml = renderToString(
+      React.createElement(PerformanceChart, {
+        branchId: BRANCH_ID,
+        initialAnalytics: buildAnalytics({
+          complaints: {
+            implemented: true,
+            source: "customer_reports",
+            total: 0,
+            active_count: 0,
+            resolved_count: 0,
+            dismissed_count: 0,
+            categories: [],
+            series: [
+              { bucket: "2026-11-15T09:00", label: "09:00", count: 0, by_category: {} },
+            ],
+          },
+        }),
+      }),
+    );
+    const emptyText = emptyHtml.replace(/<!--.*?-->/g, "");
+    expect(emptyText).toContain("No customer complaints recorded in this timeframe.");
   });
 });

@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, model_validator
 
 from branch_schedules import validate_weekly_hours
+from customer_notifications import notify_customer_ticket_closed
 from customer_reports import (
     compute_reports_summary,
     investigate_branch_report,
@@ -1330,8 +1331,12 @@ def resolve_customer_report(
     body: CustomerReportResolveRequest,
     user=Depends(_user),
 ):
+    notification_ctx: dict[str, Any] = {}
+    branch_name = "SpinSense Laundromat"
     with _database() as conn:
-        member, _ = _authorize_reports_access(conn, user["id"], branch_id)
+        member, branch = _authorize_reports_access(conn, user["id"], branch_id)
+        if isinstance(branch, dict) and branch.get("name"):
+            branch_name = str(branch["name"])
         updated, reports = resolve_branch_report(
             conn,
             member["organization_id"],
@@ -1341,9 +1346,23 @@ def resolve_customer_report(
             reason=body.reason,
             actor_user_id=user["id"],
             actor_role=member["role"],
+            notification_context_out=notification_ctx,
         )
-        return {
-            "success": True,
-            "report": updated,
-            "summary": compute_reports_summary(reports),
-        }
+
+    customer_notification = notify_customer_ticket_closed(
+        reference_code=notification_ctx.get("reference_code"),
+        branch_name=branch_name,
+        asset_name=str(notification_ctx.get("asset_name") or "Machine"),
+        action=body.action,
+        resolution_reason=body.reason,
+        reporter_name=notification_ctx.get("reporter_name"),
+        contact_type=notification_ctx.get("contact_type"),
+        contact_value=notification_ctx.get("contact_value"),
+        contact_consent=bool(notification_ctx.get("contact_consent")),
+    )
+    return {
+        "success": True,
+        "report": updated,
+        "summary": compute_reports_summary(reports),
+        "customer_notification": customer_notification,
+    }

@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
-import { AlertTriangle, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ImageOff, SlidersHorizontal } from "lucide-react";
 import type { RemoteMachine } from "@/app/branches/[branchId]/machines/actions";
 import { formatMytDateTime } from "@/lib/formatDate";
+import { Button } from "@/components/ui";
 
 export type MachineModalTab = "diagnostics" | "statistics" | "programs" | "parameters";
 
@@ -155,8 +156,8 @@ export function getMachineStatusBadge(machine: RemoteMachine): {
     case "IDLE":
       return {
         effectiveStatus: "IDLE",
-        wrapper: "border-positive/30 bg-positive/10 text-positive",
-        dot: "bg-positive",
+        wrapper: "border-idle/40 bg-idle/10 text-idle",
+        dot: "bg-idle",
         label: "Idle / Available",
       };
     case "PAUSED":
@@ -249,46 +250,43 @@ export function MachineCard({
         ? "Washer"
         : "Dryer";
 
-  const renderRowBox = (rows: readonly [string, string][]) => (
-    <dl className="flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4">
-      {rows.map(([label, valText], idx) => (
-        <div
-          key={label}
-          className={idx > 0 ? "min-w-0 border-t border-rule/60 pt-2.5" : "min-w-0"}
-        >
-          <dt className="truncate text-xs leading-normal text-muted">{label}</dt>
-          <dd
-            className="mt-1 min-w-0 break-words text-sm font-semibold leading-normal tabular-nums text-ink"
-            suppressHydrationWarning
-          >
-            {valText}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
+  const detailItems: readonly [string, string][] = [
+    ["Machine state", machineStateText],
+    ["Remaining estimate", remEstimateVal],
+    ["Capacity", capacityText],
+    ["Category", categoryText],
+  ];
 
   return (
     <article
       aria-label={`${machine.label} (${badge.label})`}
-      className="group flex min-w-0 w-full flex-col gap-4 rounded-md border border-line bg-surface p-4 sm:p-5 md:p-6"
+      className="group flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-stretch sm:p-5 md:p-6"
     >
-      {/* Tier 1: Machine Identity (Device ID only) & Status Badge Row (matching Pi 5 machineRowCard) */}
-      <div className="flex min-w-0 items-center gap-3.5">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/40 p-1.5">
-          {isWasher ? (
-            <SimpleWasherSvg status={effectiveStatus} className="size-12 shrink-0" />
-          ) : (
-            <SimpleDryerSvg status={effectiveStatus} className="size-12 shrink-0" />
-          )}
-        </div>
+      {/* Square Machine Image (top on mobile, left side on desktop) */}
+      <div className="flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-rule bg-raised/40 sm:w-40 md:w-44">
+        {machine.image_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={machine.image_url}
+            alt={machine.label}
+            className="size-full object-cover"
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-1.5 px-3 text-center text-muted">
+            <ImageOff className="size-6 text-faint" aria-hidden="true" />
+            <span className="text-xs font-medium">No image</span>
+          </div>
+        )}
+      </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-4">
+        {/* Tier 1: Machine Identity (Device ID only) & Status Badge Row */}
+        <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
           <div className="min-w-0">
             <h3 className="min-w-0 break-words text-base font-semibold leading-normal text-ink">
               {machine.label}
             </h3>
-            <dl className="mt-2 grid grid-cols-1 gap-y-1 text-xs">
+            <dl className="mt-1.5 grid grid-cols-1 gap-y-1 text-xs">
               <div className="min-w-0">
                 <dt className="text-faint">Device ID</dt>
                 <dd className="mt-0.5 break-all text-muted">{machine.source_id}</dd>
@@ -298,13 +296,13 @@ export function MachineCard({
 
           <div className="flex shrink-0 max-w-full flex-wrap items-center gap-2">
             {activeIncidentsCount > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
                 <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>Attention!</span>
               </span>
             )}
             <span
-              className={`inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`}
+              className={`inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded-lg border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`}
             >
               <span
                 className={`size-2 shrink-0 rounded-full ${badge.dot}`}
@@ -314,35 +312,35 @@ export function MachineCard({
             </span>
           </div>
         </div>
-      </div>
 
-      {/* Tier 2: Horizontal 3-Box Detail Grid */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {renderRowBox([
-          ["Machine state", machineStateText],
-          ["Remaining estimate", remEstimateVal],
-        ])}
-        {renderRowBox([
-          ["Capacity", capacityText],
-          ["Category", categoryText],
-        ])}
-        {renderRowBox([
-          ["Last sample", formatDateLabel(machine.last_update)],
-          ["Freshness", freshnessText(machine.freshness)],
-        ])}
-      </div>
+        {/* Tier 2: Compact Single-Row Detail Strip */}
+        <dl className="grid grid-cols-2 gap-3 rounded-lg border border-line bg-raised/40 p-3.5 lg:grid-cols-4 lg:divide-x lg:divide-rule/60">
+          {detailItems.map(([label, valText], idx) => (
+            <div
+              key={label}
+              className={idx > 0 ? "min-w-0 lg:pl-3" : "min-w-0"}
+            >
+              <dt className="truncate text-xs leading-normal text-muted">{label}</dt>
+              <dd
+                className="mt-1 min-w-0 break-words text-sm font-semibold leading-normal tabular-nums text-ink"
+                suppressHydrationWarning
+              >
+                {valText}
+              </dd>
+            </div>
+          ))}
+        </dl>
 
-      {/* Tier 3: Modal Trigger Footer */}
-      <div className="flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            onClick={() => onOpenDetails(machine, "diagnostics")}
-            className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
-          >
-            <SlidersHorizontal className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <span>Details &amp; parameters</span>
-          </button>
+        {/* Tier 3: Modal Trigger Footer */}
+        <div className="flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <Button variant="secondary" size="sm" fullWidthOnMobile
+              onClick={() => onOpenDetails(machine, "diagnostics")}
+            >
+              <SlidersHorizontal className="size-4 shrink-0 text-muted" aria-hidden="true" />
+              <span>Details &amp; parameters</span>
+            </Button>
+          </div>
         </div>
       </div>
     </article>

@@ -2,8 +2,9 @@
 
 import React from "react";
 import Link from "next/link";
-import { ArrowRight, MapPin, Trash2, User, WashingMachine, Wind } from "lucide-react";
+import { ArrowRight, MapPin, Trash2, User } from "lucide-react";
 import type { WorkspaceBranch } from "@/lib/auth/business";
+import { Button } from "@/components/ui";
 
 export interface BranchDirectoryCardProps {
   branch: WorkspaceBranch;
@@ -20,12 +21,9 @@ export function BranchDirectoryCard({
   onDelete,
   owner = false,
 }: BranchDirectoryCardProps) {
-  const washerCount = branch.washer_count ?? 0;
-  const dryerCount = branch.dryer_count ?? 0;
-
   return (
     <article
-      className={`rounded-md border p-3.5 sm:p-4 transition-colors duration-150 motion-reduce:transition-none ${isSelected
+      className={`rounded-lg border p-3.5 sm:p-4 transition-colors duration-150 motion-reduce:transition-none ${isSelected
         ? "border-accent/40 bg-navy"
         : "border-line bg-surface hover:border-control/60 hover:bg-raised/30"
         }`}
@@ -49,21 +47,19 @@ export function BranchDirectoryCard({
           </button>
 
           {owner && onDelete && (
-            <button
-              type="button"
+            <Button variant="destructive-subtle" size="icon"
               onClick={onDelete}
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-colors duration-150 hover:border-negative/40 hover:bg-negative/15 hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
               aria-label={`Delete ${branch.name}`}
               title={`Delete ${branch.name}`}
             >
               <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-            </button>
+            </Button>
           )}
         </div>
 
         <div className="flex flex-row flex-wrap items-center gap-2">
           <span
-            className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium ${branch.service_status === "open"
+            className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium ${branch.service_status === "open"
               ? "border border-positive/30 bg-positive/10 text-positive"
               : "border border-line bg-raised text-muted"
               }`}
@@ -73,7 +69,7 @@ export function BranchDirectoryCard({
 
           {branch.is_published !== undefined && (
             <span
-              className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium ${branch.is_published
+              className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium ${branch.is_published
                 ? "border border-navy-selected bg-navy text-ink"
                 : "border border-line bg-raised text-muted"
                 }`}
@@ -89,30 +85,9 @@ export function BranchDirectoryCard({
         {branch.address}, {branch.city}, {branch.region} {branch.postal_code}
       </p>
 
-      {/* Structured Details: Equipment counts row and Branch Manager */}
+      {/* Structured Details: Branch Manager */}
       <dl className="mt-3.5 flex flex-col gap-2 border-t border-rule/70 pt-3">
-        {/* Row 1: Washers & Dryers */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-line bg-raised/40 px-3 py-2.5">
-            <dt className="truncate text-xs font-semibold tabular-nums text-ink sm:text-sm">
-              Washers ({washerCount})
-            </dt>
-            <dd className="shrink-0">
-              <WashingMachine className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-            </dd>
-          </div>
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-line bg-raised/40 px-3 py-2.5">
-            <dt className="truncate text-xs font-semibold tabular-nums text-ink sm:text-sm">
-              Dryers ({dryerCount})
-            </dt>
-            <dd className="shrink-0">
-              <Wind className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-            </dd>
-          </div>
-        </div>
-
-        {/* Row 2: Branch Manager */}
-        <div className="flex flex-col gap-1 rounded-md border border-line bg-raised/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex flex-col gap-1 rounded-lg border border-line bg-raised/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <dt className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted">
             <User className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
             <span>Branch manager</span>
@@ -127,7 +102,7 @@ export function BranchDirectoryCard({
       <div className="mt-3 flex items-center justify-end">
         <Link
           href={`/branches/${branch.id}`}
-          className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md border border-control/80 bg-surface px-4 py-2 text-xs sm:text-sm font-semibold text-ink transition-colors duration-150 hover:border-ink hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
+          className="inline-flex min-h-11 sm:min-h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-full border border-control/80 bg-surface px-4 py-1.5 text-xs sm:text-sm font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-ink hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
         >
           <span>Dashboard</span>
           <ArrowRight className="size-4 shrink-0" aria-hidden="true" />

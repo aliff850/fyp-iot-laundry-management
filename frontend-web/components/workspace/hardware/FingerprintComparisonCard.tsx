@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, ShieldAlert, XCircle } from "lucide-react";
 import { confirmGatewayAction, cancelPairingClaimAction } from "@/app/branches/[branchId]/hardware-setup/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { GatewayClaimItem } from "@/lib/auth/business";
+import { Button } from "@/components/ui";
 
 interface FingerprintComparisonCardProps {
   branchId: string;
@@ -112,7 +113,7 @@ export function FingerprintComparisonCard({
   };
 
   return (
-    <section className="rounded-md border border-warning/40 bg-surface p-4 sm:p-6" aria-labelledby="fingerprintHeading">
+    <section className="rounded-xl border border-warning/40 bg-surface p-4 sm:p-6" aria-labelledby="fingerprintHeading">
       <div className="flex items-center gap-2">
         <ShieldAlert className="h-5 w-5 text-warning stroke-current fill-none" aria-hidden="true" />
         <h2 id="fingerprintHeading" className="text-base font-semibold leading-normal text-ink">
@@ -125,7 +126,7 @@ export function FingerprintComparisonCard({
       </p>
 
       <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-        <div className="flex-1 rounded-md border border-rule bg-raised p-4 text-center">
+        <div className="flex-1 rounded-lg border border-rule bg-raised p-4 text-center">
           <p className="text-xs text-muted mb-1">Verification Fingerprint</p>
           <span className="font-mono text-3xl font-bold tracking-widest text-accent">
             {claim.verification_fingerprint || "----"}
@@ -134,11 +135,9 @@ export function FingerprintComparisonCard({
 
         {isOwner && (
           <div className="flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
+            <Button variant="accent-subtle"
               onClick={handleConfirm}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded bg-ink px-6 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-accent active:translate-y-px"
             >
               {loading ? (
                 <>
@@ -151,16 +150,14 @@ export function FingerprintComparisonCard({
                   <span>Confirm Activation</span>
                 </>
               )}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button variant="subtle"
               onClick={handleCancel}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded border border-control bg-raised px-4 py-2.5 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
             >
               <XCircle className="h-4 w-4 stroke-current fill-none" aria-hidden="true" />
               <span>Cancel Claim</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>

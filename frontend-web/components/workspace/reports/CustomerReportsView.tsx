@@ -167,7 +167,7 @@ export function CustomerReportsView({
 
       {/* SECTION 1: Ongoing Reports */}
       <section aria-labelledby="ongoing-reports-heading" className="space-y-4">
-        <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <Clock className="size-4 text-warning" aria-hidden="true" />
@@ -193,13 +193,13 @@ export function CustomerReportsView({
                   type="button"
                   onClick={() => setOngoingFilter(btn.id)}
                   aria-pressed={isSelected}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
                     ? "border-line bg-navy-selected font-semibold text-ink"
                     : "border-transparent bg-navy text-muted hover:bg-navy-hover hover:text-ink"
                     }`}
                 >
                   <span>{btn.label}</span>
-                  <span className="rounded bg-canvas/50 px-1.5 py-0.5 text-[11px] tabular-nums text-ink">
+                  <span className="rounded-lg bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
                     {btn.count}
                   </span>
                 </button>
@@ -209,7 +209,7 @@ export function CustomerReportsView({
         </div>
 
         {filteredOngoingReports.length === 0 ? (
-          <div className="rounded-md border border-line bg-surface p-8 text-center">
+          <div className="rounded-xl border border-line bg-surface p-8 text-center">
             <CheckCircle2
               className="mx-auto size-8 text-positive"
               aria-hidden="true"
@@ -243,7 +243,7 @@ export function CustomerReportsView({
 
       {/* SECTION 2: Report History & Resolved Reports */}
       <section aria-labelledby="history-reports-heading" className="space-y-4">
-        <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <History className="size-4 text-positive" aria-hidden="true" />
@@ -271,13 +271,13 @@ export function CustomerReportsView({
                   type="button"
                   onClick={() => setHistoryFilter(btn.id)}
                   aria-pressed={isSelected}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
                     ? "border-line bg-navy-selected font-semibold text-ink"
                     : "border-transparent bg-navy text-muted hover:bg-navy-hover hover:text-ink"
                     }`}
                 >
                   <span>{btn.label}</span>
-                  <span className="rounded bg-canvas/50 px-1.5 py-0.5 text-[11px] tabular-nums text-ink">
+                  <span className="rounded-lg bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
                     {btn.count}
                   </span>
                 </button>
@@ -287,7 +287,7 @@ export function CustomerReportsView({
         </div>
 
         {filteredHistoryReports.length === 0 ? (
-          <div className="rounded-md border border-line bg-surface p-8 text-center">
+          <div className="rounded-xl border border-line bg-surface p-8 text-center">
             <History
               className="mx-auto size-8 text-muted"
               aria-hidden="true"
@@ -325,7 +325,6 @@ export function CustomerReportsView({
           report={selectedReport}
           branchId={branchId}
           userRole={userRole}
-          openIncidents={initialData.open_branch_incidents ?? []}
           onClose={() => setSelectedReport(null)}
           onReportUpdated={handleReportUpdated}
         />

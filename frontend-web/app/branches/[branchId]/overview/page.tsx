@@ -31,10 +31,10 @@ interface BranchOverviewPageProps {
 
 function OverviewPanelSkeleton({ tall = false }: { tall?: boolean }) {
   return (
-    <section className="rounded-md border border-line bg-surface p-5 md:p-6" aria-hidden="true">
+    <section className="rounded-xl border border-line bg-surface p-5 md:p-6" aria-hidden="true">
       <div className="mb-4 h-5 w-44 animate-pulse rounded bg-raised" />
       <div
-        className={`${tall ? "h-64" : "h-48"} w-full animate-pulse rounded-md border border-rule bg-raised`}
+        className={`${tall ? "h-64" : "h-48"} w-full animate-pulse rounded-lg border border-rule bg-raised`}
       />
     </section>
   );
@@ -138,7 +138,7 @@ export default async function BranchOverviewPage({ params }: BranchOverviewPageP
     >
       <div className="space-y-6">
         {overview.incidents.length === 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="size-5 text-positive" aria-hidden="true" />
               <div>
@@ -155,7 +155,7 @@ export default async function BranchOverviewPage({ params }: BranchOverviewPageP
 
         {/* Branch Infrastructure Metric Statistics */}
         <section
-          className="rounded-md border border-line bg-surface p-4 sm:p-5"
+          className="rounded-xl border border-line bg-surface p-4 sm:p-5"
           aria-labelledby="branch-infrastructure-heading"
         >
           <h2 id="branch-infrastructure-heading" className="mb-3 text-base font-bold text-ink">

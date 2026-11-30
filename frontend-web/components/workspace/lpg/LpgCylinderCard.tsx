@@ -9,6 +9,7 @@ import type {
   SafetyNodeValues,
 } from "@/lib/auth/business";
 import { ServiceAndIncidentModal } from "@/components/workspace/common/ServiceAndIncidentModal";
+import { Button } from "@/components/ui";
 
 export interface LpgCylinderCardProps {
   device: SafetyNodeDevice;
@@ -287,11 +288,11 @@ export function LpgCylinderCard({
   return (
     <article
       aria-label={`${device.label} (${freshness.label})`}
-      className="group flex min-w-0 w-full flex-col gap-4 rounded-md border border-line bg-surface p-4 sm:p-5 md:p-6"
+      className="group flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:p-5 md:p-6"
     >
       {/* Tier 1: Node Identity (Device ID only) & Freshness / Cloud Delivery Column */}
       <div className="flex min-w-0 items-center gap-3.5">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/40 p-1.5">
+        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/40 p-1.5">
           <CylinderSvg fillPercent={validPercent ? percent : null} />
         </div>
 
@@ -311,14 +312,14 @@ export function LpgCylinderCard({
           <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               {activeIncidentsCount > 0 && (
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
                   <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>Attention!</span>
                 </span>
               )}
               {modeBadge && (
                 <span
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1 text-xs font-medium ${modeBadge.className}`}
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${modeBadge.className}`}
                 >
                   {modeBadge.showWrench && (
                     <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
@@ -327,7 +328,7 @@ export function LpgCylinderCard({
                 </span>
               )}
               <span
-                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border px-2.5 py-1 text-xs font-medium ${freshness.badgeClass}`}
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${freshness.badgeClass}`}
               >
                 {freshness.label}
               </span>
@@ -342,7 +343,7 @@ export function LpgCylinderCard({
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="flex flex-col gap-2.5 rounded-md border border-negative/40 bg-negative/10 p-3 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2.5 rounded-lg border border-negative/40 bg-negative/10 p-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
             <AlertTriangle
@@ -358,7 +359,7 @@ export function LpgCylinderCard({
           {incidentsHref ? (
             <Link
               href={incidentsHref}
-              className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-md border border-negative/40 bg-raised px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-negative/60 hover:bg-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+              className="inline-flex min-h-11 sm:min-h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-full border border-negative/40 bg-raised px-3.5 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-negative/60 hover:bg-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
             >
               <span>View incidents</span>
               <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
@@ -370,7 +371,7 @@ export function LpgCylinderCard({
       {/* Tier 2: Horizontal Telemetry & Provenance Reading Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {/* Box 1: Fuel Mass & Reported Level (or Tank-Swap Paused State) */}
-        <div className="flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4">
+        <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-line bg-raised/40 p-3.5 md:p-4">
           {isMaintenance ? (
             <>
               <dl className="flex flex-wrap items-baseline justify-between gap-2">
@@ -391,7 +392,7 @@ export function LpgCylinderCard({
                 </div>
               </dl>
               {maintSession?.service_note && (
-                <p className="truncate text-[11px] text-faint">
+                <p className="truncate text-xs text-faint">
                   {maintSession.service_note}
                 </p>
               )}
@@ -419,7 +420,7 @@ export function LpgCylinderCard({
         </div>
 
         {/* Box 2: Gas Status (top) & Estimated LPG PPM (bottom) */}
-        <dl className="flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4">
+        <dl className="flex flex-col justify-between gap-2.5 rounded-lg border border-line bg-raised/40 p-3.5 md:p-4">
           <div className="min-w-0">
             <dt className="truncate text-xs leading-normal text-muted">
               Gas status
@@ -443,7 +444,7 @@ export function LpgCylinderCard({
         </dl>
 
         {/* Box 3: Temperature (top) & Humidity (bottom) */}
-        <dl className="flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4">
+        <dl className="flex flex-col justify-between gap-2.5 rounded-lg border border-line bg-raised/40 p-3.5 md:p-4">
           <div className="min-w-0">
             <dt className="truncate text-xs leading-normal text-muted">
               Temperature
@@ -479,23 +480,23 @@ export function LpgCylinderCard({
         {branchId && (
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             {isMaintenance ? (
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                fullWidthOnMobile
                 onClick={() => setServiceModalOpen(true)}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-ink bg-ink px-3.5 py-2 text-sm font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none sm:w-auto"
               >
                 <Wrench className="size-4 shrink-0" aria-hidden="true" />
                 <span>Complete maintenance &amp; log</span>
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                fullWidthOnMobile
                 onClick={() => setServiceModalOpen(true)}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-sm font-medium text-ink transition-colors duration-150 enabled:hover:bg-navy-hover enabled:active:bg-navy-selected motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted motion-reduce:transition-none sm:w-auto"
               >
                 <Wrench className="size-4 shrink-0 text-warning" aria-hidden="true" />
                 <span>Maintenance / Log service</span>
-              </button>
+              </Button>
             )}
           </div>
         )}

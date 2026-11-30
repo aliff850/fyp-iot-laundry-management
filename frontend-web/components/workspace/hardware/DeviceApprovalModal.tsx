@@ -3,9 +3,9 @@
 import React, { useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { approveDeviceAction } from "@/app/branches/[branchId]/hardware-setup/actions";
+import { Button, FormField, Input, Select } from "@/components/ui";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { DeviceDiscoveryItem } from "@/lib/auth/business";
-import { inputClass } from "@/lib/auth/styles";
 
 interface DeviceApprovalModalProps {
   branchId: string;
@@ -83,20 +83,18 @@ export function DeviceApprovalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-      <div className="w-full max-w-md rounded-md border border-line bg-surface p-5 sm:p-6 shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div className="w-full max-w-md rounded-xl border border-line bg-surface p-5 sm:p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-rule pb-3">
           <h2 id="modalTitle" className="text-base font-semibold text-ink">
             Approve & Commission Device
           </h2>
-          <button
-            type="button"
+          <Button variant="ghost" size="icon"
             onClick={onClose}
-            className="rounded p-1.5 text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
             aria-label="Close dialog"
           >
             <X className="h-5 w-5" />
-          </button>
+          </Button>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -104,67 +102,52 @@ export function DeviceApprovalModal({
             <label className="block text-xs font-medium text-muted mb-1">
               Source Identity (MQTT)
             </label>
-            <span className="block rounded border border-rule bg-raised px-3 py-2 font-mono text-xs text-ink select-all">
+            <span className="block rounded-lg border border-rule bg-raised px-3 py-2 font-mono text-xs text-ink select-all">
               {candidate.source_id}
             </span>
           </div>
 
-          <div>
-            <label htmlFor="labelInput" className="block text-xs font-medium text-muted mb-1">
-              Operational Label *
-            </label>
-            <input
+          <FormField label="Operational Label *" htmlFor="labelInput">
+            <Input
               id="labelInput"
               type="text"
               required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              className={inputClass}
               placeholder="e.g. Washer #01 or LPG Edge Node"
             />
-          </div>
+          </FormField>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="typeSelect" className="block text-xs font-medium text-muted mb-1">
-                Device Type *
-              </label>
-              <select
+            <FormField label="Device Type *" htmlFor="typeSelect">
+              <Select
                 id="typeSelect"
                 value={deviceType}
                 onChange={(e) => setDeviceType(e.target.value)}
-                className={inputClass}
               >
                 <option value="washer">Washer</option>
                 <option value="dryer">Dryer</option>
                 <option value="washer_dryer">Washer/Dryer</option>
                 <option value="lpg_edge_node">LPG Edge Node</option>
-              </select>
-            </div>
+              </Select>
+            </FormField>
 
-            <div>
-              <label htmlFor="sourceKindSelect" className="block text-xs font-medium text-muted mb-1">
-                Source Kind *
-              </label>
-              <select
+            <FormField label="Source Kind *" htmlFor="sourceKindSelect">
+              <Select
                 id="sourceKindSelect"
                 value={sourceKind}
                 onChange={(e) => setSourceKind(e.target.value)}
-                className={inputClass}
               >
                 <option value="physical">Physical Node</option>
                 <option value="simulated">Simulator</option>
                 <option value="vendor">Vendor Controller</option>
-              </select>
-            </div>
+              </Select>
+            </FormField>
           </div>
 
           {deviceType !== "lpg_edge_node" && (
-            <div>
-              <label htmlFor="capInput" className="block text-xs font-medium text-muted mb-1">
-                Load Capacity (kg)
-              </label>
-              <input
+            <FormField label="Load Capacity (kg)" htmlFor="capInput">
+              <Input
                 id="capInput"
                 type="number"
                 min="1"
@@ -172,28 +155,30 @@ export function DeviceApprovalModal({
                 step="0.5"
                 value={capacityKg}
                 onChange={(e) => setCapacityKg(e.target.value)}
-                className={inputClass}
               />
-            </div>
+            </FormField>
           )}
 
           <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2 border-t border-rule">
-            <button
-              type="button"
+            <Button
+              variant="subtle"
+              size="sm"
               onClick={onClose}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-control bg-raised px-4 py-2 text-xs font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+              fullWidthOnMobile
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded bg-ink px-5 py-2 text-xs font-semibold text-surface transition-colors hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-accent active:translate-y-px"
+              variant="primary"
+              size="sm"
+              loading={loading}
+              fullWidthOnMobile
             >
               {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               <span>Commission Asset</span>
-            </button>
+            </Button>
           </div>
         </form>
       </div>

@@ -28,9 +28,21 @@ describe("LandingPage component", () => {
     expect(raw).toMatch(/<a[^>]*min-h-11[^>]*href="\/login"/);
     expect(raw).toMatch(/<a[^>]*min-h-11[^>]*href="\/register"/);
 
-    // 4. Custom SVG brand logo and no prohibited middle dots
+    // 4. Custom SVG brand logo, Michroma display font, hero background photo, and no prohibited middle dots
     expect(raw).toContain("/branding/spinsense.svg");
+    expect(raw).toContain("/branding/landing_BG.png");
+    expect(raw).toContain("bg-black/80");
+    expect(raw).toContain("font-display");
     expect(raw).not.toContain("lucide-washing-machine");
     expect(raw).not.toContain("·");
+
+    // 5. Public header title, centered 2026 copyright footer, and clean hero without three pillars
+    expect(text).toContain("SpinSense Operator");
+    expect(text).not.toContain("Operator workspace");
+    expect(text).toContain("© 2026 SpinSense");
+    expect(text).not.toContain("Laundry operations, connected.");
+    expect(text).not.toContain("Machine fleet");
+    expect(text).not.toContain("LPG continuity");
+    expect(text).not.toContain("Incident response");
   });
 });

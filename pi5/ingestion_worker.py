@@ -137,8 +137,15 @@ class EdgeIngestionWorker:
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/telemetry")
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/cycle-events")
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/presence")
+                if not self.is_active:
+                    self.client.unsubscribe("local/devices/+/telemetry")
+                    self.client.unsubscribe("local/devices/+/cycle-events")
+                    self.client.unsubscribe("local/devices/+/presence")
                 self._subscribed_branch = None
             if self.client and self.is_active and self.branch_id and self._subscribed_branch != self.branch_id:
+                self.client.subscribe("local/devices/+/telemetry", qos=1)
+                self.client.subscribe("local/devices/+/cycle-events", qos=1)
+                self.client.subscribe("local/devices/+/presence", qos=0)
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/telemetry", qos=1)
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/cycle-events", qos=1)
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/presence", qos=0)
@@ -166,12 +173,25 @@ class EdgeIngestionWorker:
         if rc != 0:
             logger.warning("Unexpected disconnection from Mosquitto broker (rc=%s). Reconnecting...", rc)
 
-    def parse_topic_device(self, topic: str) -> Optional[str]:
-        """Extracts device_id from canonical PRD namespace: branches/{b}/devices/{source_id}/telemetry"""
+    def parse_device_topic(self, topic: str, expected_kind: str) -> Optional[str]:
+        """Extracts source_id from branch-agnostic local/devices/{source_id}/{kind} or legacy branches/{b}/devices/{source_id}/{kind}."""
         parts = topic.split("/")
-        if len(parts) == 5 and parts[0] == "branches" and parts[1] == self.branch_id and parts[2] == "devices" and parts[3] and parts[4] == "telemetry":
+        if len(parts) == 4 and parts[0] == "local" and parts[1] == "devices" and parts[2] and parts[3] == expected_kind:
+            return parts[2]
+        if (
+            len(parts) == 5
+            and parts[0] == "branches"
+            and parts[1] == self.branch_id
+            and parts[2] == "devices"
+            and parts[3]
+            and parts[4] == expected_kind
+        ):
             return parts[3]
         return None
+
+    def parse_topic_device(self, topic: str) -> Optional[str]:
+        """Extracts device_id from local/devices/{source_id}/telemetry or legacy branches/{b}/devices/{source_id}/telemetry."""
+        return self.parse_device_topic(topic, "telemetry")
 
     @staticmethod
     def parse_to_sql_datetime(val: Any) -> str:
@@ -313,9 +333,11 @@ class EdgeIngestionWorker:
         if self.branch_id and self.client is not None and self._last_lpg_mode_by_source.get(source_id) != node_mode:
             self._last_lpg_mode_by_source[source_id] = node_mode
             try:
+                mode_payload = json.dumps({"mode": node_mode, "paused": bool(quality.get("maintenance_mode"))})
+                self.client.publish(f"local/devices/{source_id}/mode", mode_payload, qos=1, retain=True)
                 self.client.publish(
                     f"branches/{self.branch_id}/devices/{source_id}/mode",
-                    json.dumps({"mode": node_mode, "paused": bool(quality.get("maintenance_mode"))}),
+                    mode_payload,
                     qos=1,
                     retain=True,
                 )
@@ -802,11 +824,9 @@ class EdgeIngestionWorker:
 
     def ingest_machine_presence(self, msg):
         """Upsert an approved machine heartbeat without adding a history row."""
-        parts = msg.topic.split("/")
-        if (not self.is_active or len(parts) != 5 or parts[0] != "branches"
-                or parts[1] != self.branch_id or parts[2] != "devices" or parts[4] != "presence"):
+        source_id = self.parse_device_topic(msg.topic, "presence")
+        if not self.is_active or not source_id:
             return
-        source_id = parts[3]
         try:
             sample = json.loads(msg.payload)
             data = sample.get("data")
@@ -856,12 +876,9 @@ class EdgeIngestionWorker:
 
     def ingest_cycle_event(self, client, msg):
         """Commit an approved simulator event before acknowledging its stable cycle ID."""
-        parts = msg.topic.split("/")
-        if (not self.is_active or len(parts) != 5 or parts[:1] != ["branches"]
-                or parts[1] != self.branch_id or parts[2] != "devices"
-                or parts[4] != "cycle-events"):
+        source_id = self.parse_device_topic(msg.topic, "cycle-events")
+        if not self.is_active or not source_id:
             return
-        source_id = parts[3]
         event = json.loads(msg.payload)
         if not isinstance(event, dict) or event.get("source_id") != source_id or event.get("source_kind") != "simulated":
             return
@@ -934,8 +951,9 @@ class EdgeIngestionWorker:
             conn.rollback()
             logger.exception("Cycle event persistence failed")
             return
-        ack_topic = f"branches/{self.branch_id}/devices/{source_id}/cycle-event-acks"
-        client.publish(ack_topic, json.dumps({"cycle_id": cycle_id}), qos=1)
+        ack_payload = json.dumps({"cycle_id": cycle_id})
+        client.publish(f"local/devices/{source_id}/cycle-event-acks", ack_payload, qos=1)
+        client.publish(f"branches/{self.branch_id}/devices/{source_id}/cycle-event-acks", ack_payload, qos=1)
 
     def start(self):
         if self.client is None or not DB_PASSWORD or not MQTT_USERNAME or not MQTT_PASSWORD:

@@ -1,9 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
+import { Button } from "@/components/ui";
+
+const emptySubscribe = () => () => {};
 
 export interface SelectionOption {
   value: string;
@@ -44,32 +55,39 @@ export function PersonnelSelectionDropdown({
 }: PersonnelSelectionDropdownProps) {
   const { notify } = useActionToast();
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const currentKey = currentValues.join("\u0000");
+  const [prevCurrentKey, setPrevCurrentKey] = useState(currentKey);
   const [selected, setSelected] = useState<string[]>(currentValues);
   const [isPending, startTransition] = useTransition();
-  const [mounted, setMounted] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; placement: "bottom" | "top" } | null>(null);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    placement: "bottom" | "top";
+  } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const popoverId = useId();
 
-  // Track hydration for client-side portal
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Synchronize when currentValues prop changes
-  useEffect(() => {
+  // Synchronize draft selection when committed currentValues prop changes
+  if (currentKey !== prevCurrentKey) {
+    setPrevCurrentKey(currentKey);
     setSelected(currentValues);
-  }, [currentValues]);
+  }
 
   // Compute fixed position relative to trigger button
   const updateCoords = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const popoverWidth = 256; // 16rem (w-64)
-    const estimatedHeight = 280;
     const padding = 8;
+    const popoverWidth = Math.min(288, Math.max(220, window.innerWidth - padding * 2));
+    const estimatedHeight = 300;
     const spacing = 6;
 
     // Horizontal placement: align with trigger left, clamped inside viewport
@@ -90,7 +108,7 @@ export function PersonnelSelectionDropdown({
       placement = "top";
     }
 
-    setCoords({ top, left, placement });
+    setCoords({ top, left, width: popoverWidth, placement });
   }, []);
 
   // Toggle trigger button with immediate coordinates update
@@ -256,19 +274,19 @@ export function PersonnelSelectionDropdown({
               top: `${coords.top}px`,
               left: `${coords.left}px`,
               transform: coords.placement === "top" ? "translateY(-100%)" : "none",
-              width: "16rem",
+              width: `${coords.width}px`,
               zIndex: 9999,
             }
           : undefined
       }
       className={
         mounted
-          ? "rounded-md border border-line bg-surface p-2 shadow-2xl focus:outline-none"
-          : "absolute left-0 top-full z-50 mt-1.5 w-64 rounded-md border border-line bg-surface p-2 shadow-xl focus:outline-none"
+          ? "rounded-xl border border-line bg-surface p-2 shadow-2xl focus:outline-none"
+          : "absolute left-0 top-full z-50 mt-1.5 w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-surface p-2 shadow-xl focus:outline-none"
       }
     >
       {/* Options List */}
-      <div className="max-h-56 overflow-y-auto divide-y divide-rule/50 pr-0.5">
+      <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
         {options.length === 0 ? (
           <p className="px-2 py-3 text-center text-xs italic text-faint">
             No options available
@@ -284,28 +302,32 @@ export function PersonnelSelectionDropdown({
                 disabled={opt.disabled || isPending}
                 role={mode === "radio" ? "radio" : "checkbox"}
                 aria-checked={isChecked}
-                className="flex w-full items-start gap-2.5 rounded px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-raised/80 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none ${
+                  isChecked
+                    ? "border-accent/40 bg-navy/15 text-ink"
+                    : "border-transparent bg-transparent text-ink hover:bg-raised"
+                }`}
               >
                 {/* Visual Indicator: Radio Circle or Checkbox Square */}
                 <div className="mt-0.5 shrink-0">
                   {mode === "radio" ? (
                     <div
-                      className={`size-3.5 rounded-full border flex items-center justify-center transition-colors ${
+                      className={`flex size-4 items-center justify-center rounded-full border transition-colors ${
                         isChecked
                           ? "border-accent bg-accent/20"
-                          : "border-control/60 bg-canvas"
+                          : "border-control bg-canvas"
                       }`}
                     >
                       {isChecked && (
-                        <div className="size-1.5 rounded-full bg-accent" />
+                        <div className="size-2 rounded-full bg-accent" />
                       )}
                     </div>
                   ) : (
                     <div
-                      className={`size-3.5 rounded border flex items-center justify-center transition-colors ${
+                      className={`flex size-4 items-center justify-center rounded border transition-colors ${
                         isChecked
-                          ? "border-accent bg-accent text-surface"
-                          : "border-control/60 bg-canvas"
+                          ? "border-accent bg-accent text-ink"
+                          : "border-control bg-canvas"
                       }`}
                     >
                       {isChecked && (
@@ -316,16 +338,16 @@ export function PersonnelSelectionDropdown({
                 </div>
 
                 {/* Label & Description */}
-                <div className="flex flex-col min-w-0">
+                <div className="flex min-w-0 flex-1 flex-col">
                   <span
-                    className={`leading-tight ${
-                      isChecked ? "font-semibold text-ink" : "font-normal text-ink"
+                    className={`leading-snug text-ink ${
+                      isChecked ? "font-semibold" : "font-medium"
                     }`}
                   >
                     {opt.label}
                   </span>
                   {opt.description && (
-                    <span className="mt-0.5 text-[11px] leading-tight text-faint">
+                    <span className="mt-0.5 text-xs leading-snug text-muted opacity-80">
                       {opt.description}
                     </span>
                   )}
@@ -337,36 +359,32 @@ export function PersonnelSelectionDropdown({
       </div>
 
       {/* Action Footer */}
-      <div className="mt-2.5 flex items-center justify-between border-t border-rule pt-2">
-        <button
-          type="button"
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-rule pt-2.5">
+        <Button
+          variant="subtle"
+          size="sm"
           onClick={() => {
             setIsOpen(false);
             setSelected(currentValues);
           }}
-          className="inline-flex min-h-7 items-center rounded border border-line bg-navy px-2 py-0.5 text-xs text-muted transition-colors hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
         >
           Cancel
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
           onClick={handleSave}
           disabled={isPending || !hasChanged}
-          className={`inline-flex min-h-7 items-center rounded border px-3 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
-            hasChanged && !isPending
-              ? "border-ink bg-ink text-surface hover:border-muted hover:bg-muted"
-              : "border-control/30 bg-raised text-muted cursor-not-allowed opacity-50"
-          }`}
         >
           {isPending ? "Saving…" : "Save"}
-        </button>
+        </Button>
       </div>
     </div>
   );
 
   return (
-    <div className="relative inline-flex flex-col">
+    <div className="relative inline-flex max-w-full flex-col">
       {/* Trigger Button */}
       <button
         ref={triggerRef}
@@ -376,15 +394,15 @@ export function PersonnelSelectionDropdown({
         aria-expanded={isOpen}
         aria-controls={popoverId}
         aria-label={ariaLabel}
-        className={`inline-flex min-h-8 items-center justify-between gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
+        className={`inline-flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
           isOpen
             ? "border-accent bg-navy text-ink"
-            : "border-control/40 bg-surface text-ink hover:border-control hover:bg-raised"
+            : "border-control bg-surface text-ink hover:bg-raised"
         }`}
       >
-        <span className="truncate max-w-[140px] text-left">{triggerLabel}</span>
+        <span className="max-w-full truncate text-left sm:max-w-[180px]">{triggerLabel}</span>
         <ChevronDown
-          className={`size-3 text-muted shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+          className={`size-3.5 shrink-0 text-ink transition-transform duration-150 motion-reduce:transition-none ${
             isOpen ? "rotate-180" : ""
           }`}
           aria-hidden="true"

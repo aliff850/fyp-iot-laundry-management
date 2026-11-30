@@ -69,7 +69,7 @@ class WeeklyHoursCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
                   color: SpinSenseColors.raised,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: SpinSenseRadii.wellBorder,
                   border: Border.all(color: SpinSenseColors.rule),
                 ),
                 child: Row(
@@ -144,7 +144,7 @@ class WeeklyHoursCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
                   color: SpinSenseColors.raised,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: SpinSenseRadii.wellBorder,
                   border: Border.all(color: SpinSenseColors.rule),
                 ),
                 child: const Text(

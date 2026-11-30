@@ -1,0 +1,44 @@
+# SpinSense Branch-Agnostic Local Mosquitto ACL
+# Devices are scoped strictly to their own MQTT username (%u) under local/devices/%u/
+# No branch UUIDs are required in this file or in ESP32 firmware.
+
+# Pi 5 local services
+user spinsense_ingest
+topic readwrite local/devices/#
+topic readwrite branches/#
+
+user spinsense_dispatch
+topic readwrite local/devices/#
+topic readwrite branches/#
+
+user spinsense_demo_bridge
+topic readwrite local/devices/#
+topic readwrite branches/#
+
+# Machine terminal MQTT identity (sim-washer-01 -> washer-sim-01)
+user sim-washer-01
+topic write local/devices/washer-sim-01/telemetry
+topic write local/devices/washer-sim-01/presence
+topic write local/devices/washer-sim-01/cycle-events
+topic write local/devices/washer-sim-01/command-results
+topic write local/devices/washer-sim-01/select
+topic read  local/devices/washer-sim-01/commands
+topic read  local/devices/washer-sim-01/command-result-acks
+topic read  local/devices/washer-sim-01/cycle-event-acks
+topic read  local/devices/washer-sim-01/telemetry-acks
+topic read  local/devices/washer-sim-01/checkout
+topic read  local/devices/washer-sim-01/status
+
+# ESP32 & simulator devices (each device's MQTT username matches its source_id)
+pattern write local/devices/%u/telemetry
+pattern write local/devices/%u/presence
+pattern write local/devices/%u/cycle-events
+pattern write local/devices/%u/command-results
+pattern write local/devices/%u/select
+pattern read  local/devices/%u/mode
+pattern read  local/devices/%u/commands
+pattern read  local/devices/%u/command-result-acks
+pattern read  local/devices/%u/cycle-event-acks
+pattern read  local/devices/%u/telemetry-acks
+pattern read  local/devices/%u/checkout
+pattern read  local/devices/%u/status

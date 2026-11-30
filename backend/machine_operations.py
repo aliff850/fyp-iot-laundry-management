@@ -4,9 +4,10 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import os
 import re
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,9 +17,24 @@ from psycopg.types.json import Jsonb
 from branches import _authorize_branch_access
 from edge import _gateway
 from fault_catalog import explain_fault
-from onboarding import _database, _user
+from onboarding import _configuration, _database, _user
+from storage_images import (
+    decode_and_inspect_image,
+    delete_storage_object_best_effort,
+    upload_storage_object,
+)
 
 router = APIRouter()
+
+MACHINE_IMAGES_BUCKET = "branch-images"
+MAX_MACHINE_IMAGE_BYTES = 2 * 1024 * 1024
+MIN_MACHINE_IMAGE_DIM = 64
+MAX_MACHINE_IMAGE_DIM = 4096
+
+
+class MachineImageUpload(BaseModel):
+    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    data_base64: str = Field(min_length=16, max_length=3_000_000)
 
 
 class EdgeMachineState(BaseModel):
@@ -283,6 +299,7 @@ def list_machine_state(branch_id: UUID, user=Depends(_user)):
         member, _ = _authorize_branch_access(conn, user["id"], branch_id,
             ("owner", "branch_manager", "machine_maintenance"))
         rows = conn.execute("""select d.source_id,d.device_type,d.source_kind,d.label,d.capacity_kg,
+            d.capabilities,
             m.state_payload,m.cloud_seen_at,m.gateway_seen_at,
             inc.id as active_incident_id,
             inc.reference_code as active_incident_ref,
@@ -290,7 +307,9 @@ def list_machine_state(branch_id: UUID, user=Depends(_user)):
             inc.fault_code as active_incident_fault_code,
             inc.workflow_state as active_incident_workflow_state,
             inc.edge_condition_state as active_incident_edge_state,
-            coalesce(inc_cnt.active_count, 0) as active_incidents_count
+            coalesce(inc_cnt.active_count, 0) as active_incidents_count,
+            coalesce(cyc.completed_cycles, 0) as completed_cycles,
+            coalesce(cyc.total_running_seconds, 0) as total_running_seconds
             from public.devices d
             left join public.machine_latest m on m.device_id=d.id
             left join lateral (
@@ -309,6 +328,13 @@ def list_machine_state(branch_id: UUID, user=Depends(_user)):
                   and ic.domain = 'machine'
                   and (ic.edge_condition_state = 'active' or ic.workflow_state <> 'resolved')
             ) inc_cnt on true
+            left join lateral (
+                select count(*) filter (where mc.outcome = 'completed')::int as completed_cycles,
+                       coalesce(sum(mc.running_seconds), 0)::bigint as total_running_seconds
+                from public.machine_cycles mc
+                where mc.device_id = d.id
+                  and mc.organization_id = d.organization_id
+            ) cyc on true
             where d.branch_id=%s and d.organization_id=%s and d.status='active'
             and d.device_type in ('washer','dryer','washer_dryer')
             order by d.device_type,d.label,d.source_id""",
@@ -366,13 +392,24 @@ def list_machine_state(branch_id: UUID, user=Depends(_user)):
             if rec and rec.get("resolved"):
                 active_incident = None
                 active_incidents_count = max(0, active_incidents_count - 1)
+        completed_cycles = int(row.get("completed_cycles") or 0)
+        total_running_seconds = int(row.get("total_running_seconds") or 0)
+        total_running_minutes = round(total_running_seconds / 60.0, 1)
+        caps = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+        image_url = caps.get("image_url") if isinstance(caps.get("image_url"), str) and caps.get("image_url").strip() else None
         items.append({"source_id": row["source_id"], "type": row["device_type"], "source": row["source_kind"],
             "label": row["label"], "capacity_kg": row["capacity_kg"],
+            "image_url": image_url,
             "state": payload.get("state") if payload else "unknown",
             "freshness": "fresh" if fresh else "stale" if row["cloud_seen_at"] else "missing",
             "last_update": row["cloud_seen_at"], "data": payload, "diagnosis": diagnosis,
             "active_incident": active_incident,
-            "active_incidents_count": active_incidents_count})
+            "active_incidents_count": active_incidents_count,
+            "usage": {
+                "completed_cycles": completed_cycles,
+                "total_running_seconds": total_running_seconds,
+                "total_running_minutes": total_running_minutes,
+            }})
     return {"machines": items}
 
 
@@ -586,3 +623,185 @@ def create_machine_command(branch_id: UUID, source_id: str, body: OperatorMachin
             or row["device_id"] != device["id"]):
         raise HTTPException(409, "Request ID is already used")
     return {"command_id": str(body.request_id), "status": row["status"]}
+
+
+@router.post("/branches/{branch_id}/machines/{source_id}/image")
+def upload_machine_image(
+    branch_id: UUID,
+    source_id: str,
+    body: MachineImageUpload,
+    user=Depends(_user),
+):
+    url, _, _ = _configuration()
+    secret = os.getenv("SUPABASE_SECRET_KEY", "")
+    if not secret:
+        raise HTTPException(503, "Storage administration is not configured")
+
+    raw_bytes, detected_mime, ext, digest = decode_and_inspect_image(
+        body.data_base64,
+        body.content_type,
+        max_bytes=MAX_MACHINE_IMAGE_BYTES,
+        min_dim=MIN_MACHINE_IMAGE_DIM,
+        max_dim=MAX_MACHINE_IMAGE_DIM,
+        max_size_label="2 MB",
+        subject_label="Machine image",
+    )
+
+    with _database(read_only=True) as conn:
+        member, _ = _authorize_branch_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "machine_maintenance"),
+        )
+        org_id = member["organization_id"]
+        dev = conn.execute(
+            """select id from public.devices
+               where branch_id=%s and organization_id=%s and source_id=%s
+                 and status in ('active', 'maintenance')
+                 and device_type in ('washer', 'dryer', 'washer_dryer')""",
+            (branch_id, org_id, source_id),
+        ).fetchone()
+        if not dev:
+            raise HTTPException(404, "Machine not found")
+
+    safe_source = re.sub(r"[^A-Za-z0-9._-]", "_", source_id)[:60] or "machine"
+    object_path = f"{org_id}/{branch_id}/machines/{safe_source}-{uuid4().hex[:8]}-{digest}.{ext}"
+    public_image_url = upload_storage_object(
+        url,
+        secret,
+        MACHINE_IMAGES_BUCKET,
+        object_path,
+        raw_bytes,
+        detected_mime,
+        unavailable_detail="Machine image storage service is unavailable; retry",
+        failed_detail="Unable to store machine image; retry",
+    )
+
+    old_image_path: str | None = None
+    try:
+        with _database() as conn:
+            member, _ = _authorize_branch_access(
+                conn,
+                user["id"],
+                branch_id,
+                ("owner", "branch_manager", "machine_maintenance"),
+            )
+            if member["organization_id"] != org_id:
+                raise HTTPException(403, "Organization membership changed during upload")
+            locked = conn.execute(
+                """select id, capabilities from public.devices
+                   where branch_id=%s and organization_id=%s and source_id=%s
+                     and status in ('active', 'maintenance')
+                     and device_type in ('washer', 'dryer', 'washer_dryer')
+                   for update""",
+                (branch_id, org_id, source_id),
+            ).fetchone()
+            if not locked:
+                raise HTTPException(404, "Machine not found")
+            caps = dict(locked.get("capabilities") or {}) if isinstance(locked.get("capabilities"), dict) else {}
+            prev = caps.get("image_path")
+            if isinstance(prev, str) and prev.strip() and prev != object_path:
+                old_image_path = prev.strip()
+            caps["image_url"] = public_image_url
+            caps["image_path"] = object_path
+            conn.execute(
+                """update public.devices
+                   set capabilities = %s, updated_at = now()
+                   where id = %s""",
+                (Jsonb(caps), locked["id"]),
+            )
+    except Exception:
+        delete_storage_object_best_effort(url, secret, MACHINE_IMAGES_BUCKET, object_path)
+        raise
+
+    if old_image_path:
+        delete_storage_object_best_effort(url, secret, MACHINE_IMAGES_BUCKET, old_image_path)
+
+    return {"source_id": source_id, "image_url": public_image_url}
+
+
+@router.delete("/branches/{branch_id}/machines/{source_id}/image")
+def delete_machine_image(
+    branch_id: UUID,
+    source_id: str,
+    user=Depends(_user),
+):
+    url, _, _ = _configuration()
+    secret = os.getenv("SUPABASE_SECRET_KEY", "")
+    old_image_path: str | None = None
+
+    with _database() as conn:
+        member, _ = _authorize_branch_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "machine_maintenance"),
+        )
+        locked = conn.execute(
+            """select id, capabilities from public.devices
+               where branch_id=%s and organization_id=%s and source_id=%s
+                 and status in ('active', 'maintenance')
+                 and device_type in ('washer', 'dryer', 'washer_dryer')
+               for update""",
+            (branch_id, member["organization_id"], source_id),
+        ).fetchone()
+        if not locked:
+            raise HTTPException(404, "Machine not found")
+        caps = dict(locked.get("capabilities") or {}) if isinstance(locked.get("capabilities"), dict) else {}
+        prev = caps.pop("image_path", None)
+        caps.pop("image_url", None)
+        if isinstance(prev, str) and prev.strip():
+            old_image_path = prev.strip()
+        conn.execute(
+            """update public.devices
+               set capabilities = %s, updated_at = now()
+               where id = %s""",
+            (Jsonb(caps), locked["id"]),
+        )
+
+    if old_image_path and secret:
+        delete_storage_object_best_effort(url, secret, MACHINE_IMAGES_BUCKET, old_image_path)
+
+    return {"source_id": source_id, "image_url": None}
+
+
+class MachineLabelUpdate(BaseModel):
+    label: str = Field(..., min_length=1, max_length=120)
+
+
+@router.patch("/branches/{branch_id}/machines/{source_id}")
+def update_machine_label(
+    branch_id: UUID,
+    source_id: str,
+    body: MachineLabelUpdate,
+    user=Depends(_user),
+):
+    cleaned_label = " ".join(body.label.strip().split())
+    if not cleaned_label:
+        raise HTTPException(422, "Device name cannot be blank")
+    if len(cleaned_label) > 120:
+        raise HTTPException(422, "Device name must be 120 characters or fewer")
+
+    with _database() as conn:
+        member, _ = _authorize_branch_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "machine_maintenance"),
+        )
+        updated = conn.execute(
+            """update public.devices
+               set label = %s, updated_at = now()
+               where branch_id = %s
+                 and organization_id = %s
+                 and source_id = %s
+                 and status in ('active', 'maintenance')
+                 and device_type in ('washer', 'dryer', 'washer_dryer')
+               returning source_id, label""",
+            (cleaned_label, branch_id, member["organization_id"], source_id),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(404, "Machine not found")
+
+    return {"source_id": updated["source_id"], "label": updated["label"]}

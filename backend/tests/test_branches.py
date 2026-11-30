@@ -110,6 +110,51 @@ def test_directory_serializes_primary_manager_name_for_owner_and_staff(monkeypat
     assert "left join public.profiles p on p.user_id = b.primary_manager_user_id" in staff_sql
 
 
+def test_directory_serializes_washer_and_dryer_counts(monkeypatch):
+    base_row = {
+        "id": UUID("55555555-5555-5555-5555-555555555555"),
+        "name": "Subang Jaya Test Branch",
+        "address": "Jalan SS15",
+        "city": "Subang Jaya",
+        "region": "Selangor",
+        "postal_code": "47500",
+        "contact_phone": "+603-5510-1234",
+        "opening_hours": "24 hours",
+        "latitude": 3.07,
+        "longitude": 101.51,
+        "service_status": "open",
+        "is_published": True,
+        "weekly_hours": None,
+        "primary_manager_user_id": UUID(USER),
+        "primary_manager_name": "Aisyah Rahman",
+        "washer_count": 3,
+        "dryer_count": 2,
+        "created_at": "2026-10-27T00:00:00Z",
+    }
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member(),
+        {"personnel_count": 1, "pending_request_count": 0},
+        member("branch_manager", "active"),
+    ]
+    conn.execute.return_value.fetchall.side_effect = [
+        [base_row],
+        [{**base_row, "washer_count": 1, "dryer_count": 0}],
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branches, "_database", db)
+    owner_res = branches.list_branches({"id": USER})
+    assert owner_res["branches"][0]["washer_count"] == 3
+    assert owner_res["branches"][0]["dryer_count"] == 2
+    staff_res = branches.list_branches({"id": USER})
+    assert staff_res["branches"][0]["washer_count"] == 1
+    assert staff_res["branches"][0]["dryer_count"] == 0
+
+
 def test_approved_unassigned_has_no_branch_access_even_if_assignment_exists(monkeypatch):
     conn = MagicMock()
     conn.execute.return_value.fetchone.return_value = member("branch_manager", "approved_unassigned")

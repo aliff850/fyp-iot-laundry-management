@@ -228,7 +228,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
             Card(
               color: SpinSenseColors.raised,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 side: const BorderSide(color: SpinSenseColors.negative),
               ),
               child: Padding(
@@ -258,7 +258,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
             Card(
               color: SpinSenseColors.raised,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 side: const BorderSide(color: SpinSenseColors.negative),
               ),
               child: const Padding(

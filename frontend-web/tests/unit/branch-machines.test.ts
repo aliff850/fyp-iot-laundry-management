@@ -7,6 +7,7 @@ import {
   MachineCountdownTimer,
 } from "@/components/workspace/machines/MachineCountdownTimer";
 import { MachineDetailModal } from "@/components/workspace/machines/MachineDetailModal";
+import { ProgramEditorModal } from "@/components/workspace/machines/ProgramEditorModal";
 import { RemoteMachineFleet } from "@/components/workspace/machines/RemoteMachineFleet";
 import type { RemoteMachine } from "@/lib/auth/business";
 
@@ -52,9 +53,9 @@ describe("live branch machine UI", () => {
     expect(text).toContain("Capacity");
     expect(text).toContain("Category");
     expect(text).toContain("Washer");
-    expect(text).toContain("Last sample");
-    expect(text).toContain("Freshness");
-    expect(text).toContain("Fresh");
+    expect(text).not.toContain("Last sample");
+    expect(text).not.toContain("Freshness");
+    expect(html).toContain("lg:grid-cols-4");
     expect(text).toContain("Details & parameters");
     expect(html).not.toContain("<span>Start</span>");
     expect(html).not.toContain("<span>Pause</span>");
@@ -69,7 +70,8 @@ describe("live branch machine UI", () => {
       ...cardProps,
       machine: staleMachine,
     }));
-    expect(cardHtml).toContain("Stale");
+    expect(cardHtml).toContain("Current state unknown (last reported IDLE)");
+    expect(cardHtml).toContain("Offline");
     expect(cardHtml).not.toContain("<span>Start</span>");
 
     const modalHtml = renderToString(React.createElement(MachineDetailModal, {
@@ -304,7 +306,7 @@ describe("live branch machine UI", () => {
       role: "owner",
       onClose: () => {},
     }));
-    expect(idleHtml).toContain("border-control/50 bg-navy/70");
+    expect(idleHtml).toContain("border-idle/40 bg-idle/10");
 
     const maintHtml = renderToString(React.createElement(MachineDetailModal, {
       machine: { ...washer, state: "maintenance" },
@@ -352,6 +354,8 @@ describe("live branch machine UI", () => {
     // One Delete button (custom p_fe20185dc7ed only, never Quick) and two Edit buttons
     expect(programsHtml.match(/>Delete</g)?.length).toBe(1);
     expect(programsHtml.match(/>Edit</g)?.length).toBe(2);
+    expect(programsHtml).toContain("md:grid-cols-2");
+    expect(programsHtml).not.toContain("bg-ink text-surface");
 
     // Maintenance technician sees read-only list without Add/Edit/Delete controls
     const techHtml = renderToString(React.createElement(MachineDetailModal, {
@@ -365,5 +369,126 @@ describe("live branch machine UI", () => {
     expect(techHtml).not.toContain(">Add program<");
     expect(techHtml).not.toContain(">Edit<");
     expect(techHtml).not.toContain(">Delete<");
+  });
+
+  it("renders blue idle status, Machine Capacity instead of Freshness & Sample, and next maintenance schedule preview", () => {
+    const cardHtml = renderToString(React.createElement(MachineCard, {
+      ...cardProps,
+      machine: washer,
+    }));
+    expect(cardHtml).toContain("text-idle");
+    expect(cardHtml).toContain("bg-idle");
+
+    const modalHtml = renderToString(React.createElement(MachineDetailModal, {
+      machine: { ...washer, capacity_kg: 15 },
+      branchId: "branch-1",
+      branchOpen: true,
+      role: "owner",
+      initialTab: "diagnostics",
+      schedules: [
+        {
+          id: "sched-1",
+          start_date: "2026-11-30",
+          next_due_date: "2026-12-14",
+          scheduled_date: "2026-12-14",
+          interval_days: 14,
+          interval_label: "Every 2 weeks",
+          machine_source_ids: ["washer-sim-01"],
+          machines: [{ source_id: "washer-sim-01", label: "Demo Washer 01", type: "washer" }],
+        },
+      ],
+      onClose: () => {},
+    }));
+    const text = modalHtml.replace(/<!--.*?-->/g, "");
+    expect(text).toContain("Machine Capacity");
+    expect(text).toContain("15.0 kg");
+    expect(text).not.toContain("Freshness &amp; Sample");
+    expect(modalHtml).toContain("text-idle");
+    expect(modalHtml).toContain("bg-idle");
+    expect(text).toContain("Next scheduled maintenance");
+    expect(text).toContain("2026-12-14");
+    expect(text).toContain("Every 2 weeks");
+    expect(modalHtml).toContain('aria-label="Edit device name"');
+  });
+
+  it("renders ProgramEditorModal as a stacked modal for Add and Edit modes with washer/dryer field gating", () => {
+    const addWasherHtml = renderToString(React.createElement(ProgramEditorModal, {
+      open: true,
+      machine: washer,
+      creatingProgram: true,
+      editingProgramId: "p_new123",
+      selectedProgramRecord: undefined,
+      settings: washer.data?.settings ?? {},
+      canEditSettings: true,
+      savingProgram: false,
+      onSubmit: () => {},
+      onClose: () => {},
+    }));
+    expect(addWasherHtml).toContain('role="dialog"');
+    expect(addWasherHtml).toContain('aria-modal="true"');
+    expect(addWasherHtml).toContain("Add program");
+    expect(addWasherHtml).toContain("Water Level Setting");
+    expect(addWasherHtml).toContain("Maximum Spin Speed (RPM)");
+    expect(addWasherHtml).toContain("Save program");
+
+    const editDryerHtml = renderToString(React.createElement(ProgramEditorModal, {
+      open: true,
+      machine: { ...washer, type: "dryer", label: "Demo Dryer 01" },
+      creatingProgram: false,
+      editingProgramId: "quick",
+      selectedProgramRecord: { name: "Quick", price_myr: "4.00", duration_seconds: 30, target_temperature_c: 55 },
+      settings: {},
+      canEditSettings: false,
+      savingProgram: false,
+      onSubmit: () => {},
+      onClose: () => {},
+    }));
+    expect(editDryerHtml).toContain("Edit Quick");
+    expect(editDryerHtml).toContain("Modifications Restricted");
+    expect(editDryerHtml).not.toContain("Water Level Setting");
+    expect(editDryerHtml).not.toContain("Maximum Spin Speed (RPM)");
+  });
+
+  it("renders square No image section on MachineCard without washer SVG and clickable image upload first in MachineDetailModal", () => {
+    const emptyCardHtml = renderToString(React.createElement(MachineCard, {
+      ...cardProps,
+      machine: { ...washer, image_url: null },
+    }));
+    expect(emptyCardHtml).toContain("No image");
+    expect(emptyCardHtml).toContain("aspect-square");
+    expect(emptyCardHtml).toContain("sm:flex-row");
+    expect(emptyCardHtml).not.toContain("Commercial Washer illustration");
+
+    const imgUrl = "https://cdn.example.com/branch-images/org/branch/machines/washer-sim-01.png";
+    const photoCardHtml = renderToString(React.createElement(MachineCard, {
+      ...cardProps,
+      machine: { ...washer, image_url: imgUrl },
+    }));
+    expect(photoCardHtml).toContain(`src="${imgUrl}"`);
+    expect(photoCardHtml).not.toContain("No image");
+
+    const emptyModalHtml = renderToString(React.createElement(MachineDetailModal, {
+      machine: { ...washer, image_url: null },
+      branchId: "branch-1",
+      branchOpen: true,
+      role: "owner",
+      initialTab: "diagnostics",
+      onClose: () => {},
+    }));
+    expect(emptyModalHtml).toContain("No image");
+    expect(emptyModalHtml).toContain("Click to upload image");
+    expect(emptyModalHtml).toContain('type="file"');
+
+    const photoModalHtml = renderToString(React.createElement(MachineDetailModal, {
+      machine: { ...washer, image_url: imgUrl },
+      branchId: "branch-1",
+      branchOpen: true,
+      role: "machine_maintenance",
+      initialTab: "diagnostics",
+      onClose: () => {},
+    }));
+    expect(photoModalHtml).toContain(`src="${imgUrl}"`);
+    expect(photoModalHtml).toContain("Click image to replace");
+    expect(photoModalHtml).toContain("Remove");
   });
 });

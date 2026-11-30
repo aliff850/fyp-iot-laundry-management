@@ -1,15 +1,14 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Building2, Users } from "lucide-react";
 import { Notice } from "@/components/auth/AuthForm";
+import { Heading, LinkButton, Panel } from "@/components/ui";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
 import { MetricCard, MetricGrid } from "@/components/workspace/common/MetricCard";
 import { BranchDirectoryView } from "@/components/workspace/branches/BranchDirectoryView";
 import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
 import { fetchBranchesAnalytics } from "@/app/branches/actions";
 import { getBranchDirectory, getMembership, getOrganizationAnalytics } from "@/lib/auth/business";
-import { secondaryButton } from "@/lib/auth/styles";
 
 export const metadata: Metadata = { title: "Branches" };
 export const dynamic = "force-dynamic";
@@ -34,23 +33,28 @@ export default async function BranchesPage() {
     >
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs text-muted">{owner ? "Organization workspace" : "Assigned locations"}</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight">{member.value.organization?.name}</h1>
-          <p className="mt-2 max-w-xl text-sm text-muted">{owner ? "Manage your locations and personnel from one place." : "Your branch access is based on current assignments."}</p>
-        </div>
-        {/* {owner && <Link href="/branches/new" className={primaryButton}><Plus className="size-4" aria-hidden="true" />Create branch</Link>} */}
+        <Heading as="h1" preset="pageTitle">
+          {member.value.organization?.name}
+        </Heading>
       </div>
-      {!directory.ok && <section className="rounded-md border border-line bg-surface px-5 py-4 md:p-7"><Notice>{directory.message} Your branch data has not been replaced with sample data.</Notice><Link href="/branches" className={secondaryButton + " mt-4"}>Retry</Link></section>}
+      {!directory.ok && (
+        <Panel variant="spacious">
+          <Notice>{directory.message} Your branch data has not been replaced with sample data.</Notice>
+          <LinkButton href="/branches" variant="secondary" className="mt-4">
+            Retry
+          </LinkButton>
+        </Panel>
+      )}
       {directory.ok && <>
         {owner && directory.value.summary && (
-          <section
-            className="rounded-md border border-line bg-surface p-4 sm:p-5"
+          <Panel
+            variant="compact"
+            className="sm:p-5"
             aria-labelledby="org-overview-heading"
           >
-            <h2 id="org-overview-heading" className="mb-3 text-base font-bold text-ink">
+            <Heading as="h2" preset="sectionTitle" id="org-overview-heading" className="mb-3">
               Organization overview
-            </h2>
+            </Heading>
             <MetricGrid columns={3} ariaLabel="Organization statistics">
               <MetricCard
                 size="overview"
@@ -75,7 +79,7 @@ export default async function BranchesPage() {
                 href="/personnel"
               />
             </MetricGrid>
-          </section>
+          </Panel>
         )}
         <BranchDirectoryView branches={directory.value.branches} owner={owner} />
         {owner && (

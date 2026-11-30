@@ -293,16 +293,16 @@ function readThemePalette() {
     : { getPropertyValue: () => "" };
   const token = (name, fallback) => css.getPropertyValue(`--color-${name}`).trim() || fallback;
   return {
-    accent: token("accent", "#2f6fed"),
-    positive: token("positive", "#2ea043"),
-    warning: token("warning", "#d29922"),
-    negative: token("negative", "#f85149"),
-    navySelected: token("navy-selected", "#1d4ed8"),
-    control: token("control", "#30363d"),
-    ink: token("ink", "#e6edf3"),
-    muted: token("muted", "#8b949e"),
-    rule: token("rule", "#21262d"),
-    surface: token("surface", "#121923"),
+    accent: token("accent", "#d62d4c"),
+    positive: token("positive", "#68c9a3"),
+    warning: token("warning", "#e2b763"),
+    negative: token("negative", "#ff8a80"),
+    navySelected: token("navy-selected", "#8c2038"),
+    control: token("control", "#8b90a0"),
+    ink: token("ink", "#ffffff"),
+    muted: token("muted", "#ffffff"),
+    rule: token("rule", "#222630"),
+    surface: token("surface", "#181a20"),
   };
 }
 
@@ -2064,10 +2064,10 @@ function createMachineDetailModal(device, triggerButtonId) {
       : state === "ERROR";
 
     const btnStyle = action === "start" || action === "resume"
-      ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
+      ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-navy bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
       : action === "stop"
-        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
-        : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
+        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
+        : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-line bg-raised px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
 
     const button = text("button", btnStyle, labelText);
     button.type = "button";
@@ -2254,7 +2254,7 @@ function createMachineDetailModal(device, triggerButtonId) {
       } else chart.append(text("p", "text-sm text-warning", "Chart unavailable; use the data table below."));
       const tableWrap = text("div", "overflow-x-auto rounded-md border border-rule", "");
       const table = text("table", "w-full min-w-96 text-sm", "");
-      const head = text("thead", "bg-navy text-muted", "");
+      const head = text("thead", "bg-raised text-muted", "");
       const headingRow = text("tr", "", "");
       for (const label of ["Date (Malaysia)", "Completed cycles", "Stopped cycles", "Running minutes", "Estimated revenue"]) headingRow.append(text("th", "px-4 py-3 text-left font-semibold", label));
       head.append(headingRow); table.append(head);
@@ -3971,35 +3971,268 @@ if (page === "overview") {
   syncHistoryControls();
 }
 
-if (page === "overview" && new URLSearchParams(window.location.search).get("setup") === "1") {
+if (page === "overview") {
   let setupCsrf = "";
-  let setupLoginRequired = false;
+  let setupAuthenticated = false;
+  let setupPollTimer = null;
+
+  const loginModal = byId("installerLoginModal");
+  const openLoginBtn = byId("openInstallerLoginBtn");
+  const logoutBtn = byId("installerLogoutBtn");
+  const closeLoginBtn = byId("closeInstallerLoginBtn");
+  const cancelLoginBtn = byId("cancelInstallerLoginBtn");
+  const loginForm = byId("installerLoginForm");
+  const loginError = byId("installerLoginError");
+  const usernameInput = byId("installerUsername");
+  const passwordInput = byId("installerPassword");
+  const submitLoginBtn = byId("submitInstallerLoginBtn");
+
+  function setInstallerAuthUi(authenticated) {
+    setupAuthenticated = authenticated;
+    openLoginBtn?.classList.toggle("hidden", authenticated);
+    logoutBtn?.classList.toggle("hidden", !authenticated);
+    byId("openResetPasswordsBtn")?.classList.toggle("hidden", !authenticated);
+    if (!authenticated) {
+      byId("setupContent")?.classList.add("hidden");
+      if (setupPollTimer) {
+        clearInterval(setupPollTimer);
+        setupPollTimer = null;
+      }
+    }
+  }
+
+  function showLoginError(message) {
+    if (!loginError) return;
+    loginError.textContent = message;
+    loginError.classList.remove("hidden");
+  }
+
+  function clearLoginError() {
+    if (!loginError) return;
+    loginError.textContent = "";
+    loginError.classList.add("hidden");
+  }
+
+  function closeLoginModal() {
+    if (loginModal && loginModal.open) {
+      loginModal.close();
+    }
+  }
+
   async function updateSetup() {
-    if (setupLoginRequired) return;
     try {
-      const response = await fetch("/api/setup/gateway", { cache: "no-store" });
+      const response = await fetch("/api/setup/gateway", {
+        cache: "no-store",
+        headers: { Accept: "application/json", "X-Requested-With": "fetch" },
+      });
       if (response.status === 401) {
-        setupLoginRequired = true;
-        byId("setupContent").classList.add("hidden");
+        setInstallerAuthUi(false);
         return;
       }
       if (!response.ok) throw new Error("Setup unavailable");
       const result = await response.json();
       setupCsrf = result.csrf_token || "";
-      byId("setupContent").classList.remove("hidden");
-      byId("setupState").textContent = `Pairing status: ${result.status || "unknown"}`;
-      byId("pairingFormWrap").classList.toggle("hidden", result.status === "active" || result.status === "awaiting_confirmation");
+      setInstallerAuthUi(true);
+      byId("setupContent")?.classList.remove("hidden");
+      const statusText = result.status || "unknown";
+      const setupStateEl = byId("setupState");
+      if (setupStateEl) {
+        setupStateEl.textContent = result.branch_id
+          ? `Pairing status: ${statusText} (Branch ${result.branch_id})`
+          : `Pairing status: ${statusText}`;
+      }
+      byId("pairingFormWrap")?.classList.toggle(
+        "hidden",
+        result.status === "active" || result.status === "awaiting_confirmation",
+      );
       const fingerprint = byId("fingerprint");
-      fingerprint.classList.toggle("hidden", result.status !== "awaiting_confirmation");
-      fingerprint.textContent = result.verification_fingerprint
-        ? `Compare fingerprint: ${result.verification_fingerprint}`
-        : "Awaiting owner confirmation";
+      if (fingerprint) {
+        fingerprint.classList.toggle("hidden", result.status !== "awaiting_confirmation");
+        fingerprint.textContent = result.verification_fingerprint
+          ? `Compare fingerprint: ${result.verification_fingerprint}`
+          : "Awaiting owner confirmation";
+      }
+      if (!setupPollTimer) {
+        setupPollTimer = setInterval(() => {
+          if (!document.hidden && setupAuthenticated) updateSetup();
+        }, 5000);
+      }
     } catch {
-      byId("setupContent").classList.remove("hidden");
-      byId("setupState").textContent = "Gateway setup status is unavailable";
+      if (setupAuthenticated) {
+        byId("setupContent")?.classList.remove("hidden");
+        const setupStateEl = byId("setupState");
+        if (setupStateEl) setupStateEl.textContent = "Gateway setup status is unavailable";
+      }
     }
   }
-  byId("pairingForm").addEventListener("submit", async event => {
+
+  openLoginBtn?.addEventListener("click", () => {
+    clearLoginError();
+    if (passwordInput) passwordInput.value = "";
+    if (loginModal && !loginModal.open) {
+      loginModal.showModal();
+      usernameInput?.focus();
+    }
+  });
+
+  closeLoginBtn?.addEventListener("click", closeLoginModal);
+  cancelLoginBtn?.addEventListener("click", closeLoginModal);
+  loginModal?.addEventListener("click", event => {
+    if (event.target === loginModal) closeLoginModal();
+  });
+
+  loginForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    clearLoginError();
+    const username = usernameInput?.value.trim() || "";
+    const password = passwordInput?.value || "";
+    if (!username || !password) {
+      showLoginError("Enter both installer username and password.");
+      return;
+    }
+    if (submitLoginBtn) {
+      submitLoginBtn.disabled = true;
+      submitLoginBtn.textContent = "Signing in…";
+    }
+    try {
+      const response = await fetch("/api/setup/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+        },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showLoginError(result.error || "Incorrect installer username or password.");
+        if (passwordInput) {
+          passwordInput.value = "";
+          passwordInput.focus();
+        }
+        return;
+      }
+      setupCsrf = result.csrf_token || "";
+      if (passwordInput) passwordInput.value = "";
+      closeLoginModal();
+      setInstallerAuthUi(true);
+      await updateSetup();
+    } catch {
+      showLoginError("Could not reach the Pi dashboard server. Try again.");
+    } finally {
+      if (submitLoginBtn) {
+        submitLoginBtn.disabled = false;
+        submitLoginBtn.textContent = "Sign in";
+      }
+    }
+  });
+
+  logoutBtn?.addEventListener("click", async () => {
+    try {
+      await fetch("/api/setup/logout", {
+        method: "POST",
+        headers: { Accept: "application/json", "X-Requested-With": "fetch" },
+      });
+    } finally {
+      setupCsrf = "";
+      setInstallerAuthUi(false);
+    }
+  });
+
+  const resetModal = byId("resetPasswordsModal");
+  const openResetBtn = byId("openResetPasswordsBtn");
+  const closeResetBtn = byId("closeResetPasswordsBtn");
+  const cancelResetBtn = byId("cancelResetPasswordsBtn");
+  const resetForm = byId("resetPasswordsForm");
+  const resetTarget = byId("resetTargetSelect");
+  const resetCurrentWrap = byId("resetCurrentPassWrap");
+  const resetCurrentInput = byId("resetCurrentPass");
+  const resetNewInput = byId("resetNewPass");
+  const resetNotice = byId("resetPasswordNotice");
+  const submitResetBtn = byId("submitResetPasswordsBtn");
+  const genResetBtn = byId("genResetPassBtn");
+
+  function showResetNotice(msg, isError) {
+    if (!resetNotice) return;
+    resetNotice.textContent = msg;
+    resetNotice.className = isError
+      ? "rounded-md border border-negative/40 bg-negative/10 px-3 py-2.5 text-sm font-medium text-negative"
+      : "rounded-md border border-positive/40 bg-positive/10 px-3 py-2.5 text-sm font-medium text-positive";
+  }
+
+  function syncResetTargetUi() {
+    const isInstaller = resetTarget?.value === "installer";
+    resetCurrentWrap?.classList.toggle("hidden", !isInstaller);
+    if (resetCurrentInput) resetCurrentInput.required = Boolean(isInstaller);
+  }
+
+  resetTarget?.addEventListener("change", syncResetTargetUi);
+  genResetBtn?.addEventListener("click", () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+    const arr = new Uint8Array(14);
+    crypto.getRandomValues(arr);
+    if (resetNewInput) {
+      resetNewInput.value = Array.from(arr, b => chars[b % chars.length]).join("");
+    }
+  });
+
+  openResetBtn?.addEventListener("click", () => {
+    if (resetNotice) resetNotice.classList.add("hidden");
+    if (resetCurrentInput) resetCurrentInput.value = "";
+    if (resetNewInput) resetNewInput.value = "";
+    syncResetTargetUi();
+    if (resetModal && !resetModal.open) resetModal.showModal();
+  });
+
+  const closeResetModal = () => { if (resetModal?.open) resetModal.close(); };
+  closeResetBtn?.addEventListener("click", closeResetModal);
+  cancelResetBtn?.addEventListener("click", closeResetModal);
+  resetModal?.addEventListener("click", event => {
+    if (event.target === resetModal) closeResetModal();
+  });
+
+  resetForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submitResetBtn) {
+      submitResetBtn.disabled = true;
+      submitResetBtn.textContent = "Saving…";
+    }
+    try {
+      const response = await fetch("/api/setup/reset-passwords", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+          "X-Setup-CSRF": setupCsrf,
+        },
+        body: JSON.stringify({
+          target: resetTarget?.value || "staff",
+          current_password: resetCurrentInput?.value || "",
+          new_password: resetNewInput?.value || "",
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showResetNotice(result.error || "Unable to update password.", true);
+        return;
+      }
+      if (result.csrf_token) setupCsrf = result.csrf_token;
+      if (resetCurrentInput) resetCurrentInput.value = "";
+      if (resetNewInput) resetNewInput.value = "";
+      showResetNotice(result.message || "Password updated.", false);
+    } catch {
+      showResetNotice("Could not reach the Pi dashboard server.", true);
+    } finally {
+      if (submitResetBtn) {
+        submitResetBtn.disabled = false;
+        submitResetBtn.textContent = "Save Password";
+      }
+    }
+  });
+
+  byId("pairingForm")?.addEventListener("submit", async event => {
     event.preventDefault();
     const code = byId("pairingCode").value.trim();
     const notice = byId("pairingNotice");
@@ -4007,7 +4240,12 @@ if (page === "overview" && new URLSearchParams(window.location.search).get("setu
     try {
       const response = await fetch("/api/setup/pair", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Setup-CSRF": setupCsrf },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+          "X-Setup-CSRF": setupCsrf,
+        },
         body: JSON.stringify({ code }),
       });
       const result = await response.json();
@@ -4019,6 +4257,8 @@ if (page === "overview" && new URLSearchParams(window.location.search).get("setu
       notice.textContent = error instanceof Error ? error.message : "Pairing failed";
     }
   });
-  updateSetup();
-  setInterval(() => { if (!document.hidden) updateSetup(); }, 5000);
+
+  if (byId("setupContent")) {
+    updateSetup();
+  }
 }

@@ -6,6 +6,7 @@ import { revokeGatewayAction } from "@/app/branches/[branchId]/hardware-setup/ac
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { GatewayItem } from "@/lib/auth/business";
 import { formatMytTime } from "@/lib/formatDate";
+import { Button } from "@/components/ui";
 
 interface GatewayStatusCardProps {
   branchId: string;
@@ -82,7 +83,7 @@ export function GatewayStatusCard({
 
   if (!gateway) {
     return (
-      <section className="rounded-md border border-line bg-surface p-4 sm:p-6" aria-labelledby="gatewayStatusHeading">
+      <section className="rounded-xl border border-line bg-surface p-4 sm:p-6" aria-labelledby="gatewayStatusHeading">
         <div className="flex items-center gap-2">
           <Cpu className="h-5 w-5 text-muted stroke-current fill-none" aria-hidden="true" />
           <h2 id="gatewayStatusHeading" className="text-base font-semibold leading-normal text-ink">
@@ -98,7 +99,7 @@ export function GatewayStatusCard({
 
 
   return (
-    <section className="rounded-md border border-line bg-surface p-4 sm:p-6" aria-labelledby="gatewayStatusHeading">
+    <section className="rounded-xl border border-line bg-surface p-4 sm:p-6" aria-labelledby="gatewayStatusHeading">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Cpu className="h-5 w-5 text-accent stroke-current fill-none" aria-hidden="true" />
@@ -106,7 +107,7 @@ export function GatewayStatusCard({
             Edge Gateway Status
           </h2>
           <span
-            className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${
+            className={`inline-flex items-center rounded-lg px-2 py-0.5 text-xs font-medium ${
               gateway.status === "active"
                 ? isOnline
                   ? "bg-positive/10 text-positive border border-positive/30"
@@ -119,19 +120,17 @@ export function GatewayStatusCard({
         </div>
 
         {isOwner && gateway.status === "active" && !confirmingRevoke && (
-          <button
-            type="button"
+          <Button variant="destructive-subtle" size="sm"
             onClick={() => setConfirmingRevoke(true)}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded border border-control bg-raised px-4 py-2 text-xs font-medium text-negative transition-colors hover:bg-negative/10 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <PowerOff className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
             <span>Revoke Gateway</span>
-          </button>
+          </Button>
         )}
       </div>
 
       {confirmingRevoke && (
-        <div className="mt-4 rounded-md border border-negative/40 bg-negative/5 p-4" role="alert">
+        <div className="mt-4 rounded-lg border border-negative/40 bg-negative/5 p-4" role="alert">
           <div className="flex items-start gap-3">
             <AlertTriangle className="h-5 w-5 text-negative flex-none stroke-current fill-none" aria-hidden="true" />
             <div className="flex-1 space-y-2">
@@ -140,23 +139,19 @@ export function GatewayStatusCard({
                 Revoking this gateway will immediately block future telemetry ingestion and edge configuration updates. Physical machines will remain running locally.
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
+                <Button variant="destructive-subtle" size="sm"
                   onClick={handleRevoke}
                   disabled={loading}
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors hover:bg-negative/90 focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                   <span>Confirm Revocation</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button variant="subtle" size="sm"
                   onClick={() => setConfirmingRevoke(false)}
                   disabled={loading}
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-control bg-raised px-4 py-2 text-xs font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -164,23 +159,23 @@ export function GatewayStatusCard({
       )}
 
       <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-        <div className="rounded border border-rule bg-raised p-3">
+        <div className="rounded-lg border border-rule bg-raised p-3">
           <span className="text-muted block mb-1">Gateway ID</span>
           <span className="font-mono text-ink text-xs truncate block" title={gateway.id}>
             {gateway.id}
           </span>
         </div>
-        <div className="rounded border border-rule bg-raised p-3">
+        <div className="rounded-lg border border-rule bg-raised p-3">
           <span className="text-muted block mb-1">Config Revision</span>
           <span className="font-semibold text-ink">Rev {gateway.config_revision}</span>
         </div>
-        <div className="rounded border border-rule bg-raised p-3">
+        <div className="rounded-lg border border-rule bg-raised p-3">
           <span className="text-muted block mb-1">Last Heartbeat</span>
           <span className="text-ink">
             {formatMytTime(gateway.last_contact_at, "Never")}
           </span>
         </div>
-        <div className="rounded border border-rule bg-raised p-3">
+        <div className="rounded-lg border border-rule bg-raised p-3">
           <span className="text-muted block mb-1">Last Telemetry Sync</span>
           <span className="text-ink">
             {formatMytTime(gateway.last_sync_at, "Never")}

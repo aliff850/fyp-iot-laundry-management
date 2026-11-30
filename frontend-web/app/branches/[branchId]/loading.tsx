@@ -29,18 +29,18 @@ export default function BranchRouteLoading() {
           </div>
 
           <div className="flex flex-col gap-6 md:flex-row md:items-start">
-            <aside className="flex w-full shrink-0 flex-col gap-2 rounded-md border border-line bg-surface p-2.5 md:w-56">
+            <aside className="flex w-full shrink-0 flex-col gap-2 rounded-xl border border-line bg-surface p-2.5 md:w-56">
               <div className="h-8 w-full animate-pulse rounded bg-raised" />
               <div className="hidden flex-col gap-1.5 md:flex">
-                <div className="h-10 w-full animate-pulse rounded-md bg-raised" />
-                <div className="h-10 w-full animate-pulse rounded-md bg-raised" />
-                <div className="h-10 w-full animate-pulse rounded-md bg-raised" />
-                <div className="h-10 w-full animate-pulse rounded-md bg-raised" />
+                <div className="h-10 w-full animate-pulse rounded-lg bg-raised" />
+                <div className="h-10 w-full animate-pulse rounded-lg bg-raised" />
+                <div className="h-10 w-full animate-pulse rounded-lg bg-raised" />
+                <div className="h-10 w-full animate-pulse rounded-lg bg-raised" />
               </div>
             </aside>
 
             <div className="min-w-0 flex-1 space-y-6 md:space-y-8">
-              <section className="rounded-md border border-line bg-surface p-5 md:p-6">
+              <section className="rounded-xl border border-line bg-surface p-5 md:p-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-2">
                     <div className="h-7 w-48 animate-pulse rounded bg-raised" />
@@ -50,16 +50,16 @@ export default function BranchRouteLoading() {
                 </div>
               </section>
 
-              <section className="rounded-md border border-line bg-surface p-5 md:p-6">
+              <section className="rounded-xl border border-line bg-surface p-5 md:p-6">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div className="h-24 animate-pulse rounded-md border border-rule bg-raised" />
-                  <div className="h-24 animate-pulse rounded-md border border-rule bg-raised" />
-                  <div className="h-24 animate-pulse rounded-md border border-rule bg-raised" />
+                  <div className="h-24 animate-pulse rounded-lg border border-rule bg-raised" />
+                  <div className="h-24 animate-pulse rounded-lg border border-rule bg-raised" />
+                  <div className="h-24 animate-pulse rounded-lg border border-rule bg-raised" />
                 </div>
               </section>
 
-              <section className="rounded-md border border-line bg-surface p-5 md:p-6">
-                <div className="h-64 w-full animate-pulse rounded-md border border-rule bg-raised" />
+              <section className="rounded-xl border border-line bg-surface p-5 md:p-6">
+                <div className="h-64 w-full animate-pulse rounded-lg border border-rule bg-raised" />
               </section>
             </div>
           </div>

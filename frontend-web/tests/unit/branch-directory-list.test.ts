@@ -50,7 +50,7 @@ const mockBranchClosed: WorkspaceBranch = {
 };
 
 describe("BranchDirectoryCard component", () => {
-  it("renders branch name, address, washer/dryer counts on one row, branch manager, and positive status badge for open branch", () => {
+  it("renders branch name, address, branch manager, and positive status badge without washer/dryer counts", () => {
     const raw = renderToString(
       React.createElement(BranchDirectoryCard, {
         branch: mockBranchOpen,
@@ -65,8 +65,8 @@ describe("BranchDirectoryCard component", () => {
     expect(text).toContain("MSU Shah Alam Prime");
     expect(text).toContain("Jalan Universiti 1, Shah Alam, Selangor 40100");
     expect(text).toContain("Open to customers");
-    expect(text).toContain("Washers (3)");
-    expect(text).toContain("Dryers (2)");
+    expect(text).not.toContain("Washers");
+    expect(text).not.toContain("Dryers");
     expect(text).not.toContain("Map pin status");
     expect(text).not.toContain("Working hours");
     expect(text).toContain("Branch manager");
@@ -82,10 +82,9 @@ describe("BranchDirectoryCard component", () => {
     expect(raw).not.toContain("·");
     expect(raw).not.toContain("rounded-full bg-");
 
-    // Clear separation with 2-column equipment row and stacked horizontal layout
+    // Clear separation with stacked horizontal layout
     expect(raw).toContain("flex flex-row flex-wrap items-center gap-2");
     expect(raw).toContain("mt-3.5 flex flex-col gap-2 border-t border-rule/70 pt-3");
-    expect(raw).toContain("grid grid-cols-2 gap-2");
     expect(raw).toContain("sm:flex-row sm:items-center sm:justify-between");
     expect(raw).toContain("text-ink");
     expect(raw).toContain("text-muted");
@@ -100,7 +99,7 @@ describe("BranchDirectoryCard component", () => {
     expect(raw).toMatch(/<a[^>]*min-h-11[^>]*href="\/branches\/branch-01"/);
   });
 
-  it("renders closed status badge and defaults washer/dryer counts to 0 when omitted", () => {
+  it("renders closed status badge and omits delete button for non-owners", () => {
     const raw = renderToString(
       React.createElement(BranchDirectoryCard, {
         branch: mockBranchClosed,
@@ -112,8 +111,8 @@ describe("BranchDirectoryCard component", () => {
     const text = raw.replace(/<!--.*?-->/g, "");
     expect(text).toContain("Subang Jaya Hub");
     expect(text).toContain("Closed to customers");
-    expect(text).toContain("Washers (0)");
-    expect(text).toContain("Dryers (0)");
+    expect(text).not.toContain("Washers");
+    expect(text).not.toContain("Dryers");
     expect(text).not.toContain("Location not set");
     expect(text).toContain("Branch manager");
     expect(text).toContain("Unassigned");

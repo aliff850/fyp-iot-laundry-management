@@ -43,7 +43,7 @@ class OrganizationLogoBadge extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: SpinSenseColors.navy,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: SpinSenseRadii.cardBorder,
           border: Border.all(
             color: borderColor,
             width: highlighted ? 2 : 1,
