@@ -1,30 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// SpinSense dark interface palette tokens shared with web and edge surfaces.
+/// SpinSense dark interface palette tokens shared with the Next.js web dashboard.
 class SpinSenseColors {
   const SpinSenseColors._();
 
-  static const Color canvas = Color(0xFF171719);
-  static const Color surface = Color(0xFF131217);
-  static const Color raised = Color(0xFF212023);
+  static const Color canvas = Color(0xFF121318);
+  static const Color surface = Color(0xFF181A20);
+  static const Color raised = Color(0xFF22252E);
 
-  static const Color navy = Color(0xFF14243A);
-  static const Color navyHover = Color(0xFF1B304B);
-  static const Color navySelected = Color(0xFF223D5B);
+  static const Color navy = Color(0xFFAA2A46);
+  static const Color navyHover = Color(0xFFBF3452);
+  static const Color navySelected = Color(0xFF8C2038);
 
-  static const Color ink = Color(0xFFF2F2F3);
-  static const Color muted = Color(0xFFB4B4BA);
-  static const Color faint = Color(0xFF94949D);
+  static const Color ink = Color(0xFFFFFFFF);
+  static const Color muted = Color(0xFFFFFFFF);
+  static const Color faint = Color(0xFFFFFFFF);
 
-  static const Color line = Color(0xFF2C2B30);
-  static const Color rule = Color(0xFF242328);
-  static const Color control = Color(0xFF8C8A93);
+  static const Color line = Color(0xFF2A2E39);
+  static const Color rule = Color(0xFF222630);
+  static const Color control = Color(0xFF8B90A0);
 
-  static const Color accent = Color(0xFFEF6268);
-  static const Color positive = Color(0xFF79C5A6);
-  static const Color warning = Color(0xFFDFB463);
-  static const Color negative = Color(0xFFEF8798);
+  static const Color accent = Color(0xFFD62D4C);
+  static const Color accentHover = Color(0xFFE24663);
+  static const Color positive = Color(0xFF68C9A3);
+  static const Color idle = Color(0xFF9EA7B8);
+  static const Color warning = Color(0xFFE2B763);
+  static const Color negative = Color(0xFFFF8A80);
+}
+
+/// Concentric border-radius tokens matching the web dashboard (`rounded-xl` / `rounded-lg` / `rounded-full`).
+class SpinSenseRadii {
+  const SpinSenseRadii._();
+
+  static const double card = 12.0;
+  static const double well = 8.0;
+  static const double sheetTop = 16.0;
+  static const double pill = 999.0;
+
+  static const BorderRadius cardBorder = BorderRadius.all(Radius.circular(card));
+  static const BorderRadius wellBorder = BorderRadius.all(Radius.circular(well));
+  static const BorderRadius pillBorder = BorderRadius.all(Radius.circular(pill));
 }
 
 class SpinSenseTheme {
@@ -39,21 +55,19 @@ class SpinSenseTheme {
 
     const colorScheme = ColorScheme(
       brightness: Brightness.dark,
-      primary: SpinSenseColors.ink,
-      onPrimary: SpinSenseColors.surface,
-      secondary: SpinSenseColors.navy,
+      primary: SpinSenseColors.navy,
+      onPrimary: SpinSenseColors.ink,
+      secondary: SpinSenseColors.raised,
       onSecondary: SpinSenseColors.ink,
       error: SpinSenseColors.negative,
-      onError: SpinSenseColors.surface,
+      onError: SpinSenseColors.canvas,
       surface: SpinSenseColors.surface,
       onSurface: SpinSenseColors.ink,
       outline: SpinSenseColors.control,
       outlineVariant: SpinSenseColors.line,
     );
 
-    final buttonShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(8),
-    );
+    const buttonShape = StadiumBorder();
 
     return ThemeData(
       useMaterial3: true,
@@ -110,20 +124,21 @@ class SpinSenseTheme {
           color: SpinSenseColors.ink,
         ),
       ),
-      cardTheme: CardThemeData(
+      cardTheme: const CardThemeData(
         color: SpinSenseColors.surface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: SpinSenseColors.line, width: 1),
+          borderRadius: SpinSenseRadii.cardBorder,
+          side: BorderSide(color: SpinSenseColors.line, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          backgroundColor: SpinSenseColors.ink,
-          foregroundColor: SpinSenseColors.surface,
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          backgroundColor: SpinSenseColors.navy,
+          foregroundColor: SpinSenseColors.ink,
           disabledBackgroundColor: SpinSenseColors.raised,
           disabledForegroundColor: SpinSenseColors.muted,
           shape: buttonShape,
@@ -133,9 +148,10 @@ class SpinSenseTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          backgroundColor: SpinSenseColors.ink,
-          foregroundColor: SpinSenseColors.surface,
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          backgroundColor: SpinSenseColors.navy,
+          foregroundColor: SpinSenseColors.ink,
           disabledBackgroundColor: SpinSenseColors.raised,
           disabledForegroundColor: SpinSenseColors.muted,
           shape: buttonShape,
@@ -145,8 +161,9 @@ class SpinSenseTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          backgroundColor: SpinSenseColors.navy,
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          backgroundColor: SpinSenseColors.raised,
           foregroundColor: SpinSenseColors.ink,
           disabledForegroundColor: SpinSenseColors.muted,
           side: const BorderSide(color: SpinSenseColors.control, width: 1),
@@ -156,7 +173,8 @@ class SpinSenseTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           foregroundColor: SpinSenseColors.ink,
           shape: buttonShape,
         ),
@@ -167,39 +185,49 @@ class SpinSenseTheme {
           foregroundColor: SpinSenseColors.ink,
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
+      inputDecorationTheme: const InputDecorationTheme(
         filled: true,
         fillColor: SpinSenseColors.canvas,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        hintStyle: const TextStyle(color: SpinSenseColors.faint, fontSize: 14),
-        labelStyle: const TextStyle(color: SpinSenseColors.muted, fontSize: 14),
+        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        hintStyle: TextStyle(color: SpinSenseColors.faint, fontSize: 14),
+        labelStyle: TextStyle(color: SpinSenseColors.muted, fontSize: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: SpinSenseColors.control),
+          borderRadius: SpinSenseRadii.cardBorder,
+          borderSide: BorderSide(color: SpinSenseColors.control),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: SpinSenseColors.control),
+          borderRadius: SpinSenseRadii.cardBorder,
+          borderSide: BorderSide(color: SpinSenseColors.control),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: SpinSenseColors.accent, width: 2),
+          borderRadius: SpinSenseRadii.cardBorder,
+          borderSide: BorderSide(color: SpinSenseColors.accent, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: SpinSenseColors.negative),
+          borderRadius: SpinSenseRadii.cardBorder,
+          borderSide: BorderSide(color: SpinSenseColors.negative),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: SpinSenseColors.negative, width: 2),
+          borderRadius: SpinSenseRadii.cardBorder,
+          borderSide: BorderSide(color: SpinSenseColors.negative, width: 2),
         ),
-        errorStyle: const TextStyle(color: SpinSenseColors.negative, fontSize: 12),
+        errorStyle: TextStyle(color: SpinSenseColors.negative, fontSize: 12),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: SpinSenseColors.surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(SpinSenseRadii.sheetTop),
+          ),
+          side: BorderSide(color: SpinSenseColors.line, width: 1),
+        ),
+      ),
+      dialogTheme: const DialogThemeData(
+        backgroundColor: SpinSenseColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: SpinSenseRadii.cardBorder,
           side: BorderSide(color: SpinSenseColors.line, width: 1),
         ),
       ),

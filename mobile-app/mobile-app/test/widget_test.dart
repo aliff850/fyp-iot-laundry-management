@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -68,5 +68,41 @@ void main() {
     expect(find.text('No laundromat branches are published right now.'), findsOneWidget);
     expect(find.textContaining('Sign in'), findsNothing);
     expect(find.textContaining('MSU'), findsNothing);
+  });
+
+  test('SpinSenseTheme matches web Obsidian-Charcoal, #AA2A46 Crimson, #FFFFFF text, and pill button tokens', () {
+    expect(SpinSenseColors.canvas, const Color(0xFF121318));
+    expect(SpinSenseColors.surface, const Color(0xFF181A20));
+    expect(SpinSenseColors.raised, const Color(0xFF22252E));
+    expect(SpinSenseColors.navy, const Color(0xFFAA2A46));
+    expect(SpinSenseColors.navyHover, const Color(0xFFBF3452));
+    expect(SpinSenseColors.navySelected, const Color(0xFF8C2038));
+    expect(SpinSenseColors.accent, const Color(0xFFD62D4C));
+    expect(SpinSenseColors.ink, const Color(0xFFFFFFFF));
+    expect(SpinSenseColors.muted, const Color(0xFFFFFFFF));
+    expect(SpinSenseColors.faint, const Color(0xFFFFFFFF));
+
+    expect(SpinSenseRadii.card, 12.0);
+    expect(SpinSenseRadii.well, 8.0);
+
+    final theme = SpinSenseTheme.darkTheme;
+    expect(theme.scaffoldBackgroundColor, SpinSenseColors.canvas);
+    expect(theme.appBarTheme.backgroundColor, SpinSenseColors.navy);
+    expect(
+      theme.filledButtonTheme.style?.shape?.resolve(<WidgetState>{}),
+      isA<StadiumBorder>(),
+    );
+    expect(
+      theme.outlinedButtonTheme.style?.shape?.resolve(<WidgetState>{}),
+      isA<StadiumBorder>(),
+    );
+  });
+
+  test('Bundled SpinSense brand SVG uses the updated #AA2A46 crimson emblem', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final svgMarkup = await rootBundle.loadString(SpinSenseBrandMark.assetPath);
+    expect(svgMarkup, contains('#AA2A46'));
+    expect(svgMarkup, contains('#8A1832'));
+    expect(svgMarkup, isNot(contains('#0795DC')));
   });
 }

@@ -33,7 +33,7 @@ class BranchSummaryCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       color: selected ? SpinSenseColors.navySelected : SpinSenseColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: SpinSenseRadii.cardBorder,
         side: BorderSide(
           color: selected ? SpinSenseColors.accent : SpinSenseColors.line,
           width: selected ? 1.5 : 1,
@@ -41,7 +41,7 @@ class BranchSummaryCard extends StatelessWidget {
       ),
       child: InkWell(
         onTap: onOpenDetail,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: SpinSenseRadii.cardBorder,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -205,7 +205,7 @@ class _AvailabilityTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: SpinSenseColors.raised,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: SpinSenseRadii.wellBorder,
         border: Border.all(color: SpinSenseColors.rule),
       ),
       child: Row(

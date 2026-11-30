@@ -109,7 +109,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: SpinSenseColors.navy,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: SpinSenseRadii.wellBorder,
                         border: Border.all(color: SpinSenseColors.accent),
                       ),
                       child: Row(
@@ -150,7 +150,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
                 decoration: BoxDecoration(
                   color: SpinSenseColors.raised,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: SpinSenseRadii.wellBorder,
                   border: Border.all(color: SpinSenseColors.rule),
                 ),
                 child: const Text(
@@ -183,7 +183,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                       value: activeKey,
                       isExpanded: true,
                       dropdownColor: SpinSenseColors.raised,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: SpinSenseRadii.cardBorder,
                       icon: const Icon(
                         Icons.keyboard_arrow_down_rounded,
                         color: SpinSenseColors.muted,
@@ -264,7 +264,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: SpinSenseColors.raised,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: SpinSenseRadii.wellBorder,
                     border: Border.all(color: SpinSenseColors.rule),
                   ),
                   child: Column(
@@ -295,7 +295,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                     ),
                     decoration: BoxDecoration(
                       color: SpinSenseColors.raised,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: SpinSenseRadii.wellBorder,
                       border: Border.all(color: SpinSenseColors.rule),
                     ),
                     child: Row(
@@ -336,7 +336,7 @@ class _PeakDemandHoursCardState extends State<PeakDemandHoursCard> {
                   padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
                   decoration: BoxDecoration(
                     color: SpinSenseColors.canvas,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: SpinSenseRadii.wellBorder,
                     border: Border.all(color: SpinSenseColors.rule),
                   ),
                   child: Column(

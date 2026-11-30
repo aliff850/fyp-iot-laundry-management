@@ -99,7 +99,7 @@ class BranchImagesGallery extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: SpinSenseColors.raised,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: SpinSenseRadii.wellBorder,
                       border: Border.all(color: SpinSenseColors.rule),
                     ),
                     child: Text(
@@ -121,7 +121,7 @@ class BranchImagesGallery extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
                 decoration: BoxDecoration(
                   color: SpinSenseColors.raised,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: SpinSenseRadii.wellBorder,
                   border: Border.all(color: SpinSenseColors.rule),
                 ),
                 child: const Text(
@@ -141,7 +141,7 @@ class BranchImagesGallery extends StatelessWidget {
                     : 'View photo for $branchName',
                 child: Material(
                   color: SpinSenseColors.raised,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: SpinSenseRadii.wellBorder,
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => _openViewer(context, 0),
@@ -162,7 +162,7 @@ class BranchImagesGallery extends StatelessWidget {
                                 ),
                                 decoration: BoxDecoration(
                                   color: SpinSenseColors.surface.withValues(alpha: 0.88),
-                                  borderRadius: BorderRadius.circular(6),
+                                  borderRadius: SpinSenseRadii.wellBorder,
                                   border: Border.all(color: SpinSenseColors.line),
                                 ),
                                 child: Row(
@@ -361,7 +361,7 @@ class _BranchImagesViewerDialogState extends State<_BranchImagesViewerDialog> {
                             backgroundColor: SpinSenseColors.raised,
                             disabledBackgroundColor: SpinSenseColors.canvas,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: SpinSenseRadii.cardBorder,
                               side: BorderSide(
                                 color: canGoPrev
                                     ? SpinSenseColors.control
@@ -394,7 +394,7 @@ class _BranchImagesViewerDialogState extends State<_BranchImagesViewerDialog> {
                             backgroundColor: SpinSenseColors.raised,
                             disabledBackgroundColor: SpinSenseColors.canvas,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: SpinSenseRadii.cardBorder,
                               side: BorderSide(
                                 color: canGoNext
                                     ? SpinSenseColors.control

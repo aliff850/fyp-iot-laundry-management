@@ -102,7 +102,7 @@ class PublicMachineSheetBody extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: SpinSenseColors.raised,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 border: Border.all(color: SpinSenseColors.warning),
               ),
               child: Text(
@@ -121,7 +121,7 @@ class PublicMachineSheetBody extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: SpinSenseColors.raised,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 border: const Border.fromBorderSide(
                   BorderSide(color: SpinSenseColors.control),
                 ),
@@ -156,7 +156,7 @@ class PublicMachineSheetBody extends StatelessWidget {
             Container(
               decoration: BoxDecoration(
                 color: SpinSenseColors.raised,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: SpinSenseRadii.cardBorder,
                 border: Border.all(color: SpinSenseColors.rule),
               ),
               child: Column(

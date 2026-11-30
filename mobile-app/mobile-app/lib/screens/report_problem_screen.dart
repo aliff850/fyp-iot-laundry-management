@@ -462,14 +462,14 @@ class _ContactChoiceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: SpinSenseRadii.cardBorder,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: selected ? SpinSenseColors.navySelected : SpinSenseColors.raised,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: SpinSenseRadii.cardBorder,
             border: Border.all(
               color: selected ? SpinSenseColors.accent : SpinSenseColors.control,
               width: selected ? 1.5 : 1,
@@ -505,7 +505,7 @@ class _ErrorBanner extends StatelessWidget {
     return Card(
       color: SpinSenseColors.raised,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: SpinSenseRadii.cardBorder,
         side: const BorderSide(color: SpinSenseColors.negative),
       ),
       child: Padding(
