@@ -764,3 +764,44 @@ def delete_machine_image(
         delete_storage_object_best_effort(url, secret, MACHINE_IMAGES_BUCKET, old_image_path)
 
     return {"source_id": source_id, "image_url": None}
+
+
+class MachineLabelUpdate(BaseModel):
+    label: str = Field(..., min_length=1, max_length=120)
+
+
+@router.patch("/branches/{branch_id}/machines/{source_id}")
+def update_machine_label(
+    branch_id: UUID,
+    source_id: str,
+    body: MachineLabelUpdate,
+    user=Depends(_user),
+):
+    cleaned_label = " ".join(body.label.strip().split())
+    if not cleaned_label:
+        raise HTTPException(422, "Device name cannot be blank")
+    if len(cleaned_label) > 120:
+        raise HTTPException(422, "Device name must be 120 characters or fewer")
+
+    with _database() as conn:
+        member, _ = _authorize_branch_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "machine_maintenance"),
+        )
+        updated = conn.execute(
+            """update public.devices
+               set label = %s, updated_at = now()
+               where branch_id = %s
+                 and organization_id = %s
+                 and source_id = %s
+                 and status in ('active', 'maintenance')
+                 and device_type in ('washer', 'dryer', 'washer_dryer')
+               returning source_id, label""",
+            (cleaned_label, branch_id, member["organization_id"], source_id),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(404, "Machine not found")
+
+    return {"source_id": updated["source_id"], "label": updated["label"]}

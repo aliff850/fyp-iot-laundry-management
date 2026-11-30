@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Calendar, Check, ChevronDown, WashingMachine, Wind, X } from "lucide-react";
 import {
   saveMaintenanceSchedule,
@@ -52,6 +52,8 @@ export function ScheduleMaintenanceModal({
   onScheduled,
 }: ScheduleMaintenanceModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const dateInputId = useId();
   const intervalSelectId = useId();
@@ -63,7 +65,36 @@ export function ScheduleMaintenanceModal({
   const [startDate, setStartDate] = useState<string>(todayIso);
   const [intervalDays, setIntervalDays] = useState<number>(initialIntervalDays);
   const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
+  const [popoverCoords, setPopoverCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+    placement: "bottom" | "top";
+  } | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const updatePopoverCoords = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const padding = 12;
+    const spacing = 6;
+    const spaceBelow = window.innerHeight - rect.bottom - padding - spacing;
+    const spaceAbove = rect.top - padding - spacing;
+    const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const availableHeight = Math.max(160, Math.min(300, openUpward ? spaceAbove : spaceBelow));
+    const width = Math.min(rect.width, window.innerWidth - padding * 2);
+    const left = Math.max(padding, Math.min(rect.left, window.innerWidth - width - padding));
+
+    setPopoverCoords({
+      top: openUpward ? rect.top - spacing : rect.bottom + spacing,
+      left,
+      width,
+      maxHeight: availableHeight,
+      placement: openUpward ? "top" : "bottom",
+    });
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -77,7 +108,46 @@ export function ScheduleMaintenanceModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!dropdownOpen) return;
+
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current &&
+        !triggerRef.current.contains(target) &&
+        popoverRef.current &&
+        !popoverRef.current.contains(target)
+      ) {
+        setDropdownOpen(false);
+      }
+    };
+
+    const handleReposition = () => updatePopoverCoords();
+
+    window.addEventListener("resize", handleReposition);
+    window.addEventListener("scroll", handleReposition, true);
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    return () => {
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, true);
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+    };
+  }, [dropdownOpen, updatePopoverCoords]);
+
   if (!open) return null;
+
+  const toggleDropdown = () => {
+    setDropdownOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        updatePopoverCoords();
+      }
+      return next;
+    });
+  };
 
   const toggleMachine = (sourceId: string) => {
     setSelectedIds((prev) =>
@@ -164,27 +234,39 @@ export function ScheduleMaintenanceModal({
     <dialog
       ref={dialogRef}
       onClose={() => {
-        if (!submitting) onClose();
+        if (!submitting) {
+          setDropdownOpen(false);
+          onClose();
+        }
       }}
       onCancel={(event) => {
+        if (dropdownOpen) {
+          event.preventDefault();
+          setDropdownOpen(false);
+          triggerRef.current?.focus();
+          return;
+        }
         if (submitting) event.preventDefault();
       }}
       onClick={(event) => {
         if (!submitting && event.target === dialogRef.current) {
+          setDropdownOpen(false);
           onClose();
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border border-control bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
+      <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <Calendar className="size-4 shrink-0 text-accent" aria-hidden="true" />
-          <h2 id={titleId} className="truncate text-base font-semibold text-ink">
+          <h2 id={titleId} className="truncate text-base font-semibold leading-snug text-ink">
             Schedule Maintenance
           </h2>
         </div>
-        <Button variant="subtle" size="icon"
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={onClose}
           disabled={submitting}
           aria-label="Close schedule modal"
@@ -194,20 +276,26 @@ export function ScheduleMaintenanceModal({
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto">
-        <div className="flex flex-col gap-4 p-5">
-          {/* Full-width Machines Checkbox Multi-Select Dropdown */}
-          <div className="w-full space-y-1.5">
-            <span className="block text-xs font-medium text-muted">
+        <div className="flex flex-col gap-4 p-5 sm:px-6">
+          {/* Full-width Machines Checkbox Multi-Select Floating Dropdown */}
+          <div className="relative w-full space-y-1.5">
+            <span className="block text-sm font-medium leading-normal text-ink">
               Machines
             </span>
             <button
+              ref={triggerRef}
               type="button"
+              aria-haspopup="dialog"
               aria-expanded={dropdownOpen}
               aria-controls={dropdownListId}
-              onClick={() => setDropdownOpen((prev) => !prev)}
-              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-control bg-raised px-3 py-2 text-left text-sm text-ink transition-colors hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              onClick={toggleDropdown}
+              className={`flex min-h-11 sm:min-h-10 w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-left text-sm text-ink transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                dropdownOpen
+                  ? "border-accent bg-raised/60"
+                  : "border-control/80 bg-canvas hover:border-control hover:bg-raised/40"
+              }`}
             >
-              <span className="min-w-0 flex-1 break-words">{selectedSummary()}</span>
+              <span className="min-w-0 flex-1 truncate">{selectedSummary()}</span>
               <ChevronDown
                 className={`size-4 shrink-0 text-muted transition-transform duration-150 ${
                   dropdownOpen ? "rotate-180" : ""
@@ -218,57 +306,107 @@ export function ScheduleMaintenanceModal({
 
             {dropdownOpen && (
               <div
+                ref={popoverRef}
                 id={dropdownListId}
-                role="group"
+                role="dialog"
                 aria-label="Select machines for maintenance"
-                className="mt-1.5 w-full rounded-lg border border-control bg-raised p-2"
+                style={
+                  popoverCoords
+                    ? {
+                        position: "fixed",
+                        top: `${popoverCoords.top}px`,
+                        left: `${popoverCoords.left}px`,
+                        width: `${popoverCoords.width}px`,
+                        transform:
+                          popoverCoords.placement === "top"
+                            ? "translateY(-100%)"
+                            : "none",
+                        zIndex: 60,
+                      }
+                    : undefined
+                }
+                className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface p-2 shadow-2xl"
               >
-                <div className="mb-1.5 flex items-center justify-between border-b border-rule pb-1.5 text-xs">
-                  <Button variant="ghost"
-                    onClick={selectAllMachines}
+                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-rule pb-1.5">
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={selectAllMachines}
+                    >
+                      Select all
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={clearSelection}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => setDropdownOpen(false)}
                   >
-                    Select all
-                  </Button>
-                  <Button variant="ghost"
-                    onClick={clearSelection}
-                  >
-                    Clear
+                    Done
                   </Button>
                 </div>
 
-                <div className="max-h-52 space-y-1 overflow-y-auto">
-                  {machines.map((machine) => {
-                    const checked = selectedIds.includes(machine.source_id);
-                    const MachineIcon =
-                      machine.type === "dryer" ? Wind : WashingMachine;
-                    return (
-                      <label
-                        key={machine.source_id}
-                        className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm transition-colors ${
-                          checked
-                            ? "border-control bg-navy-selected text-ink"
-                            : "border-transparent bg-surface/60 text-muted hover:bg-surface hover:text-ink"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleMachine(machine.source_id)}
-                          className="size-4 shrink-0 accent-accent"
-                        />
-                        <MachineIcon
-                          className="size-4 shrink-0 text-muted"
-                          aria-hidden="true"
-                        />
-                        <span className="min-w-0 flex-1 font-medium text-ink">
-                          {machine.label}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted">
-                          {machine.source_id}
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div
+                  style={
+                    popoverCoords
+                      ? { maxHeight: `${Math.max(120, popoverCoords.maxHeight - 64)}px` }
+                      : undefined
+                  }
+                  className="max-h-56 space-y-1 overflow-y-auto pr-0.5"
+                >
+                  {machines.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted">
+                      No machines available in this branch.
+                    </p>
+                  ) : (
+                    machines.map((machine) => {
+                      const checked = selectedIds.includes(machine.source_id);
+                      const MachineIcon =
+                        machine.type === "dryer" ? Wind : WashingMachine;
+                      return (
+                        <button
+                          key={machine.source_id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          onClick={() => toggleMachine(machine.source_id)}
+                          className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                            checked
+                              ? "border-accent/40 bg-navy/15 text-ink"
+                              : "border-transparent bg-transparent text-ink hover:bg-raised"
+                          }`}
+                        >
+                          <span
+                            className={`flex size-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                              checked
+                                ? "border-accent bg-accent text-ink"
+                                : "border-control bg-canvas"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {checked && <Check className="size-2.5 stroke-[3]" />}
+                          </span>
+                          <MachineIcon
+                            className="size-4 shrink-0 text-muted"
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                            {machine.label}
+                          </span>
+                          <span className="shrink-0 text-xs text-muted">
+                            {machine.source_id}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -278,7 +416,7 @@ export function ScheduleMaintenanceModal({
           <div className="w-full space-y-1.5">
             <label
               htmlFor={dateInputId}
-              className="block text-xs font-medium text-muted"
+              className="block text-sm font-medium leading-normal text-ink"
             >
               Starting date
             </label>
@@ -296,7 +434,7 @@ export function ScheduleMaintenanceModal({
           <div className="w-full space-y-1.5">
             <label
               htmlFor={intervalSelectId}
-              className="block text-xs font-medium text-muted"
+              className="block text-sm font-medium leading-normal text-ink"
             >
               Maintenance interval
             </label>
@@ -304,7 +442,6 @@ export function ScheduleMaintenanceModal({
               id={intervalSelectId}
               value={intervalDays}
               onChange={(event) => setIntervalDays(Number(event.target.value))}
-              className="min-h-11 w-full rounded-lg border border-control bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               {MAINTENANCE_INTERVAL_OPTIONS.map((opt) => (
                 <option key={opt.days} value={opt.days}>
@@ -318,14 +455,23 @@ export function ScheduleMaintenanceModal({
             <div className="flex flex-wrap gap-1.5 rounded-lg border border-rule bg-raised/40 p-2.5">
               {selectedIds.map((sourceId) => {
                 const match = machines.find((m) => m.source_id === sourceId);
+                const label = match ? match.label : sourceId;
                 return (
                   <span
                     key={sourceId}
-                    className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-1 text-xs text-ink"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-1 pl-2.5 pr-1.5 text-xs text-ink"
                   >
-                    <Check className="size-3 shrink-0 text-accent" aria-hidden="true" />
-                    <span>{match ? match.label : sourceId}</span>
-                    <span className="text-xs text-muted">({sourceId})</span>
+                    <Check className="size-3 shrink-0 text-positive" aria-hidden="true" />
+                    <span className="font-medium">{label}</span>
+                    <span className="text-muted">({sourceId})</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleMachine(sourceId)}
+                      aria-label={`Remove ${label}`}
+                      className="inline-flex size-5 items-center justify-center rounded-full text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
                   </span>
                 );
               })}
@@ -333,7 +479,7 @@ export function ScheduleMaintenanceModal({
           )}
         </div>
 
-        <div className="flex flex-col-reverse gap-2 border-t border-rule px-5 py-4 sm:flex-row sm:justify-end">
+        <div className="flex flex-col-reverse gap-2 border-t border-rule px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <Button variant="subtle" fullWidthOnMobile
             onClick={onClose}
             disabled={submitting}

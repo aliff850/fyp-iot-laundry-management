@@ -51,18 +51,20 @@ export function ProgramEditorModal({
       }}
       className="fixed inset-0 z-20 flex items-center justify-center bg-canvas/85 p-4"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-control bg-surface text-ink shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
           <div className="flex min-w-0 items-center gap-2">
             <SlidersHorizontal
               className="size-4 shrink-0 text-accent"
               aria-hidden="true"
             />
-            <h3 id={titleId} className="truncate text-base font-semibold text-ink">
+            <h3 id={titleId} className="truncate text-base font-semibold leading-snug text-ink">
               {heading}
             </h3>
           </div>
-          <Button variant="subtle" size="icon"
+          <Button
+            variant="ghost"
+            size="icon"
             disabled={savingProgram}
             onClick={onClose}
             aria-label="Close program editor"
@@ -73,7 +75,7 @@ export function ProgramEditorModal({
 
         <div className="flex-1 overflow-y-auto p-5">
           {!canEditSettings && (
-            <div className="mb-4 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-ink">
+            <div className="mb-4 rounded-lg border border-warning/30 bg-warning/10 p-3.5 text-sm text-ink">
               <p className="font-semibold text-warning">
                 Modifications Restricted
               </p>
@@ -89,7 +91,7 @@ export function ProgramEditorModal({
             onSubmit={onSubmit}
             className="grid grid-cols-1 gap-4 sm:grid-cols-2"
           >
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+            <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
               Program name
               <Input
                 name="name"
@@ -109,7 +111,7 @@ export function ProgramEditorModal({
               />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+            <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
               Cycle Rate (MYR)
               <Input
                 name="price_myr"
@@ -127,7 +129,7 @@ export function ProgramEditorModal({
               />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+            <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
               Default Duration (Seconds)
               <Input
                 name="duration_seconds"
@@ -145,7 +147,7 @@ export function ProgramEditorModal({
               />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+            <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
               Operating Temperature (°C)
               <Input
                 name="target_temperature_c"
@@ -165,7 +167,7 @@ export function ProgramEditorModal({
 
             {machine.type !== "dryer" && (
               <>
-                <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+                <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
                   Water Level Setting
                   <Select
                     name="water_level"
@@ -183,7 +185,7 @@ export function ProgramEditorModal({
                   </Select>
                 </label>
 
-                <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
+                <label className="flex flex-col gap-1.5 text-sm font-medium leading-normal text-ink">
                   Maximum Spin Speed (RPM)
                   <Input
                     name="spin_rpm"
@@ -204,13 +206,17 @@ export function ProgramEditorModal({
             )}
 
             <div className="flex flex-col-reverse gap-2 border-t border-rule pt-4 sm:col-span-2 sm:flex-row sm:justify-end">
-              <Button variant="secondary" fullWidthOnMobile
+              <Button
+                variant="subtle"
+                fullWidthOnMobile
                 disabled={savingProgram}
                 onClick={onClose}
               >
                 Cancel
               </Button>
-              <Button variant="primary" fullWidthOnMobile
+              <Button
+                variant="primary"
+                fullWidthOnMobile
                 type="submit"
                 disabled={!canEditSettings || savingProgram}
               >

@@ -467,3 +467,61 @@ def test_upload_and_delete_machine_image_uses_devices_capabilities(monkeypatch):
     del_res = machines.delete_machine_image(BRANCH, "washer-sim-01", {"id": uuid4()})
     assert del_res == {"source_id": "washer-sim-01", "image_url": None}
     assert deleted[-1] == ("branch-images", uploaded[0][1])
+
+
+def test_update_machine_label_trims_and_persists(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+    from uuid import UUID
+    from fastapi import HTTPException
+    import machine_operations
+
+    branch_id = UUID("11111111-1111-4111-8111-111111111111")
+    org_id = UUID("22222222-2222-4222-8222-222222222222")
+    user_id = "33333333-3333-4333-8333-333333333333"
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = {
+        "source_id": "washer-sim-01",
+        "label": "Front Washer 01",
+    }
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(machine_operations, "_database", db)
+    monkeypatch.setattr(
+        machine_operations,
+        "_authorize_branch_access",
+        lambda _conn, _uid, _bid, _roles: ({"organization_id": org_id, "role": "machine_maintenance"}, {"id": branch_id}),
+    )
+
+    res = machine_operations.update_machine_label(
+        branch_id,
+        "washer-sim-01",
+        machine_operations.MachineLabelUpdate(label="  Front   Washer   01  "),
+        user={"id": user_id},
+    )
+    assert res == {"source_id": "washer-sim-01", "label": "Front Washer 01"}
+
+    # Blank whitespace-only label is rejected with 422
+    with pytest.raises(HTTPException) as exc_blank:
+        machine_operations.update_machine_label(
+            branch_id,
+            "washer-sim-01",
+            machine_operations.MachineLabelUpdate(label="   "),
+            user={"id": user_id},
+        )
+    assert exc_blank.value.status_code == 422
+
+    # Missing machine returns 404
+    conn.execute.return_value.fetchone.return_value = None
+    with pytest.raises(HTTPException) as exc_404:
+        machine_operations.update_machine_label(
+            branch_id,
+            "missing-washer",
+            machine_operations.MachineLabelUpdate(label="Washer 99"),
+            user={"id": user_id},
+        )
+    assert exc_404.value.status_code == 404

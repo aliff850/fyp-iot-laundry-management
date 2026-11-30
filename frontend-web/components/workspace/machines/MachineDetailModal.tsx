@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   ImageOff,
+  Pencil,
   Repeat,
   Trash2,
   Upload,
@@ -21,6 +21,7 @@ import {
   removeMachineImage,
   requestRemoteMachineCommand,
   saveMachineImage,
+  saveMachineLabel,
   type MaintenanceScheduleItem,
   type RemoteMachine,
   type RemoteMachineCommand,
@@ -47,7 +48,7 @@ import {
   VENDOR_PARAMETER_REFERENCE,
   type VendorGroupKey,
 } from "@/components/workspace/machines/vendorParameters";
-import { Button, Select } from "@/components/ui";
+import { Button, Input, LinkButton, Select } from "@/components/ui";
 
 export interface MachineStatisticsSummary {
   completed_cycles: number;
@@ -256,6 +257,81 @@ export function MachineDetailModal({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const postCommandTimersRef = useRef<number[]>([]);
   const [tab, setTab] = useState<MachineModalTab>(initialTab);
+  const [labelOverride, setLabelOverride] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(machine?.label ?? "");
+  const [savingLabel, setSavingLabel] = useState(false);
+
+  const displayedLabel = labelOverride ?? machine?.label ?? "";
+
+  const handleStartEditLabel = () => {
+    setDraftLabel(displayedLabel);
+    setEditingLabel(true);
+  };
+
+  const handleCancelEditLabel = () => {
+    if (savingLabel) return;
+    setDraftLabel(displayedLabel);
+    setEditingLabel(false);
+  };
+
+  const handleSaveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (savingLabel || !machine) return;
+    const cleaned = draftLabel.trim().replace(/\s+/g, " ");
+    if (!cleaned) {
+      notify({
+        kind: "error",
+        title: "Invalid device name",
+        message: "Device name cannot be blank.",
+      });
+      return;
+    }
+    if (cleaned === displayedLabel) {
+      setEditingLabel(false);
+      return;
+    }
+
+    const toastId = `machine-rename-${machine.source_id}`;
+    setSavingLabel(true);
+    notify({
+      id: toastId,
+      kind: "info",
+      title: "Saving device name",
+      message: `Updating name to ${cleaned}…`,
+    });
+    try {
+      const res = await saveMachineLabel(branchId, machine.source_id, cleaned);
+      if (!res.ok) {
+        notify({
+          id: toastId,
+          kind: "error",
+          title: "Rename failed",
+          message: res.message,
+        });
+        return;
+      }
+      setLabelOverride(res.value.label);
+      setDraftLabel(res.value.label);
+      setEditingLabel(false);
+      notify({
+        id: toastId,
+        kind: "success",
+        title: "Device name updated",
+        message: `Renamed machine to ${res.value.label}.`,
+      });
+      onCommandSent?.();
+    } catch {
+      notify({
+        id: toastId,
+        kind: "error",
+        title: "Rename failed",
+        message: "Could not save the device name.",
+      });
+    } finally {
+      setSavingLabel(false);
+    }
+  };
   const [imageOverride, setImageOverride] = useState<string | null | undefined>(undefined);
   const [imageBusy, setImageBusy] = useState(false);
   const [selectedStartProgram, setSelectedStartProgram] = useState("");
@@ -818,13 +894,23 @@ export function MachineDetailModal({
           if (!savingProgram) setEditorOpen(false);
         }
       }}
+      onClick={(event) => {
+        if (
+          event.target === dialogRef.current &&
+          !confirmStartOpen &&
+          !editorOpen &&
+          !savingProgram
+        ) {
+          dialogRef.current.close();
+        }
+      }}
       onClose={handleClose}
       aria-labelledby={`parameters-title-${machine.source_id}`}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
     >
       {/* 1. Modal Header */}
       <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
-        <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
             {isWasher ? (
               <WashingMachine className="size-6 text-muted" aria-hidden="true" />
@@ -832,15 +918,68 @@ export function MachineDetailModal({
               <Wind className="size-6 text-muted" aria-hidden="true" />
             )}
           </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2
-                id={`parameters-title-${machine.source_id}`}
-                className="truncate text-xl font-bold tracking-tight text-ink"
+          <div className="min-w-0 flex-1">
+            {editingLabel ? (
+              <form
+                onSubmit={handleSaveLabel}
+                className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
               >
-                {machine.label}
-              </h2>
-            </div>
+                <Input
+                  value={draftLabel}
+                  onChange={(e) => setDraftLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleCancelEditLabel();
+                    }
+                  }}
+                  maxLength={120}
+                  disabled={savingLabel}
+                  autoFocus
+                  aria-label="Device name"
+                  className="min-w-0 flex-1 max-w-md px-2.5 py-1 text-xl font-bold leading-tight tracking-tight text-ink"
+                />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={savingLabel}
+                  >
+                    {savingLabel ? "Saving..." : "Save"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    disabled={savingLabel}
+                    onClick={handleCancelEditLabel}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2
+                  id={`parameters-title-${machine.source_id}`}
+                  className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
+                >
+                  {displayedLabel}
+                </h2>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleStartEditLabel}
+                  aria-label="Edit device name"
+                  title="Edit device name"
+                >
+                  <Pencil className="size-4 text-muted" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted">
               <span>{machine.type.replaceAll("_", " ")}</span>
               <span className="font-semibold tabular-nums text-ink">
@@ -850,7 +989,9 @@ export function MachineDetailModal({
           </div>
         </div>
 
-        <Button variant="subtle" size="icon"
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={() => dialogRef.current?.close()}
           aria-label="Close modal"
         >
@@ -870,13 +1011,16 @@ export function MachineDetailModal({
               {activeIncidentsCount === 1 ? "incident" : "incidents"}.
             </span>
           </div>
-          <Link
+          <LinkButton
             href={`/branches/${branchId}/incidents`}
-            className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-control bg-navy px-3.5 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            variant="primary"
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
           >
             <span>View Incidents</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-          </Link>
+          </LinkButton>
         </div>
       )}
 
@@ -884,7 +1028,7 @@ export function MachineDetailModal({
       <div
         role="tablist"
         aria-label="Machine detail sections"
-        className="mt-4 flex flex-wrap gap-2 border-b border-rule sm:gap-4"
+        className="mt-4 flex gap-1 overflow-x-auto border-b border-rule sm:gap-2"
       >
         {TAB_DEFS.filter((item) => role !== "machine_maintenance" || item.key !== "statistics").map((item) => {
           const isSelected = tab === item.key;
@@ -897,8 +1041,8 @@ export function MachineDetailModal({
               onClick={() => handleTabSelect(item.key)}
               className={
                 isSelected
-                  ? "min-h-11 border-b-2 border-accent px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                  : "min-h-11 border-b-2 border-transparent px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  ? "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                  : "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
               }
             >
               {item.label}
@@ -1099,10 +1243,10 @@ export function MachineDetailModal({
                     aria-hidden="true"
                   />
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+                    <h3 className="text-base font-semibold leading-snug text-ink">
                       Machine under maintenance
                     </h3>
-                    <p className="text-xs text-muted">
+                    <p className="text-sm leading-normal text-muted">
                       Technician service in progress. Customer cycles remain paused until returned to service.
                     </p>
                   </div>
@@ -1135,13 +1279,13 @@ export function MachineDetailModal({
                             machine.data?.fault_code ??
                             "FAULT"}
                         </span>
-                        <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+                        <h3 className="text-base font-semibold leading-snug text-ink">
                           {machine.diagnosis?.title ??
                             machine.data?.fault_name ??
                             "Active Machine Fault"}
                         </h3>
                       </div>
-                      <p className="text-sm text-ink">
+                      <p className="text-sm leading-normal text-ink">
                         {machine.diagnosis?.plain_explanation ??
                           "Review the active fault before issuing remote controls."}
                       </p>
@@ -1150,37 +1294,49 @@ export function MachineDetailModal({
                 </div>
 
                 {machine.diagnosis && (
-                  <div className="space-y-3 rounded-xl border border-rule bg-surface p-3.5 text-xs">
-                    <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-ink">
+                  <div className="space-y-3 rounded-xl border border-rule bg-surface p-4 text-sm">
+                    <div className="rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 leading-normal text-ink">
                       <span className="font-semibold text-warning">
                         Safety:{" "}
                       </span>
                       {machine.diagnosis.safety_precautions}
                     </div>
-                    {machine.diagnosis.likely_causes.length > 0 && (
-                      <div className="space-y-1.5">
-                        <h4 className="font-semibold text-ink">
-                          Likely Causes
-                        </h4>
-                        <ul className="list-disc space-y-1 pl-4 text-muted">
-                          {machine.diagnosis.likely_causes.map((cause) => (
-                            <li key={cause}>{cause}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {machine.diagnosis.troubleshooting_steps.length > 0 && (
-                      <div className="space-y-1.5">
-                        <h4 className="font-semibold text-ink">
-                          Troubleshooting Steps
-                        </h4>
-                        <ol className="list-decimal space-y-1 pl-4 text-ink">
-                          {machine.diagnosis.troubleshooting_steps.map(
-                            (step) => (
-                              <li key={step}>{step}</li>
-                            ),
-                          )}
-                        </ol>
+                    {(machine.diagnosis.likely_causes.length > 0 ||
+                      machine.diagnosis.troubleshooting_steps.length > 0) && (
+                      <div
+                        className={`grid grid-cols-1 gap-3 ${
+                          machine.diagnosis.likely_causes.length > 0 &&
+                          machine.diagnosis.troubleshooting_steps.length > 0
+                            ? "md:grid-cols-2"
+                            : ""
+                        }`}
+                      >
+                        {machine.diagnosis.likely_causes.length > 0 && (
+                          <div className="space-y-1.5 rounded-lg border border-rule bg-raised/30 p-3.5">
+                            <h4 className="text-sm font-semibold leading-snug text-ink">
+                              Likely Causes
+                            </h4>
+                            <ul className="list-disc space-y-1 pl-4 text-sm leading-normal text-muted">
+                              {machine.diagnosis.likely_causes.map((cause) => (
+                                <li key={cause}>{cause}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {machine.diagnosis.troubleshooting_steps.length > 0 && (
+                          <div className="space-y-1.5 rounded-lg border border-rule bg-raised/30 p-3.5">
+                            <h4 className="text-sm font-semibold leading-snug text-ink">
+                              Troubleshooting Steps
+                            </h4>
+                            <ol className="list-decimal space-y-1 pl-4 text-sm leading-normal text-ink">
+                              {machine.diagnosis.troubleshooting_steps.map(
+                                (step) => (
+                                  <li key={step}>{step}</li>
+                                ),
+                              )}
+                            </ol>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1245,7 +1401,7 @@ export function MachineDetailModal({
             {/* Machine Testing */}
             {canTestMachine && (
               <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
-                <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+                <h3 className="text-base font-semibold leading-snug text-ink">
                   Machine Testing
                 </h3>
 
@@ -1285,7 +1441,6 @@ export function MachineDetailModal({
                       availablePrograms.length === 0
                     }
                     onChange={(e) => setSelectedStartProgram(e.target.value)}
-                    className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
                   >
                     <option value="">
                       {availablePrograms.length
@@ -1317,17 +1472,18 @@ export function MachineDetailModal({
                     const disabled =
                       !canControl || !valid || isStartUnavailable;
 
-                    const btnStyle =
+                    const variant =
                       action === "start" || action === "resume"
-                        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
+                        ? "primary"
                         : action === "stop"
-                          ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
-                          : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
+                          ? "destructive"
+                          : "secondary";
 
                     return (
-                      <button
+                      <Button
                         key={action}
-                        type="button"
+                        variant={variant}
+                        size="sm"
                         disabled={disabled}
                         onClick={() => {
                           sendCommand(
@@ -1337,10 +1493,9 @@ export function MachineDetailModal({
                               : {},
                           );
                         }}
-                        className={btnStyle}
                       >
                         {labelText}
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -1349,7 +1504,7 @@ export function MachineDetailModal({
 
             <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-base font-semibold tracking-tight text-ink">
+                <h3 className="text-base font-semibold leading-snug text-ink">
                   Maintenance &amp; Service
                 </h3>
                 {onOpenServiceModal && (
@@ -1373,7 +1528,7 @@ export function MachineDetailModal({
                   ) ?? null;
                 if (!nextSchedule) {
                   return (
-                    <p className="rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-xs text-muted">
+                    <p className="rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-sm text-muted">
                       No upcoming maintenance scheduled.
                     </p>
                   );
@@ -1402,7 +1557,7 @@ export function MachineDetailModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2.5 py-1 text-xs font-medium text-ink">
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-ink">
                         <Repeat
                           className="size-3 shrink-0 text-accent"
                           aria-hidden="true"
@@ -1413,7 +1568,7 @@ export function MachineDetailModal({
                         className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${
                           isDueToday
                             ? "border-warning/60 bg-warning/15 text-warning"
-                            : "border-control bg-navy text-ink"
+                            : "border-rule bg-surface text-muted"
                         }`}
                       >
                         {isDueToday ? "Due today" : "Scheduled"}
@@ -1426,7 +1581,7 @@ export function MachineDetailModal({
 
             {/* Recent commands (inside Tab 1 matching Pi 5) */}
             <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
-              <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+              <h3 className="text-base font-semibold leading-snug text-ink">
                 Recent commands
               </h3>
 
@@ -1438,7 +1593,6 @@ export function MachineDetailModal({
                     setHistoryPeriod(e.target.value as HistoryPeriod);
                     setHistoryPage(1);
                   }}
-                  className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <option value="today">Today</option>
                   <option value="week">Past 7 days</option>
@@ -1497,13 +1651,19 @@ export function MachineDetailModal({
                   Page {clampedPage} of {totalPages}
                 </p>
                 <div className="flex gap-2">
-                  <Button variant="subtle"
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    className="flex-1 sm:flex-initial"
                     disabled={clampedPage <= 1}
                     onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
                   >
                     Previous
                   </Button>
-                  <Button variant="subtle"
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    className="flex-1 sm:flex-initial"
                     disabled={clampedPage >= totalPages}
                     onClick={() =>
                       setHistoryPage((p) => Math.min(totalPages, p + 1))
@@ -1523,9 +1683,9 @@ export function MachineDetailModal({
             <div className="flex flex-col gap-3 sm:flex-row">
               <Select
                 aria-label="Chart metric"
+                fullWidth={false}
                 value={statsMetric}
                 onChange={(e) => setStatsMetric(e.target.value as StatsMetric)}
-                className="min-h-11 w-full rounded-xl border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
               >
                 <option value="cycles">Completed cycles</option>
                 <option value="running">Running minutes</option>
@@ -1534,13 +1694,13 @@ export function MachineDetailModal({
 
               <Select
                 aria-label="Chart period"
+                fullWidth={false}
                 value={statsPeriod}
                 onChange={(e) => {
                   const next = e.target.value as StatsPeriod;
                   setStatsPeriod(next);
                   loadStatistics(next);
                 }}
-                className="min-h-11 w-full rounded-xl border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
               >
                 <option value="day">Today</option>
                 <option value="week">Past 7 days</option>
@@ -1562,23 +1722,23 @@ export function MachineDetailModal({
               {statsState === "ready" && statsData && (
                 <>
                   <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div className="rounded-lg border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-line bg-raised/40 p-4">
                       <dt className="text-xs text-muted">Completed cycles</dt>
-                      <dd className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                      <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
                         {statsData.summary.completed_cycles}
                       </dd>
                     </div>
-                    <div className="rounded-lg border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-line bg-raised/40 p-4">
                       <dt className="text-xs text-muted">
                         Actual running minutes
                       </dt>
-                      <dd className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                      <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
                         {(statsData.summary.running_seconds / 60).toFixed(1)}
                       </dd>
                     </div>
-                    <div className="rounded-lg border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-line bg-raised/40 p-4">
                       <dt className="text-xs text-muted">Estimated revenue</dt>
-                      <dd className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                      <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
                         RM {Number(statsData.summary.estimated_revenue_myr).toFixed(2)}
                       </dd>
                     </div>
@@ -1602,21 +1762,21 @@ export function MachineDetailModal({
 
                       <div className="overflow-x-auto rounded-xl border border-rule">
                         <table className="w-full min-w-96 text-sm">
-                          <thead className="bg-navy text-muted">
+                          <thead className="border-b border-rule bg-raised/40 text-xs font-medium text-muted">
                             <tr>
-                              <th className="px-4 py-3 text-left font-semibold">
+                              <th className="px-4 py-3 text-left font-medium">
                                 Date (Malaysia)
                               </th>
-                              <th className="px-4 py-3 text-left font-semibold">
+                              <th className="px-4 py-3 text-right font-medium">
                                 Completed cycles
                               </th>
-                              <th className="px-4 py-3 text-left font-semibold">
+                              <th className="px-4 py-3 text-right font-medium">
                                 Stopped cycles
                               </th>
-                              <th className="px-4 py-3 text-left font-semibold">
+                              <th className="px-4 py-3 text-right font-medium">
                                 Running minutes
                               </th>
-                              <th className="px-4 py-3 text-left font-semibold">
+                              <th className="px-4 py-3 text-right font-medium">
                                 Estimated revenue
                               </th>
                             </tr>
@@ -1627,16 +1787,16 @@ export function MachineDetailModal({
                                 <td className="px-4 py-3 tabular-nums text-ink">
                                   {row.timestamp}
                                 </td>
-                                <td className="px-4 py-3 tabular-nums text-ink">
+                                <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
                                   {row.cycles}
                                 </td>
-                                <td className="px-4 py-3 tabular-nums text-ink">
+                                <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
                                   {row.stopped}
                                 </td>
-                                <td className="px-4 py-3 tabular-nums text-ink">
+                                <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
                                   {(row.running_seconds / 60).toFixed(1)}
                                 </td>
-                                <td className="px-4 py-3 tabular-nums text-ink">
+                                <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
                                   RM {Number(row.revenue_myr).toFixed(2)}
                                 </td>
                               </tr>
@@ -1659,11 +1819,6 @@ export function MachineDetailModal({
                         and estimated revenue.
                       </p>
                     )}
-
-                  <p className="text-xs text-muted">
-                    Recorded simulator cycles only. Revenue is an estimate, not
-                    a payment record.
-                  </p>
                 </>
               )}
             </div>
@@ -1672,11 +1827,14 @@ export function MachineDetailModal({
 
         {/* TAB 3: Programs Catalog */}
         {tab === "programs" && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <h3 className="text-base font-semibold text-ink">Saved programs</h3>
+              <h3 className="text-base font-semibold leading-snug text-ink">Saved programs</h3>
               {isOperator && (
-                <Button variant="primary"
+                <Button
+                  variant="primary"
+                  size="sm"
+                  fullWidthOnMobile
                   disabled={
                     !enabled ||
                     !isFresh ||
@@ -1695,19 +1853,21 @@ export function MachineDetailModal({
                 No verified program data is available.
               </p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {availablePrograms.map(([id, saved]) => (
                   <li
                     key={id}
-                    className="rounded-lg border border-rule bg-raised p-4 text-sm text-ink"
+                    className="rounded-lg border border-rule bg-raised/40 p-4 text-sm text-ink"
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <h4 className="text-base font-semibold text-ink">
+                      <h4 className="text-sm font-semibold leading-snug text-ink">
                         {programDisplayName(id, saved)}
                       </h4>
                       {isOperator && (
                         <div className="flex flex-wrap items-center gap-2">
-                          <Button variant="primary"
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             disabled={
                               !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                             }
@@ -1716,7 +1876,9 @@ export function MachineDetailModal({
                             Edit
                           </Button>
                           {/^p_[a-f0-9]{12}$/.test(id) && (
-                            <Button variant="destructive-subtle"
+                            <Button
+                              variant="destructive-subtle"
+                              size="sm"
                               disabled={
                                 !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                               }
@@ -1774,8 +1936,8 @@ export function MachineDetailModal({
                     onClick={() => setActiveParamGroup(gKey)}
                     className={
                       active
-                        ? "min-h-11 rounded-lg border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 rounded-lg bg-raised/40 px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                        ? "min-h-11 rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                        : "min-h-11 rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                     }
                   >
                     {gLabel}
@@ -1787,7 +1949,7 @@ export function MachineDetailModal({
             {/* Active Vendor Group Pane */}
             <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
               <div className="border-b border-rule pb-3">
-                <h3 className="text-xs font-semibold text-ink">
+                <h3 className="text-base font-semibold leading-snug text-ink">
                   {VENDOR_GROUP_SPECS[activeParamGroup].title}
                 </h3>
               </div>
@@ -1816,7 +1978,7 @@ export function MachineDetailModal({
 
             {/* Collapsible Vendor Parameter Reference Catalog */}
             <details className="mt-4 border-t border-rule pt-4">
-              <summary className="min-h-11 cursor-pointer text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent">
                 Vendor parameter reference
               </summary>
               <p className="mt-2 text-xs text-muted">
@@ -1827,9 +1989,9 @@ export function MachineDetailModal({
                   ([group, fieldsList]) => (
                     <section
                       key={group}
-                      className="min-w-0 rounded-lg border border-rule bg-raised p-3"
+                      className="min-w-0 rounded-lg border border-rule bg-raised/40 p-4"
                     >
-                      <h4 className="text-xs font-semibold text-ink">
+                      <h4 className="text-sm font-semibold leading-snug text-ink">
                         {group}
                       </h4>
                       <ul className="mt-2 space-y-1">
@@ -1883,13 +2045,13 @@ export function MachineDetailModal({
               <div className="min-w-0 space-y-1.5">
                 <h3
                   id={`confirm-start-title-${machine.source_id}`}
-                  className="text-base font-semibold tracking-tight text-ink"
+                  className="text-base font-semibold leading-snug text-ink"
                 >
                   Confirm Machine Start
                 </h3>
                 <p
                   id={`confirm-start-desc-${machine.source_id}`}
-                  className="text-xs leading-relaxed text-muted sm:text-sm"
+                  className="text-sm leading-relaxed text-muted"
                 >
                   Ensure <span className="font-semibold text-ink">{machine.label}</span> is completely clear, no items or hands obstruct the drum, and the door is securely closed before starting{" "}
                   <span className="font-semibold text-ink">
@@ -1900,12 +2062,18 @@ export function MachineDetailModal({
             </div>
 
             <div className="flex flex-col-reverse gap-2.5 border-t border-rule pt-4 sm:flex-row sm:justify-end">
-              <Button variant="subtle" size="sm" fullWidthOnMobile
+              <Button
+                variant="subtle"
+                size="sm"
+                fullWidthOnMobile
                 onClick={() => setConfirmStartOpen(false)}
               >
                 Cancel
               </Button>
-              <Button variant="subtle" size="sm" fullWidthOnMobile
+              <Button
+                variant="primary"
+                size="sm"
+                fullWidthOnMobile
                 disabled={!canControl || !selectedStartProgram}
                 onClick={() => {
                   setConfirmStartOpen(false);

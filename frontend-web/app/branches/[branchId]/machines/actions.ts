@@ -24,6 +24,7 @@ import {
   type RemoteMachineCommandAction,
   type RemoteMachineUsage,
   sendMachineCommand,
+  updateMachineLabel,
   updateMachineParameters,
   type MachineItem,
   type MachineParameters,
@@ -142,6 +143,19 @@ export async function removeMachineImage(
   const result = await deleteMachineImage(branchId, sourceId);
   if (result.ok) {
     revalidatePath(`/branches/${branchId}/machines`);
+  }
+  return result;
+}
+
+export async function saveMachineLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+) {
+  const result = await updateMachineLabel(branchId, sourceId, label);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/machines`);
+    revalidatePath(`/branches/${branchId}/overview`);
   }
   return result;
 }

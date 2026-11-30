@@ -615,6 +615,21 @@ export async function deleteMachineImage(
   return { ok: true, value: { source_id: sourceId, image_url: null } };
 }
 
+export async function updateMachineLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+): Promise<Result<{ source_id: string; label: string }>> {
+  const result = await businessRequest<{ source_id: string; label: string }>(
+    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}`,
+    "PATCH",
+    { label },
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.label !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
 export async function getBranchMaintenanceSchedules(
   branchId: string,
 ): Promise<Result<MaintenanceScheduleItem[]>> {

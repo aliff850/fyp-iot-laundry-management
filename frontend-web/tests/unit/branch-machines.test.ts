@@ -354,6 +354,8 @@ describe("live branch machine UI", () => {
     // One Delete button (custom p_fe20185dc7ed only, never Quick) and two Edit buttons
     expect(programsHtml.match(/>Delete</g)?.length).toBe(1);
     expect(programsHtml.match(/>Edit</g)?.length).toBe(2);
+    expect(programsHtml).toContain("md:grid-cols-2");
+    expect(programsHtml).not.toContain("bg-ink text-surface");
 
     // Maintenance technician sees read-only list without Add/Edit/Delete controls
     const techHtml = renderToString(React.createElement(MachineDetailModal, {
@@ -406,6 +408,7 @@ describe("live branch machine UI", () => {
     expect(text).toContain("Next scheduled maintenance");
     expect(text).toContain("2026-12-14");
     expect(text).toContain("Every 2 weeks");
+    expect(modalHtml).toContain('aria-label="Edit device name"');
   });
 
   it("renders ProgramEditorModal as a stacked modal for Add and Edit modes with washer/dryer field gating", () => {
