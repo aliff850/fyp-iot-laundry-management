@@ -71,7 +71,7 @@ describe("BranchRecordsTable component", () => {
     expect(html).toContain("Recent records");
     expect(html).toContain("LPG &amp; Gas");
     expect(html).toContain("Machines");
-    expect(html).toContain("All time");
+    expect(html).toContain("All-Time");
     expect(html).toContain("Showing 1–2 of 25 LPG records");
     expect(html).toContain("Page 1 of 3");
     expect(html).toContain("Main Weigh Station");

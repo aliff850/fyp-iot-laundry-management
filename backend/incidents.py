@@ -527,12 +527,29 @@ def ingest_edge_incidents(batch: EdgeIncidentBatch, gateway=Depends(_gateway)):
                 active_row = conn.execute(
                     """select * from public.incidents
                        where device_id = %s and condition_key = %s
-                         and (edge_condition_state = 'active' or workflow_state <> 'resolved')
+                         and edge_condition_state = 'active'
                        for update""",
                     (dev["id"], tr.condition_key),
                 ).fetchone()
                 if active_row:
-                    existing = active_row
+                    prev_active_last = _utc(active_row.get("last_sample_at")) or _utc(active_row.get("opened_at"))
+                    is_distinct_delayed_episode = (
+                        tr.transition_type == "opened"
+                        and active_row.get("edge_episode_id") != tr.episode_id
+                        and prev_active_last is not None
+                        and (occ_utc - prev_active_last) > timedelta(minutes=10)
+                    )
+                    if is_distinct_delayed_episode:
+                        conn.execute(
+                            """update public.incidents
+                               set edge_condition_state = 'cleared',
+                                   cleared_at = coalesce(cleared_at, last_sample_at, %s),
+                                   updated_at = now()
+                               where id = %s""",
+                            (occ_utc, active_row["id"]),
+                        )
+                    else:
+                        existing = active_row
 
             if existing:
                 prev_last = _utc(existing.get("last_sample_at"))

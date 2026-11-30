@@ -100,7 +100,7 @@ describe("BranchDirectoryCard component", () => {
     expect(raw).toMatch(/<a[^>]*min-h-11[^>]*href="\/branches\/branch-01"/);
   });
 
-  it("renders closed status badge and defaults washer/dryer counts to 0 when omitted", () => {
+  it("renders closed status badge and shows em-dash when washer/dryer counts are omitted", () => {
     const raw = renderToString(
       React.createElement(BranchDirectoryCard, {
         branch: mockBranchClosed,
@@ -112,8 +112,8 @@ describe("BranchDirectoryCard component", () => {
     const text = raw.replace(/<!--.*?-->/g, "");
     expect(text).toContain("Subang Jaya Hub");
     expect(text).toContain("Closed to customers");
-    expect(text).toContain("Washers (0)");
-    expect(text).toContain("Dryers (0)");
+    expect(text).toContain("Washers (—)");
+    expect(text).toContain("Dryers (—)");
     expect(text).not.toContain("Location not set");
     expect(text).toContain("Branch manager");
     expect(text).toContain("Unassigned");
@@ -124,6 +124,20 @@ describe("BranchDirectoryCard component", () => {
 
     // Delete button omitted when owner is false
     expect(raw).not.toContain("aria-label=\"Delete Subang Jaya Hub\"");
+  });
+
+  it("renders explicit zero counts when backend reports 0 washers and 0 dryers", () => {
+    const raw = renderToString(
+      React.createElement(BranchDirectoryCard, {
+        branch: { ...mockBranchClosed, washer_count: 0, dryer_count: 0 },
+        isSelected: false,
+        owner: false,
+      })
+    );
+
+    const text = raw.replace(/<!--.*?-->/g, "");
+    expect(text).toContain("Washers (0)");
+    expect(text).toContain("Dryers (0)");
   });
 });
 

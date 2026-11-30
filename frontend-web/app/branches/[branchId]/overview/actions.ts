@@ -11,7 +11,7 @@ import {
 } from "@/lib/auth/business";
 
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-const ALLOWED_PERIODS = new Set<OverviewAnalyticsPeriod>(["day", "week", "month"]);
+const ALLOWED_PERIODS = new Set<OverviewAnalyticsPeriod>(["day", "week", "month", "all"]);
 const ALLOWED_RECORD_SCOPES = new Set<BranchRecordsScope>(["lpg", "env", "machines"]);
 const ALLOWED_RECORD_PERIODS = new Set<BranchRecordsPeriod>(["all", "today", "week", "month"]);
 

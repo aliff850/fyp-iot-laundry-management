@@ -106,6 +106,8 @@ export function notificationVisuals(item: Pick<WorkspaceNotificationEvent, "seve
           ? "Completed"
           : item.kind === "machine_stopped"
             ? "Stopped"
+            : item.kind === "machine_maintenance_due"
+              ? "Maintenance Due"
             : item.kind === "lpg_maintenance" || item.kind === "machine_maintenance"
               ? "Maintenance"
               : item.kind === "machine_maintenance_logged" || item.kind === "lpg_maintenance_completed"

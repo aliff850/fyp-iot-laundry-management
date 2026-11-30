@@ -7,6 +7,7 @@ interface PersonnelRoleSelectProps {
   userId: string;
   currentRole: string | null;
   isOwnerRow?: boolean;
+  allowBranchManager?: boolean;
 }
 
 const ROLE_OPTIONS: SelectionOption[] = [
@@ -20,7 +21,13 @@ export function PersonnelRoleSelect({
   userId,
   currentRole,
   isOwnerRow = false,
+  allowBranchManager = true,
 }: PersonnelRoleSelectProps) {
+  const options =
+    allowBranchManager || currentRole === "branch_manager"
+      ? ROLE_OPTIONS
+      : ROLE_OPTIONS.filter((opt) => opt.value !== "branch_manager");
+
   return (
     <PersonnelSelectionDropdown
       mode="radio"
@@ -32,7 +39,7 @@ export function PersonnelRoleSelect({
       ariaLabel="Assign operational role"
       currentValues={currentRole ? [currentRole] : [""]}
       serverAction={updatePersonnelRole}
-      options={ROLE_OPTIONS}
+      options={options}
     />
   );
 }

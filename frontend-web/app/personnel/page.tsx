@@ -7,7 +7,6 @@ import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
 import { OrganizationSettingsForm } from "@/components/workspace/personnel/OrganizationSettingsForm";
 import { PersonnelDirectoryTable } from "@/components/workspace/personnel/PersonnelDirectoryTable";
 import {
-  getBranchDirectory,
   getJoinRequests,
   getMembership,
   getOrganizationPersonnel,
@@ -17,11 +16,10 @@ export const metadata: Metadata = { title: "Organization" };
 export const dynamic = "force-dynamic";
 
 export default async function PersonnelPage() {
-  const [current, requestsResult, personnelResult, branchDirectoryResult] = await Promise.all([
+  const [current, requestsResult, personnelResult] = await Promise.all([
     getMembership("/me"),
     getJoinRequests(),
     getOrganizationPersonnel(),
-    getBranchDirectory(),
   ]);
 
   if (!current.ok && current.status === 401) redirect("/login?next=%2Fpersonnel");
@@ -41,7 +39,6 @@ export default async function PersonnelPage() {
   const orgLogoUrl = current.value.organization?.logo_url ?? null;
   const requests = requestsResult.ok ? requestsResult.value : [];
   const personnel = personnelResult.ok ? personnelResult.value : [];
-  const branches = branchDirectoryResult.ok ? branchDirectoryResult.value.branches : [];
 
   const pendingRequests = requests.filter(
     (r) => r.state === "pending" || r.state === "approval_pending",
@@ -94,7 +91,6 @@ export default async function PersonnelPage() {
 
         {!requestsResult.ok && <Notice>{requestsResult.message}</Notice>}
         {!personnelResult.ok && <Notice>{personnelResult.message}</Notice>}
-        {!branchDirectoryResult.ok && <Notice>{branchDirectoryResult.message}</Notice>}
 
         {/* Section 2: Pending Join Requests */}
         <section
@@ -171,8 +167,7 @@ export default async function PersonnelPage() {
           <PersonnelDirectoryTable
             variant="organization"
             personnel={personnel}
-            branches={branches}
-            canManage={owner}
+            canManage={false}
           />
         </section>
 

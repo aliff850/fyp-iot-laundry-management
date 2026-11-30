@@ -3,11 +3,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Notice } from "@/components/auth/AuthForm";
 import { BranchWorkspaceShell } from "@/components/workspace/layout/BranchWorkspaceShell";
+import { AssignBranchPersonnelModal } from "@/components/workspace/personnel/AssignBranchPersonnelModal";
 import { PersonnelDirectoryTable } from "@/components/workspace/personnel/PersonnelDirectoryTable";
 import {
   getBranch,
   getBranchPersonnel,
   getMembership,
+  getOrganizationPersonnel,
 } from "@/lib/auth/business";
 
 export const metadata: Metadata = { title: "Branch Personnel" };
@@ -104,6 +106,19 @@ export default async function BranchPersonnelPage({
   const orgName =
     membershipRes.value.organization?.name ?? "Your Organization";
 
+  const orgPersonnelRes = isOwner ? await getOrganizationPersonnel() : null;
+  const orgPersonnel = orgPersonnelRes?.ok ? orgPersonnelRes.value : [];
+  const assignedUserIds = new Set(personnel.map((person) => person.user_id));
+  const eligiblePersonnel = orgPersonnel.filter(
+    (person) =>
+      person.role !== "owner" &&
+      !assignedUserIds.has(person.user_id) &&
+      !(person.assigned_branch_ids ?? []).includes(branch.id),
+  );
+  const hasAssignedBranchManager = personnel.some(
+    (person) => person.role === "branch_manager",
+  );
+
   return (
     <BranchWorkspaceShell
       branch={branch}
@@ -112,21 +127,21 @@ export default async function BranchPersonnelPage({
       organizationName={orgName}
     >
       <div className="space-y-6">
-        {/* Heading & Description */}
+        {/* Heading & Action */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <span className="text-xs font-medium text-muted">
-              Branch Personnel Overview
-            </span>
-            <h2 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
+            <h2 className="text-2xl font-semibold tracking-tight text-ink">
               Assigned Branch Team
             </h2>
-            <p className="mt-1 max-w-2xl text-sm text-muted">
-              {isOwner
-                ? "Review personnel assigned to this branch, update operational roles, or remove members from this branch location."
-                : "View active personnel and maintenance specialists assigned to this branch location."}
-            </p>
           </div>
+          {isOwner && (
+            <AssignBranchPersonnelModal
+              branchId={branch.id}
+              branchName={branch.name}
+              eligiblePersonnel={eligiblePersonnel}
+              hasAssignedBranchManager={hasAssignedBranchManager}
+            />
+          )}
         </div>
 
         {/* Branch Personnel Directory Table Card */}
@@ -142,10 +157,6 @@ export default async function BranchPersonnelPage({
               >
                 {branch.name} Personnel Directory
               </h3>
-              <p className="mt-0.5 text-xs text-muted">
-                {personnel.length} assigned team{" "}
-                {personnel.length === 1 ? "member" : "members"} in {branch.name}
-              </p>
             </div>
             {!isOwner && (
               <span className="rounded border border-rule bg-raised px-2.5 py-0.5 text-xs font-medium text-muted">

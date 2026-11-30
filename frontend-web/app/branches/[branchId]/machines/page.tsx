@@ -7,6 +7,8 @@ import { RemoteMachineFleet } from "@/components/workspace/machines/RemoteMachin
 import { BranchRecordsTable } from "@/components/workspace/records/BranchRecordsTable";
 import {
   getBranch,
+  getBranchMaintenanceSchedules,
+  getBranchOverviewAnalytics,
   getBranchRecords,
   getRemoteMachines,
   getMembership,
@@ -21,11 +23,13 @@ interface BranchMachinesPageProps {
 
 export default async function BranchMachinesPage({ params }: BranchMachinesPageProps) {
   const { branchId } = await params;
-  const [membershipRes, branchRes, machinesRes, recordsRes] = await Promise.all([
+  const [membershipRes, branchRes, machinesRes, recordsRes, schedulesRes, analyticsRes] = await Promise.all([
     getMembership(),
     getBranch(branchId),
     getRemoteMachines(branchId),
     getBranchRecords(branchId, "machines", "all", 1, 10),
+    getBranchMaintenanceSchedules(branchId),
+    getBranchOverviewAnalytics(branchId, "day"),
   ]);
 
   if (!membershipRes.ok && membershipRes.status === 401) {
@@ -116,6 +120,9 @@ export default async function BranchMachinesPage({ params }: BranchMachinesPageP
         <h2 className="text-2xl font-semibold tracking-tight text-ink">Machines</h2>
         <RemoteMachineFleet
           initialMachines={machines}
+          initialSchedules={schedulesRes.ok ? schedulesRes.value : []}
+          initialAnalytics={analyticsRes.ok ? analyticsRes.value : null}
+          initialAnalyticsError={analyticsRes.ok ? null : analyticsRes.message}
           branchId={branchId}
           branchOpen={branch.service_status === "open"}
           role={role}

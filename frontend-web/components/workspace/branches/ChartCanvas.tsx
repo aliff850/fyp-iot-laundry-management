@@ -3,6 +3,8 @@
 import React, { useEffect, useRef } from "react";
 import Chart, { type ChartConfiguration } from "chart.js/auto";
 
+Chart.defaults.font.family = '"Manrope", sans-serif';
+
 export interface ResolvedTheme {
   ink: string;
   muted: string;

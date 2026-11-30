@@ -14,6 +14,12 @@ from lpg_operations import (
     _utc_dt,
     _utc_iso,
 )
+from maintenance_schedules import (
+    BUSINESS_TIMEZONE,
+    advance_schedule_entries,
+    format_interval_label,
+    persist_rolled_schedules,
+)
 from onboarding import _database, _user
 
 router = APIRouter()
@@ -56,21 +62,21 @@ def _permitted_categories(role: str, requested: Literal["all", "machine", "lpg"]
     return [requested]
 
 
-def _resolve_branch_scope(
+def _resolve_branch_scope_with_schedules(
     conn,
     user_id: UUID,
     organization_id: UUID,
     role: str,
     requested_branch_id: UUID | None,
-) -> tuple[list[dict[str, Any]], list[UUID], dict[UUID, str]]:
+) -> tuple[list[dict[str, Any]], list[UUID], dict[UUID, str], dict[UUID, Any]]:
     if role == "owner":
         rows = conn.execute(
-            "select id, name from public.branches where organization_id=%s order by name, id",
+            "select id, name, maintenance_schedules from public.branches where organization_id=%s order by name, id",
             (organization_id,),
         ).fetchall()
     else:
         rows = conn.execute(
-            """select b.id, b.name
+            """select b.id, b.name, b.maintenance_schedules
                from public.branches b
                join public.branch_assignments a
                  on a.branch_id = b.id and a.organization_id = b.organization_id
@@ -81,6 +87,7 @@ def _resolve_branch_scope(
 
     branches = [{"id": str(row["id"]), "name": row["name"]} for row in rows]
     branch_names = {row["id"]: row["name"] for row in rows}
+    branch_schedules = {row["id"]: row.get("maintenance_schedules") for row in rows}
 
     if requested_branch_id is not None:
         if requested_branch_id not in branch_names:
@@ -91,9 +98,22 @@ def _resolve_branch_scope(
             if not exists:
                 raise HTTPException(404, "Branch not found")
             raise HTTPException(403, "You are not assigned to this branch")
-        return branches, [requested_branch_id], branch_names
+        return branches, [requested_branch_id], branch_names, branch_schedules
 
-    return branches, [row["id"] for row in rows], branch_names
+    return branches, [row["id"] for row in rows], branch_names, branch_schedules
+
+
+def _resolve_branch_scope(
+    conn,
+    user_id: UUID,
+    organization_id: UUID,
+    role: str,
+    requested_branch_id: UUID | None,
+) -> tuple[list[dict[str, Any]], list[UUID], dict[UUID, str]]:
+    branches, target_branch_ids, branch_names, _ = _resolve_branch_scope_with_schedules(
+        conn, user_id, organization_id, role, requested_branch_id
+    )
+    return branches, target_branch_ids, branch_names
 
 
 def _build_machine_summaries_and_events(
@@ -423,11 +443,14 @@ def _build_incident_events(
             row.get("edge_condition_state") == "active"
             and row.get("workflow_state") != "resolved"
         )
-        occurred_at = (
-            _utc_iso(_utc_dt(row.get("opened_at")))
-            or _utc_iso(_utc_dt(row.get("last_sample_at")))
-            or checked_at_iso
+        opened_dt = _utc_dt(row.get("opened_at"))
+        last_dt = _utc_dt(row.get("last_sample_at"))
+        effective_dt = (
+            max(opened_dt, last_dt)
+            if (is_active and opened_dt and last_dt)
+            else (last_dt if (is_active and last_dt) else (opened_dt or last_dt))
         )
+        occurred_at = _utc_iso(effective_dt) or checked_at_iso
 
         if domain == "machine":
             kind = "machine_fault"
@@ -648,9 +671,10 @@ def get_notifications(
 
         allowed_categories = _permitted_categories(role, category)
         organization_id = member["organization_id"]
-        branches, target_branch_ids, branch_names = _resolve_branch_scope(
+        branches, target_branch_ids, branch_names, branch_schedules = _resolve_branch_scope_with_schedules(
             conn, user["id"], organization_id, role, branch_id
         )
+        rolled_schedules: list[tuple[UUID, list[dict[str, Any]]]] = []
 
         if not target_branch_ids:
             return {
@@ -734,6 +758,51 @@ def get_notifications(
                 maint_cmd_rows, branch_names, machine_devs, checked_at_iso
             )
             events.extend(maint_cmd_events)
+
+            today_myt = now.astimezone(BUSINESS_TIMEZONE).date()
+            today_iso = today_myt.isoformat()
+            due_start_utc = datetime(
+                today_myt.year,
+                today_myt.month,
+                today_myt.day,
+                0,
+                0,
+                0,
+                tzinfo=BUSINESS_TIMEZONE,
+            ).astimezone(timezone.utc)
+            due_start_iso = _utc_iso(due_start_utc) or checked_at_iso
+
+            for b_id in target_branch_ids:
+                raw_sched = branch_schedules.get(b_id)
+                if not raw_sched:
+                    continue
+                entries, changed = advance_schedule_entries(raw_sched, today_myt)
+                if changed:
+                    rolled_schedules.append((b_id, entries))
+                b_name = branch_names.get(b_id, "Branch")
+                for entry in entries:
+                    if entry["next_due_date"] != today_iso:
+                        continue
+                    interval_text = format_interval_label(int(entry["interval_days"])).lower()
+                    for sid in entry["machine_source_ids"]:
+                        label = labels_by_device.get((b_id, sid), sid)
+                        events.append(
+                            {
+                                "id": f"maint-due:{b_id}:{entry['id']}:{sid}:{today_iso}",
+                                "category": "machine",
+                                "kind": "machine_maintenance_due",
+                                "severity": "warning",
+                                "active": True,
+                                "branch_id": str(b_id),
+                                "branch_name": b_name,
+                                "source_id": sid,
+                                "asset_name": label,
+                                "title": f"Maintenance Due for {label}",
+                                "detail": f"Scheduled {interval_text} maintenance is due today ({today_iso}) for {label} ({sid}).",
+                                "occurred_at": due_start_iso,
+                                "href": f"/branches/{b_id}/machines",
+                            }
+                        )
 
         maint_log_rows = conn.execute(
             """select id, reference_code, branch_id, source_id, asset_name,
@@ -819,7 +888,12 @@ def get_notifications(
             if (
                 inc_id
                 and inc_id in covered_incident_ids
-                and ev_kind not in ("machine_maintenance", "lpg_maintenance")
+                and ev_kind not in (
+                    "machine_maintenance",
+                    "lpg_maintenance",
+                    "lpg_gas_critical",
+                    "lpg_gas_warning",
+                )
             ):
                 continue
             if ev_kind == "machine_maintenance" and ev_key in covered_active_machine_maint:
@@ -827,6 +901,9 @@ def get_notifications(
             if ev_kind == "lpg_maintenance" and ev_key in covered_active_lpg_maint:
                 continue
             events.append(ev)
+
+    for b_id, rolled_entries in rolled_schedules:
+        persist_rolled_schedules(organization_id, b_id, rolled_entries)
 
     events.sort(
         key=lambda item: (item.get("occurred_at") or "", 1 if item.get("active") else 0),

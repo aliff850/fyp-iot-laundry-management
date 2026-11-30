@@ -494,12 +494,19 @@ export type RemoteMachineActiveIncident = {
   edge_condition_state: string;
 };
 
+export type RemoteMachineUsage = {
+  completed_cycles: number;
+  total_running_seconds: number;
+  total_running_minutes: number;
+};
+
 export type RemoteMachine = {
   source_id: string;
   type: "washer" | "dryer" | "washer_dryer";
   source: "simulated" | "physical" | "vendor";
   label: string;
   capacity_kg: number | null;
+  image_url?: string | null;
   state: "idle" | "running" | "paused" | "error" | "maintenance" | "unknown";
   freshness: "fresh" | "stale" | "missing";
   last_update: string | null;
@@ -514,6 +521,25 @@ export type RemoteMachine = {
   diagnosis?: FaultDiagnosis | null;
   active_incident?: RemoteMachineActiveIncident | null;
   active_incidents_count?: number;
+  usage?: RemoteMachineUsage;
+};
+
+export type MaintenanceScheduleMachine = {
+  source_id: string;
+  label: string;
+  type: "washer" | "dryer" | "washer_dryer" | string;
+};
+
+export type MaintenanceScheduleItem = {
+  id: string;
+  start_date: string;
+  next_due_date: string;
+  scheduled_date: string;
+  interval_days: number;
+  interval_label: string;
+  machine_source_ids: string[];
+  machines: MaintenanceScheduleMachine[];
+  updated_at?: string | null;
 };
 
 export type RemoteMachineCommandAction =
@@ -560,6 +586,71 @@ export async function issueRemoteMachineCommand(branchId: string, sourceId: stri
   args: Record<string, unknown> = {}): Promise<Result<{ command_id: string; status: string }>> {
   return businessRequest(`/branches/${branchId}/machine-commands/${encodeURIComponent(sourceId)}`,
     "POST", { request_id: requestId, action, arguments: args });
+}
+
+export async function uploadMachineImage(
+  branchId: string,
+  sourceId: string,
+  payload: { content_type: "image/png" | "image/jpeg" | "image/webp"; data_base64: string },
+): Promise<Result<{ source_id: string; image_url: string }>> {
+  const result = await businessRequest<{ source_id: string; image_url: string }>(
+    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}/image`,
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (typeof result.value?.image_url !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function deleteMachineImage(
+  branchId: string,
+  sourceId: string,
+): Promise<Result<{ source_id: string; image_url: null }>> {
+  const result = await businessRequest<{ source_id: string; image_url: null }>(
+    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}/image`,
+    "DELETE",
+  );
+  if (!result.ok) return result;
+  return { ok: true, value: { source_id: sourceId, image_url: null } };
+}
+
+export async function getBranchMaintenanceSchedules(
+  branchId: string,
+): Promise<Result<MaintenanceScheduleItem[]>> {
+  const result = await businessRequest<{ schedules: MaintenanceScheduleItem[] }>(
+    `/branches/${branchId}/maintenance-schedules`,
+  );
+  if (!result.ok) return result;
+  if (!Array.isArray(result.value?.schedules)) return invalid();
+  return { ok: true, value: result.value.schedules };
+}
+
+export async function createBranchMaintenanceSchedule(
+  branchId: string,
+  payload: { start_date: string; interval_days: number; machine_source_ids: string[] },
+): Promise<Result<{ schedule: MaintenanceScheduleItem; schedules: MaintenanceScheduleItem[] }>> {
+  const result = await businessRequest<{
+    schedule: MaintenanceScheduleItem;
+    schedules: MaintenanceScheduleItem[];
+  }>(`/branches/${branchId}/maintenance-schedules`, "POST", payload);
+  if (!result.ok) return result;
+  if (!result.value?.schedule || !Array.isArray(result.value?.schedules)) return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function deleteBranchMaintenanceSchedule(
+  branchId: string,
+  scheduleId: string,
+): Promise<Result<{ deleted: boolean; id: string; schedules: MaintenanceScheduleItem[] }>> {
+  const result = await businessRequest<{
+    deleted: boolean;
+    id: string;
+    schedules: MaintenanceScheduleItem[];
+  }>(`/branches/${branchId}/maintenance-schedules/${encodeURIComponent(scheduleId)}`, "DELETE");
+  if (!result.ok) return result;
+  if (!Array.isArray(result.value?.schedules)) return invalid();
+  return { ok: true, value: result.value };
 }
 
 export async function getBranchMachines(branchId: string, type?: string): Promise<Result<MachineItem[]>> {
@@ -1151,7 +1242,7 @@ export async function getBranchDeviceDiscoveries(branchId: string): Promise<Resu
 }
 
 
-export type OverviewAnalyticsPeriod = "day" | "week" | "month";
+export type OverviewAnalyticsPeriod = "day" | "week" | "month" | "all";
 
 export interface OverviewAnalyticsSummary {
   completed_cycles: number;
@@ -1308,7 +1399,9 @@ export async function getOrganizationAnalytics(
   period: OverviewAnalyticsPeriod = "day"
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
-    period === "day" || period === "week" || period === "month" ? period : "day";
+    period === "day" || period === "week" || period === "month" || period === "all"
+      ? period
+      : "day";
   const result = await businessRequest<BranchOverviewAnalytics>(
     `/organization/analytics?period=${encodeURIComponent(safePeriod)}`
   );
@@ -1324,7 +1417,9 @@ export async function getBranchOverviewAnalytics(
   period: OverviewAnalyticsPeriod = "day"
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
-    period === "day" || period === "week" || period === "month" ? period : "day";
+    period === "day" || period === "week" || period === "month" || period === "all"
+      ? period
+      : "day";
   const result = await businessRequest<BranchOverviewAnalytics>(
     `/branches/${branchId}/overview/analytics?period=${encodeURIComponent(safePeriod)}`
   );

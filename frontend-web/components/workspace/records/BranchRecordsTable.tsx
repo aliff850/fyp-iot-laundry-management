@@ -14,6 +14,10 @@ import type {
   LpgTelemetryRecordItem,
   MachineCycleRecordItem,
 } from "@/lib/auth/business";
+import {
+  TimeframeSelect,
+  type TimeframeOption,
+} from "@/components/workspace/common/TimeframeSelect";
 
 export interface BranchRecordsTableProps {
   branchId: string;
@@ -48,11 +52,11 @@ const SCOPE_SUBJECTS: Record<BranchRecordsScope, string> = {
   machines: "machine cycle records",
 };
 
-const PERIOD_OPTIONS: Array<{ value: BranchRecordsPeriod; label: string }> = [
-  { value: "all", label: "All time" },
+const PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<BranchRecordsPeriod>> = [
   { value: "today", label: "Today" },
   { value: "week", label: "7 days" },
   { value: "month", label: "30 days" },
+  { value: "all", label: "All-Time" },
 ];
 
 const MYT_FORMATTER = new Intl.DateTimeFormat("en-MY", {
@@ -294,23 +298,14 @@ export function BranchRecordsTable({
           <div />
         )}
 
-        <div className="flex items-center gap-2">
-          <label htmlFor={selectId} className="shrink-0 text-xs text-muted">
-            Time range
-          </label>
-          <select
-            id={selectId}
-            value={currentView.period}
-            onChange={(e) => handlePeriodChange(e.target.value as BranchRecordsPeriod)}
-            className="min-h-11 flex-1 rounded-md border border-control bg-raised px-3 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent sm:flex-initial"
-          >
-            {PERIOD_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <TimeframeSelect
+          id={selectId}
+          label="Time range"
+          value={currentView.period}
+          options={PERIOD_OPTIONS}
+          disabled={isPending}
+          onChange={handlePeriodChange}
+        />
       </div>
 
       {errorMessage && (

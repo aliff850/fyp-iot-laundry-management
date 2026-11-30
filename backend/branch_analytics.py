@@ -1,6 +1,6 @@
 """Protected cloud branch overview analytics aligned with Pi 5 overview semantics."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import math
 from typing import Any, Literal
@@ -15,6 +15,7 @@ from onboarding import _database, _user
 router = APIRouter()
 
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
+AnalyticsPeriod = Literal["day", "week", "month", "all"]
 PERIOD_DAYS: dict[str, int] = {"day": 1, "week": 7, "month": 30}
 
 
@@ -36,10 +37,11 @@ def _format_program_label(program_id: str) -> str:
 
 
 def _analytics_time_buckets(
-    period: Literal["day", "week", "month"],
+    period: AnalyticsPeriod,
     now_utc: datetime | None = None,
+    earliest_local_date: date | None = None,
 ) -> tuple[Literal["hour", "day"], datetime, list[dict[str, str]], ZoneInfo]:
-    """Return (granularity, start_utc_aware, ordered_buckets, local_zone) for day|week|month."""
+    """Return (granularity, start_utc_aware, ordered_buckets, local_zone) for day|week|month|all."""
     current_utc = now_utc or datetime.now(timezone.utc)
     if current_utc.tzinfo is None:
         current_utc = current_utc.replace(tzinfo=timezone.utc)
@@ -53,6 +55,23 @@ def _analytics_time_buckets(
             for hour in range(now_local.hour + 1)
         ]
         granularity: Literal["hour", "day"] = "hour"
+    elif period == "all":
+        first_day = (
+            earliest_local_date
+            if earliest_local_date is not None and earliest_local_date <= today
+            else today
+        )
+        total_days = min((today - first_day).days + 1, 3650)
+        first_day = today - timedelta(days=total_days - 1)
+        first_local = datetime.combine(first_day, datetime.min.time(), MYT_ZONE)
+        buckets = [
+            {
+                "bucket": (first_day + timedelta(days=offset)).isoformat(),
+                "label": (first_day + timedelta(days=offset)).strftime("%d %b"),
+            }
+            for offset in range(total_days)
+        ]
+        granularity = "day"
     else:
         days = PERIOD_DAYS[period]
         first_day = today - timedelta(days=days - 1)
@@ -301,9 +320,50 @@ def _cycle_alloc_key(row: dict[str, Any]) -> tuple[str, str]:
     return (str(row.get("gateway_id") or ""), str(row.get("cycle_id") or ""))
 
 
+def _earliest_local_date(
+    cycle_rows: list[dict[str, Any]],
+    daily_runtime_rows: list[dict[str, Any]],
+    telemetry_rows: list[dict[str, Any]],
+    incident_rows: list[dict[str, Any]] | None,
+    zone: ZoneInfo,
+) -> date | None:
+    earliest: date | None = None
+
+    def consider(candidate: date | None) -> None:
+        nonlocal earliest
+        if candidate is None:
+            return
+        if earliest is None or candidate < earliest:
+            earliest = candidate
+
+    for row in cycle_rows:
+        dt = _as_utc_dt(row.get("finished_at"))
+        if dt is not None:
+            consider(dt.astimezone(zone).date())
+    for row in daily_runtime_rows:
+        raw = row.get("local_date")
+        if isinstance(raw, date) and not isinstance(raw, datetime):
+            consider(raw)
+        elif isinstance(raw, str) and raw.strip():
+            try:
+                consider(date.fromisoformat(raw.strip()[:10]))
+            except ValueError:
+                pass
+    for row in telemetry_rows:
+        dt = _as_utc_dt(row.get("effective_at"))
+        if dt is not None:
+            consider(dt.astimezone(zone).date())
+    for row in incident_rows or []:
+        dt = _as_utc_dt(row.get("opened_at"))
+        if dt is not None:
+            consider(dt.astimezone(zone).date())
+
+    return earliest
+
+
 def aggregate_branch_overview_analytics(
     branch_id: str,
-    period: Literal["day", "week", "month"],
+    period: AnalyticsPeriod,
     machines: list[dict[str, Any]],
     lpg_nodes: list[dict[str, Any]],
     cycle_rows: list[dict[str, Any]],
@@ -315,7 +375,16 @@ def aggregate_branch_overview_analytics(
     incident_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Aggregate machine metrics, branch/program breakdowns, reliability, hourly demand, revenue, and gas PPM."""
-    granularity, _start_utc, buckets, zone = _analytics_time_buckets(period, now_utc=now_utc)
+    earliest_date = (
+        _earliest_local_date(cycle_rows, daily_runtime_rows, telemetry_rows, incident_rows, MYT_ZONE)
+        if period == "all"
+        else None
+    )
+    granularity, _start_utc, buckets, zone = _analytics_time_buckets(
+        period,
+        now_utc=now_utc,
+        earliest_local_date=earliest_date,
+    )
     bucket_keys = {entry["bucket"] for entry in buckets}
     first_day_str = buckets[0]["bucket"][:10] if buckets else ""
 
@@ -671,83 +740,144 @@ def _fetch_analytics_for_branches(
         (branch_ids, org_id),
     ).fetchall()
 
-    cycle_rows = conn.execute(
-        """select c.cycle_id, c.gateway_id, c.branch_id, d.source_id, c.program_id, c.price_myr,
-                  c.running_seconds, c.outcome, c.started_at, c.finished_at
-           from public.machine_cycles c
-           join public.devices d on d.id = c.device_id
-           where c.branch_id = any(%s)
-             and c.organization_id = %s
-             and (
-                 c.finished_at >= %s
-                 or exists (
-                     select 1
-                     from public.machine_cycle_daily_runtime r
-                     where r.gateway_id = c.gateway_id
-                       and r.cycle_id = c.cycle_id
-                       and r.local_date >= %s::date
+    if period == "all":
+        cycle_rows = conn.execute(
+            """select c.cycle_id, c.gateway_id, c.branch_id, d.source_id, c.program_id, c.price_myr,
+                      c.running_seconds, c.outcome, c.started_at, c.finished_at
+               from public.machine_cycles c
+               join public.devices d on d.id = c.device_id
+               where c.branch_id = any(%s)
+                 and c.organization_id = %s
+               order by c.finished_at, c.cycle_id""",
+            (branch_ids, org_id),
+        ).fetchall()
+    else:
+        cycle_rows = conn.execute(
+            """select c.cycle_id, c.gateway_id, c.branch_id, d.source_id, c.program_id, c.price_myr,
+                      c.running_seconds, c.outcome, c.started_at, c.finished_at
+               from public.machine_cycles c
+               join public.devices d on d.id = c.device_id
+               where c.branch_id = any(%s)
+                 and c.organization_id = %s
+                 and (
+                     c.finished_at >= %s
+                     or exists (
+                         select 1
+                         from public.machine_cycle_daily_runtime r
+                         where r.gateway_id = c.gateway_id
+                           and r.cycle_id = c.cycle_id
+                           and r.local_date >= %s::date
+                     )
                  )
-             )
-           order by c.finished_at, c.cycle_id""",
-        (branch_ids, org_id, start_utc, first_local_date),
-    ).fetchall()
+               order by c.finished_at, c.cycle_id""",
+            (branch_ids, org_id, start_utc, first_local_date),
+        ).fetchall()
 
     cycle_ids = [row["cycle_id"] for row in cycle_rows]
     if cycle_ids:
-        daily_runtime_rows = conn.execute(
-            """select r.gateway_id, r.cycle_id, r.local_date, r.running_seconds
-               from public.machine_cycle_daily_runtime r
-               join public.machine_cycles c
-                 on c.gateway_id = r.gateway_id
-                and c.cycle_id = r.cycle_id
-               where r.cycle_id = any(%s)
-                 and c.organization_id = %s
-                 and c.branch_id = any(%s)
-                 and r.local_date >= %s::date
-               order by r.local_date""",
-            (cycle_ids, org_id, branch_ids, first_local_date),
-        ).fetchall()
+        if period == "all":
+            daily_runtime_rows = conn.execute(
+                """select r.gateway_id, r.cycle_id, r.local_date, r.running_seconds
+                   from public.machine_cycle_daily_runtime r
+                   join public.machine_cycles c
+                     on c.gateway_id = r.gateway_id
+                    and c.cycle_id = r.cycle_id
+                   where r.cycle_id = any(%s)
+                     and c.organization_id = %s
+                     and c.branch_id = any(%s)
+                   order by r.local_date""",
+                (cycle_ids, org_id, branch_ids),
+            ).fetchall()
+        else:
+            daily_runtime_rows = conn.execute(
+                """select r.gateway_id, r.cycle_id, r.local_date, r.running_seconds
+                   from public.machine_cycle_daily_runtime r
+                   join public.machine_cycles c
+                     on c.gateway_id = r.gateway_id
+                    and c.cycle_id = r.cycle_id
+                   where r.cycle_id = any(%s)
+                     and c.organization_id = %s
+                     and c.branch_id = any(%s)
+                     and r.local_date >= %s::date
+                   order by r.local_date""",
+                (cycle_ids, org_id, branch_ids, first_local_date),
+            ).fetchall()
     else:
         daily_runtime_rows = []
 
     lpg_device_ids = [row["id"] for row in lpg_nodes]
     if lpg_device_ids:
-        telemetry_rows = conn.execute(
-            """select o.source_id, o.branch_id,
-                      case
-                          when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                               and o.source_recorded_at is not null
-                               and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-                          then least(o.source_recorded_at, o.gateway_receipt_at)
-                          else o.gateway_receipt_at
-                      end as effective_at,
-                      o.payload,
-                      o.quality
-               from public.telemetry_observations o
-               where o.branch_id = any(%s)
-                 and o.organization_id = %s
-                 and o.device_id = any(%s)
-                 and o.gateway_receipt_at >= %s
-                 and o.quality->>'ppm_calibrated' = 'true'
-                 and o.payload ? 'estimated_ppm'
-               order by o.gateway_receipt_at, o.id""",
-            (branch_ids, org_id, lpg_device_ids, start_utc - timedelta(minutes=2)),
-        ).fetchall()
+        if period == "all":
+            telemetry_rows = conn.execute(
+                """select o.source_id, o.branch_id,
+                          case
+                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
+                                   and o.source_recorded_at is not null
+                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
+                              then least(o.source_recorded_at, o.gateway_receipt_at)
+                              else o.gateway_receipt_at
+                          end as effective_at,
+                          o.payload,
+                          o.quality
+                   from public.telemetry_observations o
+                   where o.branch_id = any(%s)
+                     and o.organization_id = %s
+                     and o.device_id = any(%s)
+                     and o.quality->>'ppm_calibrated' = 'true'
+                     and o.payload ? 'estimated_ppm'
+                   order by o.gateway_receipt_at, o.id""",
+                (branch_ids, org_id, lpg_device_ids),
+            ).fetchall()
+        else:
+            telemetry_rows = conn.execute(
+                """select o.source_id, o.branch_id,
+                          case
+                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
+                                   and o.source_recorded_at is not null
+                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
+                              then least(o.source_recorded_at, o.gateway_receipt_at)
+                              else o.gateway_receipt_at
+                          end as effective_at,
+                          o.payload,
+                          o.quality
+                   from public.telemetry_observations o
+                   where o.branch_id = any(%s)
+                     and o.organization_id = %s
+                     and o.device_id = any(%s)
+                     and o.gateway_receipt_at >= %s
+                     and o.quality->>'ppm_calibrated' = 'true'
+                     and o.payload ? 'estimated_ppm'
+                   order by o.gateway_receipt_at, o.id""",
+                (branch_ids, org_id, lpg_device_ids, start_utc - timedelta(minutes=2)),
+            ).fetchall()
     else:
         telemetry_rows = []
 
-    incident_rows = conn.execute(
-        """select id, branch_id, source_id, domain, severity, workflow_state,
-                  opened_at, acknowledged_at, resolved_at
-           from public.incidents
-           where organization_id = %s
-             and branch_id = any(%s)
-             and condition_key <> 'lpg_fuel'
-             and opened_at >= %s
-             and opened_at <= %s
-           order by opened_at, id""",
-        (org_id, branch_ids, start_utc, effective_now),
-    ).fetchall()
+    if period == "all":
+        incident_rows = conn.execute(
+            """select id, branch_id, source_id, domain, severity, workflow_state,
+                      opened_at, acknowledged_at, resolved_at
+               from public.incidents
+               where organization_id = %s
+                 and branch_id = any(%s)
+                 and condition_key <> 'lpg_fuel'
+                 and opened_at <= %s
+               order by opened_at, id""",
+            (org_id, branch_ids, effective_now),
+        ).fetchall()
+    else:
+        incident_rows = conn.execute(
+            """select id, branch_id, source_id, domain, severity, workflow_state,
+                      opened_at, acknowledged_at, resolved_at
+               from public.incidents
+               where organization_id = %s
+                 and branch_id = any(%s)
+                 and condition_key <> 'lpg_fuel'
+                 and opened_at >= %s
+                 and opened_at <= %s
+               order by opened_at, id""",
+            (org_id, branch_ids, start_utc, effective_now),
+        ).fetchall()
 
     return aggregate_branch_overview_analytics(
         branch_id=branch_id_label,
@@ -766,7 +896,7 @@ def _fetch_analytics_for_branches(
 
 @router.get("/organization/analytics")
 def get_organization_analytics(
-    period: Literal["day", "week", "month"] = "day",
+    period: AnalyticsPeriod = "day",
     user=Depends(_user),
 ):
     now_utc = datetime.now(timezone.utc)
@@ -796,14 +926,19 @@ def get_organization_analytics(
 @router.get("/branches/{branch_id}/overview/analytics")
 def get_branch_overview_analytics(
     branch_id: UUID,
-    period: Literal["day", "week", "month"] = "day",
+    period: AnalyticsPeriod = "day",
     user=Depends(_user),
 ):
     now_utc = datetime.now(timezone.utc)
     with _database(read_only=True) as conn:
-        member, branch = _authorize_branch_access(conn, user["id"], branch_id, ("owner", "branch_manager"))
+        member, branch = _authorize_branch_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "machine_maintenance"),
+        )
         org_id = member["organization_id"]
-        return _fetch_analytics_for_branches(
+        analytics = _fetch_analytics_for_branches(
             conn=conn,
             org_id=org_id,
             branch_ids=[branch_id],
@@ -812,3 +947,21 @@ def get_branch_overview_analytics(
             now_utc=now_utc,
             branches=[{"id": branch["id"], "name": branch["name"]}],
         )
+    if member["role"] == "machine_maintenance":
+        analytics = {
+            **analytics,
+            "summary": {
+                **analytics["summary"],
+                "estimated_revenue_myr": "0.00",
+            },
+            "machines": [
+                {**m, "estimated_revenue_myr": "0.00"}
+                for m in analytics.get("machines", [])
+            ],
+            "programs": [
+                {**p, "estimated_revenue_myr": "0.00"}
+                for p in analytics.get("programs", [])
+            ],
+            "revenue_series": [],
+        }
+    return analytics

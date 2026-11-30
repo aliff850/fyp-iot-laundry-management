@@ -5,14 +5,19 @@ import { Cog, Filter, WashingMachine, Wind } from "lucide-react";
 import {
   refreshRemoteMachines,
   refreshRemoteMachineStatistics,
+  type MaintenanceScheduleItem,
   type RemoteMachine,
 } from "@/app/branches/[branchId]/machines/actions";
+import type { BranchOverviewAnalytics } from "@/lib/auth/business";
 import {
   getMachineStatusBadge,
   MachineCard,
   type MachineModalTab,
 } from "@/components/workspace/machines/MachineCard";
 import { MachineDetailModal } from "@/components/workspace/machines/MachineDetailModal";
+import { MachineMetricsSection } from "@/components/workspace/machines/MachineMetricsSection";
+import { MaintenanceScheduleModal } from "@/components/workspace/machines/MaintenanceScheduleModal";
+import { ScheduleMaintenanceModal } from "@/components/workspace/machines/ScheduleMaintenanceModal";
 import { ServiceAndIncidentModal } from "@/components/workspace/common/ServiceAndIncidentModal";
 
 export interface RemoteMachineFleetProps {
@@ -21,6 +26,9 @@ export interface RemoteMachineFleetProps {
   role: "owner" | "branch_manager" | "machine_maintenance";
   defaultTechnicianName?: string;
   initialMachines: RemoteMachine[];
+  initialSchedules?: MaintenanceScheduleItem[];
+  initialAnalytics?: BranchOverviewAnalytics | null;
+  initialAnalyticsError?: string | null;
 }
 
 type TypeFilter = "all" | "washer" | "dryer";
@@ -38,8 +46,17 @@ export function RemoteMachineFleet({
   role,
   defaultTechnicianName = "",
   initialMachines,
+  initialSchedules = [],
+  initialAnalytics = null,
+  initialAnalyticsError = null,
 }: RemoteMachineFleetProps) {
   const [machines, setMachines] = useState<RemoteMachine[]>(initialMachines);
+  const [schedules, setSchedules] = useState<MaintenanceScheduleItem[]>(initialSchedules);
+  const [quickScheduleDraft, setQuickScheduleDraft] = useState<{
+    machineIds: string[];
+    intervalDays: number;
+  } | null>(null);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState<boolean>(false);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -315,8 +332,47 @@ export function RemoteMachineFleet({
               </button>
             </div>
           )}
+
+          <MachineMetricsSection
+            branchId={branchId}
+            role={role}
+            machines={machines}
+            initialAnalytics={initialAnalytics}
+            initialAnalyticsError={initialAnalyticsError}
+            upcomingScheduleCount={schedules.length}
+            onOpenQuickSchedule={(machineIds, intervalDays) =>
+              setQuickScheduleDraft({ machineIds, intervalDays })
+            }
+            onOpenScheduleModal={() => setScheduleModalOpen(true)}
+          />
         </section>
       )}
+
+      <MaintenanceScheduleModal
+        open={scheduleModalOpen}
+        branchId={branchId}
+        schedules={schedules}
+        onClose={() => setScheduleModalOpen(false)}
+        onOpenScheduleForm={() => {
+          setQuickScheduleDraft({ machineIds: [], intervalDays: 14 });
+        }}
+        onSchedulesUpdated={(updated) => setSchedules(updated)}
+      />
+
+      <ScheduleMaintenanceModal
+        key={
+          quickScheduleDraft
+            ? `quick-${quickScheduleDraft.machineIds.join(",")}-${quickScheduleDraft.intervalDays}`
+            : "quick-closed"
+        }
+        open={quickScheduleDraft !== null}
+        branchId={branchId}
+        machines={machines}
+        initialSelectedIds={quickScheduleDraft?.machineIds ?? []}
+        initialIntervalDays={quickScheduleDraft?.intervalDays ?? 14}
+        onClose={() => setQuickScheduleDraft(null)}
+        onScheduled={(updated) => setSchedules(updated)}
+      />
 
       <MachineDetailModal
         key={selectedMachine?.source_id ?? "closed"}
@@ -327,6 +383,7 @@ export function RemoteMachineFleet({
         defaultTechnicianName={defaultTechnicianName}
         serviceError={serviceError}
         initialTab={modalTab}
+        schedules={schedules}
         onFetchStatistics={async (sourceId, period) => {
           const result = await refreshRemoteMachineStatistics(branchId, sourceId, period);
           if (!result.ok) throw new Error(result.message);

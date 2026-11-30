@@ -203,7 +203,9 @@ describe("BranchWorkspaceShell component", () => {
       }),
     );
     const text = html.replace(/<!--.*?-->/g, "");
-    expect(text).toContain("1 Active Incident Requiring Attention");
+    expect(text).toContain("Incidents (1)");
+    expect(text).toContain("View all incidents");
+    expect(text).not.toContain("Active Incident");
     expect(text).toContain("Washer 01 (E01)");
     expect(text).toContain("Water inlet failure detected during fill stage.");
     expect(text).toContain("INC-9001");

@@ -77,7 +77,7 @@ export function BranchWorkspaceShell({
     },
     {
       id: "incidents",
-      label: "Active Incidents",
+      label: "Incidents",
       href: `/branches/${branch.id}/incidents`,
       icon: "incidents",
       visible: isOwner || isManager || isMachineTech || isLpgTech,

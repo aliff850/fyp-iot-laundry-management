@@ -18,6 +18,10 @@ import {
   type ResolvedTheme,
 } from "@/components/workspace/branches/ChartCanvas";
 import { BusinessInsightsSections } from "@/components/workspace/branches/BusinessInsightsSections";
+import {
+  TimeframeSelect,
+  type TimeframeOption,
+} from "@/components/workspace/common/TimeframeSelect";
 
 export type MachineMetricView = "cycles" | "runtime" | "revenue";
 
@@ -28,16 +32,19 @@ export interface PerformanceChartProps {
   branches?: Array<Pick<WorkspaceBranch, "id" | "name">>;
   showMachineMetrics?: boolean;
   showBusinessInsights?: boolean;
+  machineMetricsOnly?: boolean;
+  showRevenue?: boolean;
   onFetchPeriod?: (
     branchId: string,
     period: OverviewAnalyticsPeriod
   ) => Promise<FetchOverviewAnalyticsResult>;
 }
 
-const PERIOD_OPTIONS: { key: OverviewAnalyticsPeriod; label: string }[] = [
-  { key: "day", label: "Today" },
-  { key: "week", label: "7 days" },
-  { key: "month", label: "30 days" },
+const PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<OverviewAnalyticsPeriod>> = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "7 days" },
+  { value: "month", label: "30 days" },
+  { value: "all", label: "All-Time" },
 ];
 
 const METRIC_OPTIONS: { key: MachineMetricView; label: string }[] = [
@@ -130,6 +137,8 @@ export function PerformanceChart({
   branches,
   showMachineMetrics = true,
   showBusinessInsights = false,
+  machineMetricsOnly = false,
+  showRevenue = true,
   onFetchPeriod,
 }: PerformanceChartProps) {
   const multiBranchMode = branches !== undefined;
@@ -557,6 +566,129 @@ export function PerformanceChart({
       ? `${Number(summary.avg_gas_ppm).toFixed(1)} ppm`
       : "—";
 
+  const visibleMetricOptions = showRevenue
+    ? METRIC_OPTIONS
+    : METRIC_OPTIONS.filter((opt) => opt.key !== "revenue");
+
+  if (machineMetricsOnly) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Machine metric chart"
+            className="flex flex-wrap gap-2"
+          >
+            {visibleMetricOptions.map((opt) => {
+              const active = metricView === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMetricView(opt.key)}
+                  className={
+                    active
+                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  }
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <TimeframeSelect
+            ariaLabel="Analytics timeframe"
+            value={period}
+            options={PERIOD_OPTIONS}
+            disabled={isPending}
+            onChange={handleSelectPeriod}
+          />
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-md border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+          <div className="h-64 w-full min-w-0 sm:h-72">
+            {activeData.machines.length === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No approved machines in this branch.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel={`Machine metrics bar chart showing ${metricView}`}
+                buildConfig={machineChartConfig}
+              />
+            )}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+            <table className="min-w-full divide-y divide-rule text-left text-sm">
+              <thead className="bg-surface/80">
+                <tr>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
+                    Machine
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Cycles
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Runtime (min)
+                  </th>
+                  {showRevenue && (
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                      Revenue (RM)
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-rule bg-surface">
+                {activeData.machines.length === 0 ? (
+                  <tr>
+                    <td colSpan={showRevenue ? 4 : 3} className="px-3.5 py-3 text-sm text-muted">
+                      No recorded machine activity for this timeframe.
+                    </td>
+                  </tr>
+                ) : (
+                  activeData.machines.map((machine) => (
+                    <tr
+                      key={`${machine.branch_id ?? ""}:${machine.source_id}`}
+                      className="hover:bg-raised/30"
+                    >
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
+                        {machine.label || machine.source_id}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                        {machine.completed_cycles}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                        {machine.running_minutes.toFixed(1)}
+                      </td>
+                      {showRevenue && (
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
+                          {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <section
       aria-labelledby="branch-analytics-heading"
@@ -595,31 +727,13 @@ export function PerformanceChart({
             </div>
           )}
 
-          <div
-            role="group"
-            aria-label="Analytics timeframe"
-            className="flex flex-wrap gap-2"
-          >
-            {PERIOD_OPTIONS.map((opt) => {
-              const active = period === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={isPending}
-                  onClick={() => handleSelectPeriod(opt.key)}
-                  className={
-                    active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  }
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <TimeframeSelect
+            ariaLabel="Analytics timeframe"
+            value={period}
+            options={PERIOD_OPTIONS}
+            disabled={isPending}
+            onChange={handleSelectPeriod}
+          />
         </div>
       </div>
 

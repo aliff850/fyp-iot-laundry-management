@@ -71,13 +71,12 @@ export function ActiveIncidentsBanner({
     <section
       className="w-full rounded-md border border-negative/40 bg-negative/10 p-4 sm:p-5"
       role="alert"
-      aria-label="Active branch incidents"
+      aria-label="Branch incidents"
     >
       <div className="flex items-center gap-2.5">
         <AlertTriangle className="size-5 shrink-0 text-negative" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-ink sm:text-base">
-          {effectiveTotal}{" "}
-          {effectiveTotal === 1 ? "Active Incident" : "Active Incidents"} Requiring Attention
+          Incidents ({effectiveTotal})
         </h2>
       </div>
 
@@ -154,7 +153,7 @@ export function ActiveIncidentsBanner({
           href={`/branches/${branchId}/incidents`}
           className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
         >
-          <span>View all active incidents</span>
+          <span>View all incidents</span>
           <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
         </Link>
       </div>

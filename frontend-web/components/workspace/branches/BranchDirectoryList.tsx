@@ -20,8 +20,8 @@ export function BranchDirectoryCard({
   onDelete,
   owner = false,
 }: BranchDirectoryCardProps) {
-  const washerCount = branch.washer_count ?? 0;
-  const dryerCount = branch.dryer_count ?? 0;
+  const washerCount = typeof branch.washer_count === "number" ? branch.washer_count : "—";
+  const dryerCount = typeof branch.dryer_count === "number" ? branch.dryer_count : "—";
 
   return (
     <article

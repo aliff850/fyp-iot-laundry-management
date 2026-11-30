@@ -93,7 +93,7 @@ export function BranchIncidentsClient({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-2xl font-semibold tracking-tight text-ink">
-          Active Incidents
+          Incidents
         </h2>
 
         <button
@@ -117,7 +117,7 @@ export function BranchIncidentsClient({
         <div className="flex flex-wrap gap-2" role="group" aria-label="Incident status filter">
           {(
             [
-              { id: "active", label: "Active & Unresolved" },
+              { id: "active", label: "Unresolved" },
               { id: "resolved", label: "Resolved History" },
               { id: "all", label: "All Incidents" },
             ] as const
@@ -170,7 +170,7 @@ export function BranchIncidentsClient({
             <div className="space-y-1">
               <h3 className="text-sm font-semibold text-ink sm:text-base">
                 {statusView === "active"
-                  ? "No active incidents"
+                  ? "No unresolved incidents"
                   : "No incidents found"}
               </h3>
               <p className="text-xs text-muted">

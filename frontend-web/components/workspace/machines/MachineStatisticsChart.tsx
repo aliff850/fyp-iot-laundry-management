@@ -4,6 +4,8 @@ import React, { useEffect, useRef } from "react";
 import Chart from "chart.js/auto";
 import type { ChartConfiguration } from "chart.js";
 
+Chart.defaults.font.family = '"Manrope", sans-serif';
+
 export type ChartTokenName =
   | "accent"
   | "positive"

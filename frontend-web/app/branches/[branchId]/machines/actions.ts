@@ -2,19 +2,27 @@
 
 import { revalidatePath } from "next/cache";
 import {
+  createBranchMaintenanceSchedule,
   createDeviceMaintenanceLog,
   createMachineMaintenanceLog,
+  deleteBranchMaintenanceSchedule,
+  deleteMachineImage,
   getBranchMaintenanceLogs,
+  getBranchMaintenanceSchedules,
   getRemoteMachines,
   getRemoteMachineStatistics,
   getRemoteMachineCommands,
   issueRemoteMachineCommand,
+  uploadMachineImage,
   type MaintenanceLogCreateInput,
   type MaintenanceLogItem,
   type MaintenanceLogsPage,
+  type MaintenanceScheduleItem,
+  type MaintenanceScheduleMachine,
   type RemoteMachine,
   type RemoteMachineCommand,
   type RemoteMachineCommandAction,
+  type RemoteMachineUsage,
   sendMachineCommand,
   updateMachineParameters,
   type MachineItem,
@@ -89,13 +97,65 @@ export async function submitMachineMaintenanceLog(
   return result;
 }
 
+export async function refreshMaintenanceSchedules(branchId: string) {
+  return getBranchMaintenanceSchedules(branchId);
+}
+
+export async function saveMaintenanceSchedule(
+  branchId: string,
+  payload: { start_date: string; interval_days: number; machine_source_ids: string[] },
+) {
+  const result = await createBranchMaintenanceSchedule(branchId, payload);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/machines`);
+  }
+  return result;
+}
+
+export async function removeMaintenanceSchedule(
+  branchId: string,
+  scheduleId: string,
+) {
+  const result = await deleteBranchMaintenanceSchedule(branchId, scheduleId);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/machines`);
+  }
+  return result;
+}
+
+export async function saveMachineImage(
+  branchId: string,
+  sourceId: string,
+  payload: { content_type: "image/png" | "image/jpeg" | "image/webp"; data_base64: string },
+) {
+  const result = await uploadMachineImage(branchId, sourceId, payload);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/machines`);
+  }
+  return result;
+}
+
+export async function removeMachineImage(
+  branchId: string,
+  sourceId: string,
+) {
+  const result = await deleteMachineImage(branchId, sourceId);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/machines`);
+  }
+  return result;
+}
+
 export type {
   MaintenanceLogCreateInput,
   MaintenanceLogItem,
   MaintenanceLogsPage,
+  MaintenanceScheduleItem,
+  MaintenanceScheduleMachine,
   RemoteMachine,
   RemoteMachineCommand,
   RemoteMachineCommandAction,
+  RemoteMachineUsage,
 };
 
 export type MachineActionResponse = {
