@@ -423,11 +423,14 @@ def _build_incident_events(
             row.get("edge_condition_state") == "active"
             and row.get("workflow_state") != "resolved"
         )
-        occurred_at = (
-            _utc_iso(_utc_dt(row.get("opened_at")))
-            or _utc_iso(_utc_dt(row.get("last_sample_at")))
-            or checked_at_iso
+        opened_dt = _utc_dt(row.get("opened_at"))
+        last_dt = _utc_dt(row.get("last_sample_at"))
+        effective_dt = (
+            max(opened_dt, last_dt)
+            if (is_active and opened_dt and last_dt)
+            else (last_dt if (is_active and last_dt) else (opened_dt or last_dt))
         )
+        occurred_at = _utc_iso(effective_dt) or checked_at_iso
 
         if domain == "machine":
             kind = "machine_fault"
@@ -819,7 +822,12 @@ def get_notifications(
             if (
                 inc_id
                 and inc_id in covered_incident_ids
-                and ev_kind not in ("machine_maintenance", "lpg_maintenance")
+                and ev_kind not in (
+                    "machine_maintenance",
+                    "lpg_maintenance",
+                    "lpg_gas_critical",
+                    "lpg_gas_warning",
+                )
             ):
                 continue
             if ev_kind == "machine_maintenance" and ev_key in covered_active_machine_maint:
