@@ -202,7 +202,7 @@ export function BusinessInsightsSections({
   return (
     <>
       {viewingAllBranches && (
-        <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+        <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h3 className="text-base font-bold text-ink">Branch comparison</h3>
 
@@ -221,8 +221,8 @@ export function BusinessInsightsSections({
                     onClick={() => setBranchMetric(opt.key)}
                     className={
                       active
-                        ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                        ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                        : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                     }
                   >
                     {opt.label}
@@ -234,7 +234,7 @@ export function BusinessInsightsSections({
 
           <div className="mt-4 h-56 w-full min-w-0 sm:h-64">
             {branchBreakdown.length === 0 ? (
-              <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
                 No branches recorded yet.
               </div>
             ) : (
@@ -245,7 +245,7 @@ export function BusinessInsightsSections({
             )}
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+          <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
             <table className="min-w-full divide-y divide-rule text-left text-sm">
               <thead className="bg-surface/80">
                 <tr>
@@ -303,7 +303,7 @@ export function BusinessInsightsSections({
       )}
 
       {/* Program Mix */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">Program mix</h3>
           <span className="text-xs font-medium text-faint">Completed cycles</span>
@@ -311,7 +311,7 @@ export function BusinessInsightsSections({
 
         <div className="mt-4 h-56 w-full min-w-0">
           {programBreakdown.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No completed program cycles in this timeframe.
             </div>
           ) : (
@@ -322,7 +322,7 @@ export function BusinessInsightsSections({
           )}
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
           <table className="min-w-full divide-y divide-rule text-left text-sm">
             <thead className="bg-surface/80">
               <tr>
@@ -377,7 +377,7 @@ export function BusinessInsightsSections({
       </div>
 
       {/* Peak Demand Hours */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">Peak demand hours</h3>
           <span className="text-xs font-medium text-muted">
@@ -387,7 +387,7 @@ export function BusinessInsightsSections({
 
         <div className="mt-4 h-56 w-full min-w-0">
           {!hasHourlyActivity ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No completed cycles recorded for this timeframe.
             </div>
           ) : (
@@ -400,7 +400,7 @@ export function BusinessInsightsSections({
       </div>
 
       {/* Cycle Reliability */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">Cycle reliability</h3>
           <span className="text-xs font-medium text-muted">{completionText}</span>
@@ -410,25 +410,25 @@ export function BusinessInsightsSections({
           aria-label="Cycle outcomes breakdown"
           className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4"
         >
-          <div className="min-w-0 rounded-md border border-rule bg-canvas p-3.5">
+          <div className="min-w-0 rounded-lg border border-rule bg-canvas p-3.5">
             <dt className="text-xs font-medium text-muted">Completed</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? cycleOutcomes.completed : "—"}
             </dd>
           </div>
-          <div className="min-w-0 rounded-md border border-rule bg-canvas p-3.5">
+          <div className="min-w-0 rounded-lg border border-rule bg-canvas p-3.5">
             <dt className="text-xs font-medium text-muted">Stopped</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? cycleOutcomes.stopped : "—"}
             </dd>
           </div>
-          <div className="min-w-0 rounded-md border border-rule bg-canvas p-3.5">
+          <div className="min-w-0 rounded-lg border border-rule bg-canvas p-3.5">
             <dt className="text-xs font-medium text-muted">Faulted</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? cycleOutcomes.faulted : "—"}
             </dd>
           </div>
-          <div className="min-w-0 rounded-md border border-rule bg-canvas p-3.5">
+          <div className="min-w-0 rounded-lg border border-rule bg-canvas p-3.5">
             <dt className="text-xs font-medium text-muted">Interrupted</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? cycleOutcomes.interrupted : "—"}

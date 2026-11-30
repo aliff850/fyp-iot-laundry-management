@@ -47,6 +47,7 @@ import {
   VENDOR_PARAMETER_REFERENCE,
   type VendorGroupKey,
 } from "@/components/workspace/machines/vendorParameters";
+import { Button, Select } from "@/components/ui";
 
 export interface MachineStatisticsSummary {
   completed_cycles: number;
@@ -819,12 +820,12 @@ export function MachineDetailModal({
       }}
       onClose={handleClose}
       aria-labelledby={`parameters-title-${machine.source_id}`}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-md border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
     >
       {/* 1. Modal Header */}
       <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
         <div className="flex min-w-0 items-center gap-3.5">
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-md border border-line bg-raised/60">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
             {isWasher ? (
               <WashingMachine className="size-6 text-muted" aria-hidden="true" />
             ) : (
@@ -849,20 +850,18 @@ export function MachineDetailModal({
           </div>
         </div>
 
-        <button
-          type="button"
+        <Button variant="subtle" size="icon"
           onClick={() => dialogRef.current?.close()}
           aria-label="Close modal"
-          className="flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
         >
           <X className="size-5" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
 
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-3 rounded-md border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
             <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
@@ -873,7 +872,7 @@ export function MachineDetailModal({
           </div>
           <Link
             href={`/branches/${branchId}/incidents`}
-            className="inline-flex min-h-11 min-w-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+            className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-control bg-navy px-3.5 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
           >
             <span>View Incidents</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
@@ -1030,9 +1029,8 @@ export function MachineDetailModal({
                     className="sr-only"
                     aria-label={`Upload image for ${machine.label}`}
                   />
-                  <div className="relative overflow-hidden rounded-md border border-line bg-raised/40">
-                    <button
-                      type="button"
+                  <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
+                    <Button variant="subtle" className="w-full"
                       disabled={imageBusy}
                       onClick={() => imageInputRef.current?.click()}
                       aria-label={
@@ -1040,7 +1038,6 @@ export function MachineDetailModal({
                           ? `Replace image for ${machine.label}`
                           : `Upload image for ${machine.label}`
                       }
-                      className="group relative flex h-48 w-full items-center justify-center overflow-hidden bg-raised/40 text-center transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60 sm:h-56"
                     >
                       {displayedImageUrl ? (
                         <>
@@ -1069,19 +1066,17 @@ export function MachineDetailModal({
                           </span>
                         </div>
                       )}
-                    </button>
+                    </Button>
 
                     {displayedImageUrl && (
-                      <button
-                        type="button"
+                      <Button variant="destructive-subtle" size="sm"
                         disabled={imageBusy}
                         onClick={handleRemoveMachineImage}
                         aria-label={`Remove image for ${machine.label}`}
-                        className="absolute right-2.5 top-2.5 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-control bg-surface/90 px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-negative/60 hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                       >
                         <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
                         <span>Remove</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1091,7 +1086,7 @@ export function MachineDetailModal({
             {effectiveStatus === "MAINTENANCE" && (
               <div
                 role="status"
-                className="flex flex-col gap-2 rounded-md border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex items-start gap-3">
                   <Wrench
@@ -1108,7 +1103,7 @@ export function MachineDetailModal({
                   </div>
                 </div>
                 {machine.data?.fault_code && (
-                  <span className="inline-flex shrink-0 self-start rounded border border-warning/50 bg-surface px-2.5 py-1 font-mono text-xs font-semibold text-warning">
+                  <span className="inline-flex shrink-0 self-start rounded-lg border border-warning/50 bg-surface px-2.5 py-1 font-mono text-xs font-semibold text-warning">
                     {machine.data.fault_code}
                   </span>
                 )}
@@ -1120,7 +1115,7 @@ export function MachineDetailModal({
                 Boolean(machine.diagnosis || machine.data?.fault_code))) && (
               <div
                 role="alert"
-                className="space-y-4 rounded-md border border-negative/40 bg-negative/10 p-4"
+                className="space-y-4 rounded-lg border border-negative/40 bg-negative/10 p-4"
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex items-start gap-3">
@@ -1130,7 +1125,7 @@ export function MachineDetailModal({
                     />
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center rounded border border-negative/50 bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-negative">
+                        <span className="inline-flex items-center rounded-lg border border-negative/50 bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-negative">
                           {machine.diagnosis?.fault_code ??
                             machine.data?.fault_code ??
                             "FAULT"}
@@ -1150,8 +1145,8 @@ export function MachineDetailModal({
                 </div>
 
                 {machine.diagnosis && (
-                  <div className="space-y-3 rounded-md border border-rule bg-surface p-3.5 text-xs">
-                    <div className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-ink">
+                  <div className="space-y-3 rounded-xl border border-rule bg-surface p-3.5 text-xs">
+                    <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-ink">
                       <span className="font-semibold text-warning">
                         Safety:{" "}
                       </span>
@@ -1189,7 +1184,7 @@ export function MachineDetailModal({
             )}
 
             {/* Hardware Registration & Freshness Metadata Grid */}
-            <div className="grid grid-cols-1 gap-4 rounded-md border border-line bg-raised/30 p-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 rounded-lg border border-line bg-raised/30 p-4 sm:grid-cols-3">
               <div className="min-w-0">
                 <span className="text-xs text-muted">Hardware Identity</span>
                 <p className="mt-1 break-all text-sm font-semibold text-ink">
@@ -1214,13 +1209,13 @@ export function MachineDetailModal({
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {isWasher && (
                 <>
-                  <div className="rounded-md border border-rule bg-raised/30 p-3.5">
+                  <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
                     <dt className="text-xs text-muted">Water level</dt>
                     <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
                       Unavailable
                     </dd>
                   </div>
-                  <div className="rounded-md border border-rule bg-raised/30 p-3.5">
+                  <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
                     <dt className="text-xs text-muted">Temperature</dt>
                     <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
                       Unavailable
@@ -1228,13 +1223,13 @@ export function MachineDetailModal({
                   </div>
                 </>
               )}
-              <div className="rounded-md border border-rule bg-raised/30 p-3.5">
+              <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
                 <dt className="text-xs text-muted">Spin speed</dt>
                 <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
                   Unavailable
                 </dd>
               </div>
-              <div className="rounded-md border border-rule bg-raised/30 p-3.5">
+              <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
                 <dt className="text-xs text-muted">Door Interlock</dt>
                 <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
                   Unavailable
@@ -1244,14 +1239,14 @@ export function MachineDetailModal({
 
             {/* Machine Testing */}
             {canTestMachine && (
-              <section className="space-y-4 rounded-md border border-line bg-surface p-4">
+              <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
                 <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
                   Machine Testing
                 </h3>
 
                 {/* Live State & Countdown Summary inside Machine Testing */}
                 <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className={`min-w-0 rounded-md border p-3.5 ${statusTheme.cardClass}`}>
+                  <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
                     <dt className="text-xs font-medium text-muted">Machine status</dt>
                     <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
                       <span
@@ -1261,7 +1256,7 @@ export function MachineDetailModal({
                       <span>{badge.label}</span>
                     </dd>
                   </div>
-                  <div className={`min-w-0 rounded-md border p-3.5 ${estimateTheme.cardClass}`}>
+                  <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
                     <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
                     <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
                       <MachineCountdownTimer
@@ -1276,7 +1271,7 @@ export function MachineDetailModal({
 
                 <label className="flex w-full max-w-sm flex-col gap-2 text-sm font-medium text-ink">
                   Program for START
-                  <select
+                  <Select
                     value={selectedStartProgram}
                     disabled={
                       !testEnabled ||
@@ -1285,7 +1280,7 @@ export function MachineDetailModal({
                       availablePrograms.length === 0
                     }
                     onChange={(e) => setSelectedStartProgram(e.target.value)}
-                    className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
+                    className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
                   >
                     <option value="">
                       {availablePrograms.length
@@ -1297,7 +1292,7 @@ export function MachineDetailModal({
                         {programDisplayName(id, prog)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
 
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -1319,10 +1314,10 @@ export function MachineDetailModal({
 
                     const btnStyle =
                       action === "start" || action === "resume"
-                        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
+                        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
                         : action === "stop"
-                          ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
-                          : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
+                          ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
+                          : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
 
                     return (
                       <button
@@ -1347,16 +1342,14 @@ export function MachineDetailModal({
               </section>
             )}
 
-            <section className="space-y-3 rounded-md border border-line bg-surface p-4">
+            <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <h3 className="text-base font-semibold tracking-tight text-ink">
                   Maintenance &amp; Service
                 </h3>
                 {onOpenServiceModal && (
-                  <button
-                    type="button"
+                  <Button variant="secondary" size="sm" fullWidthOnMobile
                     onClick={() => onOpenServiceModal(machine)}
-                    className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors hover:border-muted hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
                   >
                     <Wrench className="size-4 shrink-0" aria-hidden="true" />
                     <span>
@@ -1364,7 +1357,7 @@ export function MachineDetailModal({
                         ? "Continue Maintenance Log"
                         : "Maintenance & Service"}
                     </span>
-                  </button>
+                  </Button>
                 )}
               </div>
 
@@ -1375,7 +1368,7 @@ export function MachineDetailModal({
                   ) ?? null;
                 if (!nextSchedule) {
                   return (
-                    <p className="rounded-md border border-rule bg-raised/30 px-3.5 py-2.5 text-xs text-muted">
+                    <p className="rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-xs text-muted">
                       No upcoming maintenance scheduled.
                     </p>
                   );
@@ -1384,7 +1377,7 @@ export function MachineDetailModal({
                   nextSchedule.next_due_date || nextSchedule.scheduled_date;
                 const isDueToday = dueDate === getTodayMytIsoDate();
                 return (
-                  <div className="flex flex-col gap-2.5 rounded-md border border-rule bg-raised/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-2.5 rounded-lg border border-rule bg-raised/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex min-w-0 items-start gap-2.5">
                       <CalendarClock
                         className="mt-0.5 size-4 shrink-0 text-accent"
@@ -1404,7 +1397,7 @@ export function MachineDetailModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-md border border-control bg-navy px-2.5 py-1 text-xs font-medium text-ink">
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2.5 py-1 text-xs font-medium text-ink">
                         <Repeat
                           className="size-3 shrink-0 text-accent"
                           aria-hidden="true"
@@ -1412,7 +1405,7 @@ export function MachineDetailModal({
                         <span>{nextSchedule.interval_label}</span>
                       </span>
                       <span
-                        className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium ${
+                        className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${
                           isDueToday
                             ? "border-warning/60 bg-warning/15 text-warning"
                             : "border-control bg-navy text-ink"
@@ -1427,26 +1420,26 @@ export function MachineDetailModal({
             </section>
 
             {/* Recent commands (inside Tab 1 matching Pi 5) */}
-            <section className="space-y-4 rounded-md border border-line bg-surface p-4">
+            <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
               <h3 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
                 Recent commands
               </h3>
 
               <label className="flex w-full flex-col gap-2 text-sm font-medium text-ink sm:max-w-xs">
                 Timeframe
-                <select
+                <Select
                   value={historyPeriod}
                   onChange={(e) => {
                     setHistoryPeriod(e.target.value as HistoryPeriod);
                     setHistoryPage(1);
                   }}
-                  className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <option value="today">Today</option>
                   <option value="week">Past 7 days</option>
                   <option value="month">Past 30 days</option>
                   <option value="all">All time</option>
-                </select>
+                </Select>
               </label>
 
               <ul aria-live="polite" className="space-y-2">
@@ -1464,7 +1457,7 @@ export function MachineDetailModal({
                   pagedCommands.map((cmd) => (
                     <li
                       key={cmd.command_id}
-                      className="min-w-0 rounded-md border border-line bg-raised/40 p-3"
+                      className="min-w-0 rounded-lg border border-line bg-raised/40 p-3"
                     >
                       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div className="min-w-0">
@@ -1499,24 +1492,20 @@ export function MachineDetailModal({
                   Page {clampedPage} of {totalPages}
                 </p>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
+                  <Button variant="subtle"
                     disabled={clampedPage <= 1}
                     onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                    className="min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
                   >
                     Previous
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="subtle"
                     disabled={clampedPage >= totalPages}
                     onClick={() =>
                       setHistoryPage((p) => Math.min(totalPages, p + 1))
                     }
-                    className="min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
                   >
                     Next
-                  </button>
+                  </Button>
                 </div>
               </div>
             </section>
@@ -1527,18 +1516,18 @@ export function MachineDetailModal({
         {tab === "statistics" && role !== "machine_maintenance" && (
           <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row">
-              <select
+              <Select
                 aria-label="Chart metric"
                 value={statsMetric}
                 onChange={(e) => setStatsMetric(e.target.value as StatsMetric)}
-                className="min-h-11 w-full rounded-md border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+                className="min-h-11 w-full rounded-xl border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
               >
                 <option value="cycles">Completed cycles</option>
                 <option value="running">Running minutes</option>
                 <option value="revenue">Estimated revenue</option>
-              </select>
+              </Select>
 
-              <select
+              <Select
                 aria-label="Chart period"
                 value={statsPeriod}
                 onChange={(e) => {
@@ -1546,12 +1535,12 @@ export function MachineDetailModal({
                   setStatsPeriod(next);
                   loadStatistics(next);
                 }}
-                className="min-h-11 w-full rounded-md border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
+                className="min-h-11 w-full rounded-xl border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
               >
                 <option value="day">Today</option>
                 <option value="week">Past 7 days</option>
                 <option value="month">Past 30 days</option>
-              </select>
+              </Select>
             </div>
 
             <div aria-live="polite" className="space-y-4">
@@ -1560,7 +1549,7 @@ export function MachineDetailModal({
               )}
 
               {statsState === "unavailable" && (
-                <p className="rounded-md border border-warning bg-raised p-4 text-sm text-warning">
+                <p className="rounded-lg border border-warning bg-raised p-4 text-sm text-warning">
                   Recorded statistics unavailable
                 </p>
               )}
@@ -1568,13 +1557,13 @@ export function MachineDetailModal({
               {statsState === "ready" && statsData && (
                 <>
                   <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div className="rounded-md border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-rule bg-raised p-4">
                       <dt className="text-xs text-muted">Completed cycles</dt>
                       <dd className="mt-2 text-2xl font-semibold tabular-nums text-ink">
                         {statsData.summary.completed_cycles}
                       </dd>
                     </div>
-                    <div className="rounded-md border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-rule bg-raised p-4">
                       <dt className="text-xs text-muted">
                         Actual running minutes
                       </dt>
@@ -1582,7 +1571,7 @@ export function MachineDetailModal({
                         {(statsData.summary.running_seconds / 60).toFixed(1)}
                       </dd>
                     </div>
-                    <div className="rounded-md border border-rule bg-raised p-4">
+                    <div className="rounded-lg border border-rule bg-raised p-4">
                       <dt className="text-xs text-muted">Estimated revenue</dt>
                       <dd className="mt-2 text-2xl font-semibold tabular-nums text-ink">
                         RM {Number(statsData.summary.estimated_revenue_myr).toFixed(2)}
@@ -1591,7 +1580,7 @@ export function MachineDetailModal({
                   </dl>
 
                   {!statsChartData ? (
-                    <p className="rounded-md border border-rule bg-raised p-4 text-sm text-muted">
+                    <p className="rounded-lg border border-rule bg-raised p-4 text-sm text-muted">
                       No recorded cycles in this period
                     </p>
                   ) : (
@@ -1606,7 +1595,7 @@ export function MachineDetailModal({
                         datasets={statsChartData.datasets}
                       />
 
-                      <div className="overflow-x-auto rounded-md border border-rule">
+                      <div className="overflow-x-auto rounded-xl border border-rule">
                         <table className="w-full min-w-96 text-sm">
                           <thead className="bg-navy text-muted">
                             <tr>
@@ -1682,8 +1671,7 @@ export function MachineDetailModal({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h3 className="text-base font-semibold text-ink">Saved programs</h3>
               {isOperator && (
-                <button
-                  type="button"
+                <Button variant="primary"
                   disabled={
                     !enabled ||
                     !isFresh ||
@@ -1691,10 +1679,9 @@ export function MachineDetailModal({
                     availablePrograms.length >= 6
                   }
                   onClick={() => openProgramForm(null)}
-                  className="min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-semibold text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:bg-raised disabled:text-muted"
                 >
                   Add program
-                </button>
+                </Button>
               )}
             </div>
 
@@ -1707,7 +1694,7 @@ export function MachineDetailModal({
                 {availablePrograms.map(([id, saved]) => (
                   <li
                     key={id}
-                    className="rounded-md border border-rule bg-raised p-4 text-sm text-ink"
+                    className="rounded-lg border border-rule bg-raised p-4 text-sm text-ink"
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <h4 className="text-base font-semibold text-ink">
@@ -1715,29 +1702,25 @@ export function MachineDetailModal({
                       </h4>
                       {isOperator && (
                         <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
+                          <Button variant="primary"
                             disabled={
                               !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                             }
                             onClick={() => openProgramForm(id)}
-                            className="min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-semibold text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:bg-raised disabled:text-muted"
                           >
                             Edit
-                          </button>
+                          </Button>
                           {/^p_[a-f0-9]{12}$/.test(id) && (
-                            <button
-                              type="button"
+                            <Button variant="destructive-subtle"
                               disabled={
                                 !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                               }
                               onClick={() =>
                                 void handleDeleteProgram(id, programDisplayName(id, saved))
                               }
-                              className="min-h-11 min-w-11 rounded-md border border-negative/40 bg-negative/10 px-4 text-sm font-semibold text-negative hover:bg-negative/20 focus-visible:outline-2 focus-visible:outline-accent disabled:border-line disabled:bg-raised disabled:text-muted"
                             >
                               Delete
-                            </button>
+                            </Button>
                           )}
                         </div>
                       )}
@@ -1786,8 +1769,8 @@ export function MachineDetailModal({
                     onClick={() => setActiveParamGroup(gKey)}
                     className={
                       active
-                        ? "min-h-11 rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 rounded-md bg-raised/40 px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                        ? "min-h-11 rounded-lg border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                        : "min-h-11 rounded-lg bg-raised/40 px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                     }
                   >
                     {gLabel}
@@ -1797,7 +1780,7 @@ export function MachineDetailModal({
             </div>
 
             {/* Active Vendor Group Pane */}
-            <div className="space-y-4 rounded-md border border-line bg-surface p-5">
+            <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
               <div className="border-b border-rule pb-3">
                 <h3 className="text-xs font-semibold text-ink">
                   {VENDOR_GROUP_SPECS[activeParamGroup].title}
@@ -1808,7 +1791,7 @@ export function MachineDetailModal({
                   ([dtLabel, ddVal, isDisabled]) => (
                     <div
                       key={dtLabel}
-                      className="rounded border border-rule bg-raised/30 p-3"
+                      className="rounded-lg border border-rule bg-raised/30 p-3"
                     >
                       <dt className="text-xs text-muted">{dtLabel}</dt>
                       <dd
@@ -1839,7 +1822,7 @@ export function MachineDetailModal({
                   ([group, fieldsList]) => (
                     <section
                       key={group}
-                      className="min-w-0 rounded-md border border-rule bg-raised p-3"
+                      className="min-w-0 rounded-lg border border-rule bg-raised p-3"
                     >
                       <h4 className="text-xs font-semibold text-ink">
                         {group}
@@ -1887,9 +1870,9 @@ export function MachineDetailModal({
           }}
           className="fixed inset-0 z-20 flex items-center justify-center bg-canvas/85 p-4"
         >
-          <div className="w-full max-w-md space-y-4 rounded-md border border-warning/40 bg-surface p-5 text-ink shadow-2xl">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-warning/40 bg-surface p-5 text-ink shadow-2xl">
             <div className="flex items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-warning/40 bg-warning/10">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/10">
                 <AlertTriangle className="size-5 text-warning" aria-hidden="true" />
               </div>
               <div className="min-w-0 space-y-1.5">
@@ -1912,24 +1895,20 @@ export function MachineDetailModal({
             </div>
 
             <div className="flex flex-col-reverse gap-2.5 border-t border-rule pt-4 sm:flex-row sm:justify-end">
-              <button
-                type="button"
+              <Button variant="subtle" size="sm" fullWidthOnMobile
                 onClick={() => setConfirmStartOpen(false)}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-control bg-raised px-4 py-2 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="subtle" size="sm" fullWidthOnMobile
                 disabled={!canControl || !selectedStartProgram}
                 onClick={() => {
                   setConfirmStartOpen(false);
                   executeCommand("start", { program_id: selectedStartProgram });
                 }}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto"
               >
                 Confirm &amp; Start
-              </button>
+              </Button>
             </div>
           </div>
         </div>

@@ -1,35 +1,35 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&family=Michroma&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #171719;
-  --color-surface: #131217;
-  --color-raised: #212023;
-  --color-navy: #14243a;
-  --color-navy-hover: #1b304b;
-  --color-navy-selected: #223d5b;
-  --color-ink: #f2f2f3;
-  --color-muted: #b4b4ba;
-  --color-faint: #94949d;
-  --color-line: #2c2b30;
-  --color-rule: #242328;
-  --color-control: #8c8a93;
-  --color-accent: #ef6268;
-  --color-positive: #79c5a6;
-  --color-idle: #5fa8f5;
-  --color-warning: #dfb463;
-  --color-negative: #ef8798;
+  --color-canvas: #121318;
+  --color-surface: #181a20;
+  --color-raised: #22252e;
+  --color-navy: #aa2a46;
+  --color-navy-hover: #bf3452;
+  --color-navy-selected: #8c2038;
+  --color-ink: #ffffff;
+  --color-muted: #ffffff;
+  --color-faint: #ffffff;
+  --color-line: #2a2e39;
+  --color-rule: #222630;
+  --color-control: #8b90a0;
+  --color-accent: #d62d4c;
+  --color-accent-hover: #e24663;
+  --color-positive: #68c9a3;
+  --color-idle: #9ea7b8;
+  --color-warning: #e2b763;
+  --color-negative: #ff8a80;
   --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
+  --font-display: "Michroma", var(--font-sans);
   --font-mono: var(--font-sans);
   --font-serif: var(--font-sans);
+}
 
-  /* Compatibility aliases for prototype components awaiting their own phase. */
-  --color-msu: var(--color-navy);
-  --color-msu-dark: var(--color-navy-hover);
-  --color-msu-light: var(--color-raised);
-  --color-msu-border: var(--color-control);
-  --color-msu-gold: var(--color-accent);
+::selection {
+  background-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  color: var(--color-ink);
 }
 
 body {
@@ -37,6 +37,7 @@ body {
   font-optical-sizing: auto;
   font-weight: 400;
   font-style: normal;
+  caret-color: var(--color-accent);
 }
 
 code,
@@ -48,17 +49,4 @@ select,
 textarea,
 button {
   font-family: var(--font-sans);
-}
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-[role="heading"] {
-  font-family: var(--font-sans);
-  font-optical-sizing: auto;
-  font-weight: 800 !important;
-  font-style: normal;
 }

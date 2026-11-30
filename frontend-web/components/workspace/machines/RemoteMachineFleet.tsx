@@ -19,6 +19,7 @@ import { MachineMetricsSection } from "@/components/workspace/machines/MachineMe
 import { MaintenanceScheduleModal } from "@/components/workspace/machines/MaintenanceScheduleModal";
 import { ScheduleMaintenanceModal } from "@/components/workspace/machines/ScheduleMaintenanceModal";
 import { ServiceAndIncidentModal } from "@/components/workspace/common/ServiceAndIncidentModal";
+import { Button } from "@/components/ui";
 
 export interface RemoteMachineFleetProps {
   branchId: string;
@@ -173,27 +174,27 @@ export function RemoteMachineFleet({
       {serviceError && (
         <p
           role="alert"
-          className="rounded-md border border-warning bg-raised px-5 py-4 text-sm text-ink"
+          className="rounded-lg border border-warning bg-raised px-5 py-4 text-sm text-ink"
         >
           {serviceError} Last received machine data is shown; controls are disabled.
         </p>
       )}
 
       {!branchOpen && (
-        <p className="rounded-md border border-rule bg-surface px-5 py-4 text-sm text-muted">
+        <p className="rounded-xl border border-rule bg-surface px-5 py-4 text-sm text-muted">
           This branch is closed. Machine controls are unavailable.
         </p>
       )}
 
       {machines.length === 0 && !serviceError ? (
-        <p className="rounded-md border border-rule bg-surface px-5 py-4 text-sm text-muted">
+        <p className="rounded-xl border border-rule bg-surface px-5 py-4 text-sm text-muted">
           No approved machines are registered for this branch.
         </p>
       ) : (
         <section className="space-y-6">
           {/* Overview & Quick Filters Bar matching Pi 5 renderMachines */}
           <div className="space-y-4">
-            <div className="space-y-4 rounded-md border border-line bg-surface p-3.5 sm:p-4 md:p-5">
+            <div className="space-y-4 rounded-xl border border-line bg-surface p-3.5 sm:p-4 md:p-5">
               {/* Equipment Category Tabs */}
               <div
                 role="group"
@@ -209,7 +210,7 @@ export function RemoteMachineFleet({
                   type="button"
                   aria-pressed={typeFilter === "all"}
                   onClick={() => setTypeFilter("all")}
-                  className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:col-auto sm:gap-2 sm:px-3.5 sm:text-sm ${
+                  className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:col-auto sm:gap-2 sm:px-3.5 sm:text-sm ${
                     typeFilter === "all"
                       ? "border border-ink bg-ink font-semibold text-surface"
                       : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
@@ -222,7 +223,7 @@ export function RemoteMachineFleet({
                   type="button"
                   aria-pressed={typeFilter === "washer"}
                   onClick={() => setTypeFilter("washer")}
-                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
+                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
                     typeFilter === "washer"
                       ? "border border-ink bg-ink font-semibold text-surface"
                       : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
@@ -236,7 +237,7 @@ export function RemoteMachineFleet({
                   type="button"
                   aria-pressed={typeFilter === "dryer"}
                   onClick={() => setTypeFilter("dryer")}
-                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
+                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
                     typeFilter === "dryer"
                       ? "border border-ink bg-ink font-semibold text-surface"
                       : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
@@ -276,7 +277,7 @@ export function RemoteMachineFleet({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setStatusFilter(key)}
-                        className={`inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-3 sm:text-sm ${
+                        className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-3 sm:text-sm ${
                           active
                             ? "border border-control bg-navy-selected font-semibold text-ink"
                             : "border border-line bg-raised/40 font-medium text-muted hover:border-control hover:bg-raised hover:text-ink"
@@ -312,7 +313,7 @@ export function RemoteMachineFleet({
               ))}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center rounded-md border border-line bg-surface p-12 text-center">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-12 text-center">
               <WashingMachine className="size-10 text-faint" aria-hidden="true" />
               <h3 className="mt-3 text-sm font-semibold text-ink">
                 No Machines Match Filter
@@ -320,16 +321,14 @@ export function RemoteMachineFleet({
               <p className="mt-1 max-w-sm text-xs text-muted">
                 No equipment on this branch satisfies the selected category or status criteria.
               </p>
-              <button
-                type="button"
+              <Button variant="secondary" className="mt-4"
                 onClick={() => {
                   setTypeFilter("all");
                   setStatusFilter("all");
                 }}
-                className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-sm font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Reset Filters
-              </button>
+              </Button>
             </div>
           )}
 

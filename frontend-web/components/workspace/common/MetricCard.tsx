@@ -110,7 +110,7 @@ export function MetricCard({
     </>
   );
 
-  const baseClasses = `min-w-0 min-h-11 flex flex-col justify-between rounded-md border border-line ${bgClass} transition-colors ${paddingClass} ${className}`.trim();
+  const baseClasses = `min-w-0 min-h-11 flex flex-col justify-between rounded-xl border border-line ${bgClass} transition-colors ${paddingClass} ${className}`.trim();
 
   if (href) {
     return (

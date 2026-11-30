@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useId, useRef, useState, useTransition }
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
+import { Button } from "@/components/ui";
 
 export interface SelectionOption {
   value: string;
@@ -263,8 +264,8 @@ export function PersonnelSelectionDropdown({
       }
       className={
         mounted
-          ? "rounded-md border border-line bg-surface p-2 shadow-2xl focus:outline-none"
-          : "absolute left-0 top-full z-50 mt-1.5 w-64 rounded-md border border-line bg-surface p-2 shadow-xl focus:outline-none"
+          ? "rounded-xl border border-line bg-surface p-2 shadow-2xl focus:outline-none"
+          : "absolute left-0 top-full z-50 mt-1.5 w-64 rounded-xl border border-line bg-surface p-2 shadow-xl focus:outline-none"
       }
     >
       {/* Options List */}
@@ -277,14 +278,12 @@ export function PersonnelSelectionDropdown({
           options.map(opt => {
             const isChecked = selectedSet.has(normalize(opt.value));
             return (
-              <button
+              <Button variant="subtle" size="sm" className="w-full"
                 key={opt.value}
-                type="button"
                 onClick={() => handleSelectOption(opt.value)}
                 disabled={opt.disabled || isPending}
                 role={mode === "radio" ? "radio" : "checkbox"}
                 aria-checked={isChecked}
-                className="flex w-full items-start gap-2.5 rounded px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-raised/80 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {/* Visual Indicator: Radio Circle or Checkbox Square */}
                 <div className="mt-0.5 shrink-0">
@@ -302,7 +301,7 @@ export function PersonnelSelectionDropdown({
                     </div>
                   ) : (
                     <div
-                      className={`size-3.5 rounded border flex items-center justify-center transition-colors ${
+                      className={`size-3.5 rounded-lg border flex items-center justify-center transition-colors ${
                         isChecked
                           ? "border-accent bg-accent text-surface"
                           : "border-control/60 bg-canvas"
@@ -325,12 +324,12 @@ export function PersonnelSelectionDropdown({
                     {opt.label}
                   </span>
                   {opt.description && (
-                    <span className="mt-0.5 text-[11px] leading-tight text-faint">
+                    <span className="mt-0.5 text-xs leading-tight text-faint">
                       {opt.description}
                     </span>
                   )}
                 </div>
-              </button>
+              </Button>
             );
           })
         )}
@@ -338,22 +337,20 @@ export function PersonnelSelectionDropdown({
 
       {/* Action Footer */}
       <div className="mt-2.5 flex items-center justify-between border-t border-rule pt-2">
-        <button
-          type="button"
+        <Button variant="secondary" size="sm"
           onClick={() => {
             setIsOpen(false);
             setSelected(currentValues);
           }}
-          className="inline-flex min-h-7 items-center rounded border border-line bg-navy px-2 py-0.5 text-xs text-muted transition-colors hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
         >
           Cancel
-        </button>
+        </Button>
 
         <button
           type="button"
           onClick={handleSave}
           disabled={isPending || !hasChanged}
-          className={`inline-flex min-h-7 items-center rounded border px-3 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
+          className={`inline-flex min-h-7 items-center rounded-lg border px-3 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
             hasChanged && !isPending
               ? "border-ink bg-ink text-surface hover:border-muted hover:bg-muted"
               : "border-control/30 bg-raised text-muted cursor-not-allowed opacity-50"
@@ -376,7 +373,7 @@ export function PersonnelSelectionDropdown({
         aria-expanded={isOpen}
         aria-controls={popoverId}
         aria-label={ariaLabel}
-        className={`inline-flex min-h-8 items-center justify-between gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
+        className={`inline-flex min-h-8 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
           isOpen
             ? "border-accent bg-navy text-ink"
             : "border-control/40 bg-surface text-ink hover:border-control hover:bg-raised"

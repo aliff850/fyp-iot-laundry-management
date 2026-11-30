@@ -17,6 +17,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui";
 
 export type NavIconName =
   | "overview"
@@ -122,7 +123,7 @@ export function WorkspaceVerticalNav({
   return (
     <nav
       aria-label={ariaLabel}
-      className={`flex flex-col rounded-md border border-line bg-surface p-2.5 transition-all duration-200 md:sticky md:top-6 shrink-0 ${
+      className={`flex flex-col rounded-xl border border-line bg-surface p-2.5 transition-all duration-200 md:sticky md:top-6 shrink-0 ${
         isCollapsed ? "w-full md:w-16" : "w-full md:w-56"
       } ${className}`.trim()}
     >
@@ -142,13 +143,12 @@ export function WorkspaceVerticalNav({
 
         {/* Desktop title label when expanded (hidden on mobile and hidden when collapsed on desktop) */}
         {!isCollapsed && (
-          <span className="hidden md:inline text-xs font-semibold uppercase tracking-wider text-muted">
+          <span className="hidden md:inline text-xs font-semibold text-muted">
             Menu
           </span>
         )}
 
-        <button
-          type="button"
+        <Button variant="accent-subtle"
           onClick={toggleCollapse}
           aria-label={
             isMobileOpen
@@ -158,7 +158,6 @@ export function WorkspaceVerticalNav({
               : "Collapse navigation"
           }
           aria-expanded={isMobileOpen || !isCollapsed}
-          className="inline-flex size-8 items-center justify-center rounded-md border border-control bg-navy text-muted transition-colors hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
         >
           {isMobileOpen ? (
             <>
@@ -168,7 +167,7 @@ export function WorkspaceVerticalNav({
           ) : (
             <Menu className="size-4" aria-hidden="true" />
           )}
-        </button>
+        </Button>
       </div>
 
       {/* Navigation Items List */}
@@ -191,17 +190,20 @@ export function WorkspaceVerticalNav({
               title={isCollapsed ? item.label : undefined}
               aria-label={isCollapsed ? item.label : undefined}
               aria-current={isActive ? "page" : undefined}
-              className={`inline-flex min-h-10 items-center rounded-md border-l-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`inline-flex min-h-10 items-center rounded-lg border text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
                 isCollapsed
                   ? "justify-start gap-3 px-2.5 py-2 md:justify-center md:gap-0 md:px-2"
                   : "gap-3 px-2.5 py-2"
               } ${
                 isActive
-                  ? "border-accent bg-navy-selected font-semibold text-ink"
-                  : "border-transparent text-muted hover:border-line hover:bg-navy-hover hover:text-ink"
+                  ? "border-accent/45 bg-navy-selected font-semibold text-ink"
+                  : "border-transparent text-muted hover:border-line hover:bg-navy-hover/70 hover:text-ink"
               }`}
             >
-              <Icon className="size-4 shrink-0" aria-hidden="true" />
+              <Icon
+                className={`size-4 shrink-0 ${isActive ? "text-accent" : ""}`}
+                aria-hidden="true"
+              />
               {isCollapsed ? (
                 <span className="truncate md:sr-only">{item.label}</span>
               ) : (

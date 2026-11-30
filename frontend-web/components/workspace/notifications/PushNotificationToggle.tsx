@@ -15,6 +15,7 @@ import {
   urlBase64ToUint8Array,
   type PushCapabilityStatus,
 } from "@/components/workspace/notifications/pushClient";
+import { Button } from "@/components/ui";
 
 interface PushNotificationToggleProps {
   variant?: "inline" | "card";
@@ -235,12 +236,12 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-ink">Device push alerts</span>
-              <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}>
+              <span className={`rounded-lg border px-1.5 py-0.5 text-xs font-medium ${meta.badgeClass}`}>
                 {meta.label}
               </span>
             </div>
             {(feedback || !meta.canToggle) && (
-              <p className="mt-0.5 text-[11px] text-muted">{feedback ?? meta.detail}</p>
+              <p className="mt-0.5 text-xs text-muted">{feedback ?? meta.detail}</p>
             )}
           </div>
         </div>
@@ -248,23 +249,19 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
         {meta.canToggle && (
           <div className="shrink-0">
             {status === "enabled" ? (
-              <button
-                type="button"
+              <Button variant="subtle" size="sm" fullWidthOnMobile
                 disabled={busy}
                 onClick={handleDisable}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-raised/40 px-3 text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {busy ? "Disabling…" : "Disable push alerts"}
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button variant="primary" size="sm" fullWidthOnMobile
                 disabled={busy}
                 onClick={handleEnable}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-navy px-3 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {busy ? "Enabling…" : "Enable push alerts"}
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -275,7 +272,7 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
   return (
     <section
       aria-labelledby="push-alerts-heading"
-      className="rounded-md border border-rule bg-surface p-5 sm:p-6"
+      className="rounded-xl border border-rule bg-surface p-5 sm:p-6"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -284,7 +281,7 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           </h2>
           <p className="mt-1 text-xs text-muted">{meta.detail}</p>
         </div>
-        <span className={`self-start rounded border px-2.5 py-1 text-xs font-medium sm:self-center ${meta.badgeClass}`}>
+        <span className={`self-start rounded-lg border px-2.5 py-1 text-xs font-medium sm:self-center ${meta.badgeClass}`}>
           {meta.label}
         </span>
       </div>
@@ -297,30 +294,26 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
         {meta.canToggle && (
           <div className="shrink-0">
             {status === "enabled" ? (
-              <button
-                type="button"
+              <Button variant="subtle" size="sm" fullWidthOnMobile
                 disabled={busy}
                 onClick={handleDisable}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-raised/40 px-4 text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {busy ? "Disabling…" : "Disable on this device"}
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button variant="primary" size="sm" fullWidthOnMobile
                 disabled={busy}
                 onClick={handleEnable}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-navy px-4 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {busy ? "Enabling…" : "Enable on this device"}
-              </button>
+              </Button>
             )}
           </div>
         )}
       </div>
 
       {feedback && (
-        <p role="status" className="mt-3 rounded-md border border-negative/30 bg-negative/10 px-3 py-2 text-xs text-negative">
+        <p role="status" className="mt-3 rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-xs text-negative">
           {feedback}
         </p>
       )}

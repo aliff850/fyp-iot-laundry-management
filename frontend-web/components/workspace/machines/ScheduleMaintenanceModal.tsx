@@ -8,6 +8,7 @@ import {
   type RemoteMachine,
 } from "@/app/branches/[branchId]/machines/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
+import { Button, Input, Select } from "@/components/ui";
 
 export const MAINTENANCE_INTERVAL_OPTIONS: Array<{
   days: number;
@@ -174,7 +175,7 @@ export function ScheduleMaintenanceModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-md border border-control bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border border-control bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
     >
       <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -183,15 +184,13 @@ export function ScheduleMaintenanceModal({
             Schedule Maintenance
           </h2>
         </div>
-        <button
-          type="button"
+        <Button variant="subtle" size="icon"
           onClick={onClose}
           disabled={submitting}
           aria-label="Close schedule modal"
-          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-muted transition-colors hover:border-control hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
         >
           <X className="size-4" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto">
@@ -206,7 +205,7 @@ export function ScheduleMaintenanceModal({
               aria-expanded={dropdownOpen}
               aria-controls={dropdownListId}
               onClick={() => setDropdownOpen((prev) => !prev)}
-              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-control bg-raised px-3 py-2 text-left text-sm text-ink transition-colors hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-control bg-raised px-3 py-2 text-left text-sm text-ink transition-colors hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <span className="min-w-0 flex-1 break-words">{selectedSummary()}</span>
               <ChevronDown
@@ -222,23 +221,19 @@ export function ScheduleMaintenanceModal({
                 id={dropdownListId}
                 role="group"
                 aria-label="Select machines for maintenance"
-                className="mt-1.5 w-full rounded-md border border-control bg-raised p-2"
+                className="mt-1.5 w-full rounded-lg border border-control bg-raised p-2"
               >
                 <div className="mb-1.5 flex items-center justify-between border-b border-rule pb-1.5 text-xs">
-                  <button
-                    type="button"
+                  <Button variant="ghost"
                     onClick={selectAllMachines}
-                    className="min-h-11 px-2 font-medium text-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     Select all
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="ghost"
                     onClick={clearSelection}
-                    className="min-h-11 px-2 font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     Clear
-                  </button>
+                  </Button>
                 </div>
 
                 <div className="max-h-52 space-y-1 overflow-y-auto">
@@ -249,7 +244,7 @@ export function ScheduleMaintenanceModal({
                     return (
                       <label
                         key={machine.source_id}
-                        className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md border px-2.5 py-2 text-sm transition-colors ${
+                        className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm transition-colors ${
                           checked
                             ? "border-control bg-navy-selected text-ink"
                             : "border-transparent bg-surface/60 text-muted hover:bg-surface hover:text-ink"
@@ -287,14 +282,13 @@ export function ScheduleMaintenanceModal({
             >
               Starting date
             </label>
-            <input
+            <Input
               id={dateInputId}
               type="date"
               required
               min={todayIso}
               value={startDate}
               onChange={(event) => setStartDate(event.target.value)}
-              className="min-h-11 w-full rounded-md border border-control bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
           </div>
 
@@ -306,28 +300,28 @@ export function ScheduleMaintenanceModal({
             >
               Maintenance interval
             </label>
-            <select
+            <Select
               id={intervalSelectId}
               value={intervalDays}
               onChange={(event) => setIntervalDays(Number(event.target.value))}
-              className="min-h-11 w-full rounded-md border border-control bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="min-h-11 w-full rounded-lg border border-control bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               {MAINTENANCE_INTERVAL_OPTIONS.map((opt) => (
                 <option key={opt.days} value={opt.days}>
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {selectedIds.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 rounded-md border border-rule bg-raised/40 p-2.5">
+            <div className="flex flex-wrap gap-1.5 rounded-lg border border-rule bg-raised/40 p-2.5">
               {selectedIds.map((sourceId) => {
                 const match = machines.find((m) => m.source_id === sourceId);
                 return (
                   <span
                     key={sourceId}
-                    className="inline-flex items-center gap-1 rounded-md border border-control bg-navy px-2 py-1 text-xs text-ink"
+                    className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-1 text-xs text-ink"
                   >
                     <Check className="size-3 shrink-0 text-accent" aria-hidden="true" />
                     <span>{match ? match.label : sourceId}</span>
@@ -340,21 +334,18 @@ export function ScheduleMaintenanceModal({
         </div>
 
         <div className="flex flex-col-reverse gap-2 border-t border-rule px-5 py-4 sm:flex-row sm:justify-end">
-          <button
-            type="button"
+          <Button variant="subtle" fullWidthOnMobile
             onClick={onClose}
             disabled={submitting}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-line bg-raised px-4 py-2 text-sm font-medium text-muted transition-colors hover:border-control hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 sm:w-auto"
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button variant="primary" fullWidthOnMobile
             type="submit"
             disabled={submitting || selectedIds.length === 0 || !startDate}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-accent bg-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
             {submitting ? "Saving..." : "Save schedule"}
-          </button>
+          </Button>
         </div>
       </form>
     </dialog>

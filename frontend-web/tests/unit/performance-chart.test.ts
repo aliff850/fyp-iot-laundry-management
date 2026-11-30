@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import Chart from "chart.js/auto";
 import {
   PerformanceChart,
+  buildGasChartDatasets,
   formatIncidentDuration,
   selectRevenueSeriesValues,
 } from "@/components/workspace/branches/PerformanceChart";
@@ -72,10 +73,12 @@ function buildAnalytics(
       },
     ],
     gas_series: {
-      aggregation_mode: "multi_node_average",
+      aggregation_mode: "multi_node_separate",
       node_count: 2,
       nodes: [
         {
+          branch_id: BRANCH_ID,
+          branch_name: "MSU Shah Alam",
           source_id: "esp32-lpg-01",
           label: "Node 01",
           calibrated: true,
@@ -83,6 +86,8 @@ function buildAnalytics(
           sample_count: 10,
         },
         {
+          branch_id: "33333333-3333-3333-3333-333333333333",
+          branch_name: "Subang SS15",
           source_id: "esp32-lpg-02",
           label: "Node 02",
           calibrated: true,
@@ -93,6 +98,24 @@ function buildAnalytics(
       series: [
         { bucket: "2026-11-15T09:00", label: "09:00", avg_ppm: 18.4, contributing_nodes: 2 },
         { bucket: "2026-11-15T10:00", label: "10:00", avg_ppm: null, contributing_nodes: 0 },
+      ],
+      node_series: [
+        {
+          branch_id: BRANCH_ID,
+          branch_name: "MSU Shah Alam",
+          source_id: "esp32-lpg-01",
+          label: "Node 01",
+          calibrated: true,
+          values: [14.2, null],
+        },
+        {
+          branch_id: "33333333-3333-3333-3333-333333333333",
+          branch_name: "Subang SS15",
+          source_id: "esp32-lpg-02",
+          label: "Node 02",
+          calibrated: true,
+          values: [22.6, null],
+        },
       ],
     },
     complaints: {
@@ -133,8 +156,8 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     expect(text).toContain("90.0 min");
     expect(text).toContain("Est. revenue");
     expect(text).toContain("RM 37.50");
-    expect(text).toContain("Avg gas PPM");
-    expect(text).toContain("18.4 ppm");
+    expect(text).toContain("Peak node avg gas");
+    expect(text).toContain("22.6 ppm");
 
     expect(text).toContain("Machine metrics");
     expect(text).toContain("Running minutes");
@@ -142,7 +165,8 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     expect(text).toContain("Hourly estimated revenue");
     expect(text).toContain("Hourly MYT");
     expect(text).toContain("Average environmental gas");
-    expect(text).toContain("2 nodes averaged");
+    expect(text).toContain("2 nodes (separate lines)");
+    expect(text).not.toContain("2 nodes averaged");
     expect(text).toContain("Customer complaints");
     expect(text).toContain("Customer complaints integration is not yet connected.");
   });
@@ -491,5 +515,55 @@ describe("PerformanceChart (Pi-aligned Chart.js Branch Overview Analytics)", () 
     const emptyText = emptyHtml.replace(/<!--.*?-->/g, "");
     expect(emptyText).toContain("None recorded");
     expect(emptyText).toContain("No incidents recorded in this timeframe.");
+  });
+
+  it("buildGasChartDatasets renders separate per-node lines with distinct colors when 2+ nodes exist", () => {
+    const theme = {
+      positive: "#68c9a3",
+      accent: "#38bdf8",
+      warning: "#e2b763",
+      idle: "#89a8cf",
+      negative: "#f28c9d",
+      control: "#8b90a0",
+    };
+
+    const multiAnalytics = buildAnalytics();
+    const multiDatasets = buildGasChartDatasets(multiAnalytics.gas_series, true, theme);
+    expect(multiDatasets).toHaveLength(2);
+    expect(multiDatasets[0].label).toBe("Node 01 (MSU Shah Alam)");
+    expect(multiDatasets[0].data).toEqual([14.2, null]);
+    expect(multiDatasets[0].borderColor).toBe("#68c9a3");
+    expect(multiDatasets[0].fill).toBe(false);
+    expect(multiDatasets[1].label).toBe("Node 02 (Subang SS15)");
+    expect(multiDatasets[1].data).toEqual([22.6, null]);
+    expect(multiDatasets[1].borderColor).toBe("#38bdf8");
+    expect(multiDatasets[1].fill).toBe(false);
+
+    // Single node keeps translucent area fill and clean label
+    const singleDatasets = buildGasChartDatasets(
+      {
+        ...multiAnalytics.gas_series,
+        aggregation_mode: "single_node",
+        node_count: 1,
+        node_series: [multiAnalytics.gas_series.node_series![0]],
+      },
+      false,
+      theme,
+    );
+    expect(singleDatasets).toHaveLength(1);
+    expect(singleDatasets[0].label).toBe("Node 01");
+    expect(singleDatasets[0].fill).toBe(true);
+
+    // Legacy backend payload without node_series falls back safely
+    const fallbackDatasets = buildGasChartDatasets(
+      {
+        ...multiAnalytics.gas_series,
+        node_series: undefined,
+      },
+      true,
+      theme,
+    );
+    expect(fallbackDatasets).toHaveLength(1);
+    expect(fallbackDatasets[0].data).toEqual([18.4, null]);
   });
 });

@@ -23,7 +23,7 @@ export function PersonnelDirectoryTable({
 }: PersonnelDirectoryTableProps) {
   if (personnel.length === 0) {
     return (
-      <div className="mt-4 rounded-md border border-rule bg-raised/20 p-6 text-center">
+      <div className="mt-4 rounded-lg border border-rule bg-raised/20 p-6 text-center">
         <p className="text-xs text-muted">
           {variant === "branch"
             ? "No personnel are currently assigned to this branch."
@@ -39,7 +39,7 @@ export function PersonnelDirectoryTable({
     : null;
 
   return (
-    <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+    <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
       <table className="w-full min-w-160 border-collapse text-left font-sans text-sm">
         <thead>
           <tr className="border-b border-rule bg-raised/30 text-xs font-normal text-muted">

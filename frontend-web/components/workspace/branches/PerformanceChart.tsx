@@ -22,6 +22,7 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
+import { Select } from "@/components/ui";
 
 export type MachineMetricView = "cycles" | "runtime" | "revenue";
 
@@ -105,6 +106,7 @@ function emptyFallbackAnalytics(branchId: string, period: OverviewAnalyticsPerio
       node_count: 0,
       nodes: [],
       series: [],
+      node_series: [],
     },
     complaints: {
       implemented: false,
@@ -128,6 +130,63 @@ export function selectRevenueSeriesValues(analytics: Pick<BranchOverviewAnalytic
     datasetLabel: isHourly ? "Hourly revenue (RM)" : "Daily revenue (RM)",
     values: analytics.revenue_series.map((pt) => Number(pt.period_revenue_myr || 0)),
   };
+}
+
+export function buildGasChartDatasets(
+  gasSeries: BranchOverviewAnalytics["gas_series"],
+  viewingAllBranches: boolean,
+  theme: Pick<
+    ResolvedTheme,
+    "positive" | "accent" | "warning" | "idle" | "negative" | "control"
+  >,
+) {
+  const pointRadius = gasSeries.series.length > 24 ? 2 : 3;
+  const nodeSeries = (gasSeries.node_series ?? []).filter((n) => n.calibrated);
+  const lineColors = [
+    theme.positive,
+    theme.accent,
+    theme.warning,
+    theme.idle,
+    theme.negative,
+    theme.control,
+  ];
+
+  if (nodeSeries.length > 0) {
+    const isSingle = nodeSeries.length === 1;
+    return nodeSeries.map((node, idx) => {
+      const color = lineColors[idx % lineColors.length];
+      const baseLabel = node.label || node.source_id;
+      const label =
+        viewingAllBranches && node.branch_name
+          ? `${baseLabel} (${node.branch_name})`
+          : baseLabel;
+      return {
+        label,
+        data: node.values,
+        borderColor: color,
+        backgroundColor: isSingle ? withHexAlpha(color, "22") : color,
+        fill: isSingle,
+        spanGaps: false,
+        tension: 0.2,
+        pointRadius,
+        pointHoverRadius: 5,
+      };
+    });
+  }
+
+  return [
+    {
+      label: "Average gas (PPM)",
+      data: gasSeries.series.map((pt) => pt.avg_ppm),
+      borderColor: theme.positive,
+      backgroundColor: withHexAlpha(theme.positive, "22"),
+      fill: true,
+      spanGaps: false,
+      tension: 0.2,
+      pointRadius,
+      pointHoverRadius: 5,
+    },
+  ];
 }
 
 export function PerformanceChart({
@@ -198,7 +257,11 @@ export function PerformanceChart({
         ? `${calNode.label} (${calNode.branch_name})`
         : calNode.label;
     }
-    return `${gas.node_count} nodes averaged`;
+    const count =
+      gas.node_series && gas.node_series.length > 0
+        ? gas.node_series.length
+        : gas.node_count;
+    return `${count} nodes (separate lines)`;
   }, [activeData, viewingAllBranches]);
 
   const machineChartConfig = useMemo(() => {
@@ -403,30 +466,30 @@ export function PerformanceChart({
   const gasChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration => {
       const series = activeData.gas_series.series;
+      const datasets = buildGasChartDatasets(
+        activeData.gas_series,
+        viewingAllBranches,
+        theme,
+      );
       return {
         type: "line",
         data: {
           labels: series.map((pt) => pt.label),
-          datasets: [
-            {
-              label: "Average gas (PPM)",
-              data: series.map((pt) => pt.avg_ppm),
-              borderColor: theme.positive,
-              backgroundColor: withHexAlpha(theme.positive, "22"),
-              fill: true,
-              spanGaps: false,
-              tension: 0.2,
-              pointRadius: series.length > 24 ? 2 : 3,
-              pointHoverRadius: 5,
-            },
-          ],
+          datasets,
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           animation: theme.reducedMotion ? false : undefined,
           plugins: {
-            legend: { display: false },
+            legend: {
+              display: datasets.length > 1,
+              labels: {
+                color: theme.muted,
+                boxWidth: 12,
+                boxHeight: 12,
+              },
+            },
           },
           scales: {
             x: {
@@ -448,7 +511,7 @@ export function PerformanceChart({
         },
       };
     };
-  }, [activeData.gas_series.series, activeData.granularity]);
+  }, [activeData.gas_series, activeData.granularity, viewingAllBranches]);
 
   const complaintsChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration => {
@@ -561,8 +624,13 @@ export function PerformanceChart({
   const summary = activeData.summary;
   const formattedRevenue = `RM ${Number(summary.estimated_revenue_myr || 0).toFixed(2)}`;
   const formattedRuntime = `${Number(summary.running_minutes || 0).toFixed(1)} min`;
-  const formattedGas =
-    summary.avg_gas_ppm !== null && summary.avg_gas_ppm !== undefined
+  const calibratedNodeAvgs = activeData.gas_series.nodes
+    .filter((n) => n.calibrated && n.period_avg_ppm !== null && Number.isFinite(n.period_avg_ppm))
+    .map((n) => Number(n.period_avg_ppm));
+  const isMultiNodeGas = calibratedNodeAvgs.length > 1;
+  const formattedGas = isMultiNodeGas
+    ? `${Math.max(...calibratedNodeAvgs).toFixed(1)} ppm`
+    : summary.avg_gas_ppm !== null && summary.avg_gas_ppm !== undefined
       ? `${Number(summary.avg_gas_ppm).toFixed(1)} ppm`
       : "—";
 
@@ -589,8 +657,8 @@ export function PerformanceChart({
                   onClick={() => setMetricView(opt.key)}
                   className={
                     active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   }
                 >
                   {opt.label}
@@ -611,16 +679,16 @@ export function PerformanceChart({
         {errorMessage && (
           <div
             role="alert"
-            className="rounded-md border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+            className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
           >
             {errorMessage}
           </div>
         )}
 
-        <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+        <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
           <div className="h-64 w-full min-w-0 sm:h-72">
             {activeData.machines.length === 0 ? (
-              <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
                 No approved machines in this branch.
               </div>
             ) : (
@@ -631,7 +699,7 @@ export function PerformanceChart({
             )}
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+          <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
             <table className="min-w-full divide-y divide-rule text-left text-sm">
               <thead className="bg-surface/80">
                 <tr>
@@ -692,7 +760,7 @@ export function PerformanceChart({
   return (
     <section
       aria-labelledby="branch-analytics-heading"
-      className="space-y-4 rounded-md border border-line bg-surface p-4 sm:space-y-6 sm:p-5"
+      className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:space-y-6 sm:p-5"
     >
       {/* Top Toolbar: Heading + Optional Branch Filter + Period Selector */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -709,13 +777,13 @@ export function PerformanceChart({
               <label htmlFor="branch-analytics-filter" className="sr-only">
                 Filter analytics by branch
               </label>
-              <select
+              <Select
                 id="branch-analytics-filter"
                 aria-label="Filter analytics by branch"
                 value={selectedBranchId}
                 disabled={isPending}
                 onChange={(e) => handleSelectBranch(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 sm:w-auto"
+                className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 sm:w-auto"
               >
                 <option value="all">All branches</option>
                 {branches.map((branch) => (
@@ -723,7 +791,7 @@ export function PerformanceChart({
                     {branch.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -741,7 +809,7 @@ export function PerformanceChart({
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-md border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+          className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
         >
           {errorMessage}
         </div>
@@ -752,26 +820,28 @@ export function PerformanceChart({
         aria-label="Overview performance summary"
         className="grid grid-cols-2 gap-3 lg:grid-cols-4"
       >
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Completed cycles</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? summary.completed_cycles : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Total runtime</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedRuntime : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Est. revenue</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedRevenue : "—"}
           </dd>
         </div>
-        <div className="min-w-0 rounded-md border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">Avg gas PPM</dt>
+        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
+          <dt className="text-xs font-medium text-muted">
+            {isMultiNodeGas ? "Peak node avg gas" : "Avg gas PPM"}
+          </dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedGas : "—"}
           </dd>
@@ -780,7 +850,7 @@ export function PerformanceChart({
 
       {/* Section 1: Machine Metrics Bar Chart (Toggleable) + Exact Breakdown Table */}
       {showMachineMetrics && (
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Machine metrics</h3>
 
@@ -799,8 +869,8 @@ export function PerformanceChart({
                   onClick={() => setMetricView(opt.key)}
                   className={
                     active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   }
                 >
                   {opt.label}
@@ -812,7 +882,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
           {activeData.machines.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               {viewingAllBranches
                 ? (branches?.length ?? 0) === 0
                   ? "No branches recorded yet."
@@ -827,7 +897,7 @@ export function PerformanceChart({
           )}
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-md border border-rule">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
           <table className="min-w-full divide-y divide-rule text-left text-sm">
             <thead className="bg-surface/80">
               <tr>
@@ -898,7 +968,7 @@ export function PerformanceChart({
       )}
 
       {/* Section 2: Estimated Revenue Timeline (Hourly for Today; Cumulative for 7d/30d) */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">
             {revenueView.heading}
@@ -910,7 +980,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0">
           {activeData.revenue_series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No revenue intervals recorded yet.
             </div>
           ) : (
@@ -923,7 +993,7 @@ export function PerformanceChart({
       </div>
 
       {/* Section 3: Average Environmental Gas (PPM) */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">
             Average environmental gas
@@ -933,7 +1003,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-64 w-full min-w-0">
           {activeData.gas_series.series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No gas telemetry recorded for this timeframe.
             </div>
           ) : (
@@ -952,7 +1022,7 @@ export function PerformanceChart({
       </div>
 
       {/* Section 4: Incident Metrics */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Incident metrics</h3>
           <span className="text-xs font-medium text-faint">
@@ -964,14 +1034,14 @@ export function PerformanceChart({
           aria-label="Incident metrics summary"
           className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
         >
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Incidents</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? incidentMetrics.total_incidents : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Critical alerts</dt>
             <dd
               className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
@@ -984,28 +1054,28 @@ export function PerformanceChart({
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Unresolved</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? unresolvedIncidentsCount : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Resolved</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {hasLoadedData ? incidentMetrics.resolved_count : "—"}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">Avg resolution</dt>
             <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
               {formattedResolveDuration}
             </dd>
           </div>
 
-          <div className="min-w-0 rounded-md border border-rule bg-surface p-3.5">
+          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
             <dt className="text-xs font-medium text-muted">By domain</dt>
             <dd className="mt-1 text-sm font-bold tabular-nums text-ink sm:text-base">
               {hasLoadedData
@@ -1017,7 +1087,7 @@ export function PerformanceChart({
 
         <div className="mt-4 h-56 w-full min-w-0">
           {!hasIncidentActivity ? (
-            <div className="flex h-full items-center justify-center rounded-md border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               No incidents recorded in this timeframe.
             </div>
           ) : (
@@ -1030,7 +1100,7 @@ export function PerformanceChart({
       </div>
 
       {/* Section 5: Customer Complaints */}
-      <div className="rounded-md border border-rule bg-raised p-4 sm:p-5">
+      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">Customer complaints</h3>
           <span className="text-xs font-medium text-faint">

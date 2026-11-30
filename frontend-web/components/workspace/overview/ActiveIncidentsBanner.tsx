@@ -69,7 +69,7 @@ export function ActiveIncidentsBanner({
 
   return (
     <section
-      className="w-full rounded-md border border-negative/40 bg-negative/10 p-4 sm:p-5"
+      className="w-full rounded-lg border border-negative/40 bg-negative/10 p-4 sm:p-5"
       role="alert"
       aria-label="Branch incidents"
     >
@@ -89,31 +89,31 @@ export function ActiveIncidentsBanner({
           return (
             <article
               key={inc.id}
-              className="w-full rounded-md border border-negative/35 bg-surface p-4 transition-colors hover:border-control sm:p-5"
+              className="w-full rounded-xl border border-negative/35 bg-surface p-4 transition-colors hover:border-control sm:p-5"
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${sev.className}`}
+                      className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-semibold ${sev.className}`}
                     >
                       {sev.label}
                     </span>
 
                     {workflowLabel && (
-                      <span className="inline-flex items-center rounded border border-line bg-raised px-2 py-0.5 text-[11px] font-medium text-ink">
+                      <span className="inline-flex items-center rounded-lg border border-line bg-raised px-2 py-0.5 text-xs font-medium text-ink">
                         {workflowLabel}
                       </span>
                     )}
 
                     {domainLabel && (
-                      <span className="inline-flex items-center rounded border border-rule bg-raised/50 px-2 py-0.5 text-[11px] font-medium text-muted">
+                      <span className="inline-flex items-center rounded-lg border border-rule bg-raised/50 px-2 py-0.5 text-xs font-medium text-muted">
                         {domainLabel}
                       </span>
                     )}
 
                     {inc.reference_code && (
-                      <span className="inline-flex items-center rounded border border-rule bg-canvas px-2 py-0.5 font-mono text-[11px] font-medium text-muted tabular-nums">
+                      <span className="inline-flex items-center rounded-lg border border-rule bg-canvas px-2 py-0.5 font-mono text-xs font-medium text-muted tabular-nums">
                         {inc.reference_code}
                       </span>
                     )}
@@ -136,7 +136,7 @@ export function ActiveIncidentsBanner({
                 <div className="flex shrink-0 items-center">
                   <Link
                     href={`/branches/${branchId}/incidents/${inc.id}`}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+                    className="inline-flex min-h-11 sm:min-h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
                   >
                     <span>Inspect Incident</span>
                     <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
@@ -151,7 +151,7 @@ export function ActiveIncidentsBanner({
       <div className="mt-4 flex justify-end border-t border-negative/25 pt-3">
         <Link
           href={`/branches/${branchId}/incidents`}
-          className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+          className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
         >
           <span>View all incidents</span>
           <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />

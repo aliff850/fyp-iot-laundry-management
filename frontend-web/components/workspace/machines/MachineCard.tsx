@@ -4,6 +4,7 @@ import React from "react";
 import { AlertTriangle, ImageOff, SlidersHorizontal } from "lucide-react";
 import type { RemoteMachine } from "@/app/branches/[branchId]/machines/actions";
 import { formatMytDateTime } from "@/lib/formatDate";
+import { Button } from "@/components/ui";
 
 export type MachineModalTab = "diagnostics" | "statistics" | "programs" | "parameters";
 
@@ -259,10 +260,10 @@ export function MachineCard({
   return (
     <article
       aria-label={`${machine.label} (${badge.label})`}
-      className="group flex min-w-0 w-full flex-col gap-4 rounded-md border border-line bg-surface p-4 sm:flex-row sm:items-stretch sm:p-5 md:p-6"
+      className="group flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-stretch sm:p-5 md:p-6"
     >
       {/* Square Machine Image (top on mobile, left side on desktop) */}
-      <div className="flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-md border border-rule bg-raised/40 sm:w-40 md:w-44">
+      <div className="flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-rule bg-raised/40 sm:w-40 md:w-44">
         {machine.image_url ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -295,13 +296,13 @@ export function MachineCard({
 
           <div className="flex shrink-0 max-w-full flex-wrap items-center gap-2">
             {activeIncidentsCount > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
                 <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>Attention!</span>
               </span>
             )}
             <span
-              className={`inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`}
+              className={`inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded-lg border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`}
             >
               <span
                 className={`size-2 shrink-0 rounded-full ${badge.dot}`}
@@ -313,7 +314,7 @@ export function MachineCard({
         </div>
 
         {/* Tier 2: Compact Single-Row Detail Strip */}
-        <dl className="grid grid-cols-2 gap-3 rounded-md border border-line bg-raised/40 p-3.5 lg:grid-cols-4 lg:divide-x lg:divide-rule/60">
+        <dl className="grid grid-cols-2 gap-3 rounded-lg border border-line bg-raised/40 p-3.5 lg:grid-cols-4 lg:divide-x lg:divide-rule/60">
           {detailItems.map(([label, valText], idx) => (
             <div
               key={label}
@@ -333,14 +334,12 @@ export function MachineCard({
         {/* Tier 3: Modal Trigger Footer */}
         <div className="flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <button
-              type="button"
+            <Button variant="secondary" size="sm" fullWidthOnMobile
               onClick={() => onOpenDetails(machine, "diagnostics")}
-              className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
             >
               <SlidersHorizontal className="size-4 shrink-0 text-muted" aria-hidden="true" />
               <span>Details &amp; parameters</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>

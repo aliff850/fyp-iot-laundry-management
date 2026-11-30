@@ -6,6 +6,7 @@ import {
   updateOrganizationSettingsAction,
   type OrganizationSettingsActionState,
 } from "@/app/personnel/actions";
+import { Button, FormField, Input, Select } from "@/components/ui";
 import {
   useActionToast,
   withActionToast,
@@ -20,15 +21,6 @@ const TIMEZONE_OPTIONS = [
   "Asia/Tokyo",
   "UTC",
 ];
-
-const inputClass =
-  "min-h-11 w-full min-w-0 rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink placeholder:text-faint transition-colors duration-150 enabled:hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted aria-invalid:border-negative motion-reduce:transition-none";
-
-const selectClass =
-  "min-h-11 w-full min-w-0 rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink transition-colors duration-150 enabled:hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted aria-invalid:border-negative motion-reduce:transition-none";
-
-const primaryButtonClass =
-  "inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-ink bg-ink px-4 py-2 text-sm font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none sm:w-auto";
 
 export interface OrganizationSettingsFormProps {
   initialName: string;
@@ -67,11 +59,13 @@ export function OrganizationSettingsForm({
     <div className="space-y-6">
       <form action={action} className="space-y-4">
         <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-          <div className="grid content-start gap-2">
-            <label htmlFor="org-settings-name" className="text-sm font-medium text-ink">
-              Organization name
-            </label>
-            <input
+          <FormField
+            label="Organization name"
+            htmlFor="org-settings-name"
+            error={state.fieldErrors?.name}
+            errorId="org-settings-name-error"
+          >
+            <Input
               id="org-settings-name"
               name="name"
               type="text"
@@ -79,58 +73,54 @@ export function OrganizationSettingsForm({
               minLength={1}
               maxLength={120}
               defaultValue={displayedName}
-              aria-invalid={Boolean(state.fieldErrors?.name)}
+              invalid={Boolean(state.fieldErrors?.name)}
               aria-describedby={
                 state.fieldErrors?.name ? "org-settings-name-error" : undefined
               }
-              className={inputClass}
             />
-            {state.fieldErrors?.name && (
-              <p id="org-settings-name-error" className="text-sm text-negative">
-                {state.fieldErrors.name}
-              </p>
-            )}
-          </div>
+          </FormField>
 
-          <div className="grid content-start gap-2">
-            <label htmlFor="org-settings-timezone" className="text-sm font-medium text-ink">
-              Business timezone
-            </label>
-            <select
+          <FormField
+            label="Business timezone"
+            htmlFor="org-settings-timezone"
+            error={state.fieldErrors?.business_timezone}
+            errorId="org-settings-timezone-error"
+          >
+            <Select
               id="org-settings-timezone"
               name="business_timezone"
               defaultValue={displayedTimezone}
-              aria-invalid={Boolean(state.fieldErrors?.business_timezone)}
+              invalid={Boolean(state.fieldErrors?.business_timezone)}
               aria-describedby={
                 state.fieldErrors?.business_timezone
                   ? "org-settings-timezone-error"
                   : undefined
               }
-              className={selectClass}
             >
               {timezoneChoices.map((tz) => (
                 <option key={tz} value={tz}>
                   {tz}
                 </option>
               ))}
-            </select>
-            {state.fieldErrors?.business_timezone && (
-              <p id="org-settings-timezone-error" className="text-sm text-negative">
-                {state.fieldErrors.business_timezone}
-              </p>
-            )}
-          </div>
+            </Select>
+          </FormField>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button type="submit" disabled={pending} aria-busy={pending} className={primaryButtonClass}>
-            {pending ? "Saving organization…" : "Save organization"}
-          </button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={pending}
+            loadingLabel="Saving organization…"
+            fullWidthOnMobile
+          >
+            Save organization
+          </Button>
         </div>
       </form>
 
       <dl className="grid grid-cols-1 gap-3 border-t border-rule pt-5 sm:grid-cols-3">
-        <div className="min-w-0 rounded-md border border-line bg-raised/40 p-4">
+        <div className="min-w-0 rounded-lg border border-line bg-raised/40 p-4">
           <dt className="flex items-center gap-1.5 text-xs text-muted">
             <Shield className="size-3.5 text-faint" aria-hidden="true" />
             <span>Role</span>
@@ -138,7 +128,7 @@ export function OrganizationSettingsForm({
           <dd className="mt-1 text-sm font-semibold text-ink">{roleLabel}</dd>
         </div>
 
-        <div className="min-w-0 rounded-md border border-line bg-raised/40 p-4">
+        <div className="min-w-0 rounded-lg border border-line bg-raised/40 p-4">
           <dt className="flex items-center gap-1.5 text-xs text-muted">
             <Building2 className="size-3.5 text-faint" aria-hidden="true" />
             <span>Organization status</span>
@@ -149,7 +139,7 @@ export function OrganizationSettingsForm({
           </dd>
         </div>
 
-        <div className="min-w-0 rounded-md border border-line bg-raised/40 p-4">
+        <div className="min-w-0 rounded-lg border border-line bg-raised/40 p-4">
           <dt className="flex items-center gap-1.5 text-xs text-muted">
             <ShieldCheck className="size-3.5 text-faint" aria-hidden="true" />
             <span>Access scope</span>

@@ -15,10 +15,10 @@ export function DecisionForm({
   const [state, action, pending] = useActionState(decideJoinRequest, {});
 
   const approveButtonClass =
-    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
+    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
 
   const rejectButtonClass =
-    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-control bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors duration-150 enabled:hover:border-negative enabled:hover:bg-negative/15 enabled:hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
+    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-control bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors duration-150 enabled:hover:border-negative enabled:hover:bg-negative/15 enabled:hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
 
   return (
     <form action={action} className="mt-3 flex flex-wrap items-center gap-2.5" aria-busy={pending}>

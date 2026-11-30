@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, MapPin, Plus } from "lucide-react";
+import { Button, Heading, LinkButton, ModalDialog, Text, Well } from "@/components/ui";
 import { BranchMap } from "@/components/workspace/branches/BranchMap";
 import { BranchDirectoryList } from "@/components/workspace/branches/BranchDirectoryList";
 import { deleteWorkspaceBranch } from "@/app/branches/actions";
-import { primaryButton, secondaryButton } from "@/lib/auth/styles";
 import type { WorkspaceBranch } from "@/lib/auth/business";
 
 export function BranchDirectoryView({
@@ -22,16 +21,6 @@ export function BranchDirectoryView({
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceBranch | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && deleteTarget && !isDeleting) {
-        setDeleteTarget(null);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteTarget, isDeleting]);
 
   async function handleDelete() {
     if (!deleteTarget) return;
@@ -71,56 +60,55 @@ export function BranchDirectoryView({
       <div className="relative flex flex-col lg:col-span-6">
         {branches.length === 0 ? (
           <section
-            className="flex h-auto flex-col justify-between rounded-md border border-line bg-surface p-6 md:p-8 lg:absolute lg:inset-0"
+            className="flex h-auto flex-col justify-between rounded-xl border border-line bg-surface p-6 md:p-8 lg:absolute lg:inset-0"
             aria-labelledby="empty-locations-title"
           >
             <div>
-              <div className="inline-flex size-11 items-center justify-center rounded-md border border-line bg-raised">
+              <div className="inline-flex size-11 items-center justify-center rounded-lg border border-line bg-raised">
                 <MapPin className="size-5 text-accent" aria-hidden="true" />
               </div>
-              <h3
+              <Heading
+                as="h3"
+                preset="sectionTitle"
                 id="empty-locations-title"
-                className="mt-5 text-base font-semibold text-ink"
+                className="mt-5"
               >
                 {owner ? "Your first branch starts here" : "No branches assigned yet"}
-              </h3>
-              <p className="mt-2 text-sm text-muted">
+              </Heading>
+              <Text preset="bodyMuted" className="mt-2">
                 {owner
                   ? "Add your first location to begin organizing the laundry operation. Machines and sensors are configured later."
                   : "Your owner has approved your role but has not assigned a branch. Contact them for access."}
-              </p>
+              </Text>
             </div>
             {owner && (
               <div className="mt-8">
-                <Link href="/branches/new" className={primaryButton}>
+                <LinkButton href="/branches/new" variant="primary" fullWidthOnMobile>
                   <Plus className="size-4" aria-hidden="true" />
                   Create branch
-                </Link>
+                </LinkButton>
               </div>
             )}
           </section>
         ) : (
           <section
-            className="flex h-auto flex-col rounded-md border border-line bg-surface p-5 md:p-6 lg:absolute lg:inset-0"
+            className="flex h-auto flex-col rounded-xl border border-line bg-surface p-5 md:p-6 lg:absolute lg:inset-0"
             aria-labelledby="locations-title"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-rule pb-3">
               <div>
-                <h3 id="locations-title" className="text-base font-semibold text-ink">
+                <Heading as="h3" preset="sectionTitle" id="locations-title">
                   Locations
-                </h3>
-                <p className="mt-0.5 text-xs text-muted">
+                </Heading>
+                <Text preset="meta" className="mt-0.5">
                   {branches.length} {branches.length === 1 ? "location" : "locations"} available
-                </p>
+                </Text>
               </div>
               {owner && (
-                <Link
-                  href="/branches/new"
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-ink bg-ink px-3.5 py-2 text-xs sm:text-sm font-semibold text-surface transition-colors hover:border-muted hover:bg-muted active:bg-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
-                >
-                  <Plus className="size-4" aria-hidden="true" />
+                <LinkButton href="/branches/new" variant="primary" size="sm">
+                  <Plus className="size-3.5" aria-hidden="true" />
                   Add branch
-                </Link>
+                </LinkButton>
               )}
             </div>
 
@@ -139,70 +127,67 @@ export function BranchDirectoryView({
       </div>
 
       {/* Branch Deletion Confirmation Modal */}
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 backdrop-blur-xs p-4"
-          role="presentation"
-          onClick={() => {
-            if (!isDeleting) setDeleteTarget(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-dialog-title"
-            aria-describedby="delete-dialog-desc"
-            className="w-full max-w-md rounded-md border border-control bg-surface p-6 shadow-xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2.5 text-negative">
-              <AlertTriangle className="size-5 shrink-0" aria-hidden="true" />
-              <h3 id="delete-dialog-title" className="text-base font-semibold text-ink">
-                Delete branch
-              </h3>
+      <ModalDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!isDeleting) setDeleteTarget(null);
+        }}
+        title="Delete branch"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => setDeleteTarget(null)}
+              fullWidthOnMobile
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              loading={isDeleting}
+              loadingLabel="Deleting…"
+              onClick={handleDelete}
+              fullWidthOnMobile
+            >
+              Delete branch
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-3">
+            <div className="flex items-start gap-2.5 text-negative">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <Text preset="bodyMuted">
+                Are you sure you want to delete{" "}
+                <strong className="font-semibold text-ink">{deleteTarget.name}</strong>?
+              </Text>
             </div>
 
-            <p id="delete-dialog-desc" className="mt-3 text-sm text-muted">
-              Are you sure you want to delete <strong className="text-ink">{deleteTarget.name}</strong>?
-            </p>
-
-            <div className="mt-2 rounded-md border border-rule bg-raised/50 p-2.5 text-xs text-muted">
+            <Well className="p-3 text-xs text-muted">
               <span className="font-medium text-ink">{deleteTarget.name}</span>
               <br />
-              {deleteTarget.address}, {deleteTarget.city}, {deleteTarget.region} {deleteTarget.postal_code}
-            </div>
+              {deleteTarget.address}, {deleteTarget.city}, {deleteTarget.region}{" "}
+              {deleteTarget.postal_code}
+            </Well>
 
-            <p className="mt-3 text-xs text-negative">
-              This action is permanent and cannot be undone. All assigned personnel records for this branch will be removed.
-            </p>
+            <Text preset="meta" className="text-negative">
+              This action is permanent and cannot be undone. All assigned personnel records
+              for this branch will be removed.
+            </Text>
 
             {deleteError && (
-              <p className="mt-3 text-xs font-medium text-negative" role="alert">
+              <Text preset="meta" className="font-medium text-negative" role="alert">
                 {deleteError}
-              </p>
+              </Text>
             )}
-
-            <div className="mt-6 flex flex-wrap justify-end gap-3">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setDeleteTarget(null)}
-                className={secondaryButton}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={handleDelete}
-                className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-negative bg-negative px-4 py-2 text-sm font-semibold text-surface transition-colors duration-150 enabled:hover:border-ink motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none"
-              >
-                {isDeleting ? "Deleting…" : "Delete branch"}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
     </div>
   );
 }

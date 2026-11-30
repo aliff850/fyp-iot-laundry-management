@@ -5,6 +5,7 @@ import { AlertTriangle, CalendarClock, CalendarPlus } from "lucide-react";
 import type { RemoteMachine } from "@/app/branches/[branchId]/machines/actions";
 import type { BranchOverviewAnalytics } from "@/lib/auth/business";
 import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
+import { Button } from "@/components/ui";
 
 export interface MachineUsageAdvisory {
   machineIds: string[];
@@ -143,30 +144,28 @@ export function MachineMetricsSection({
   return (
     <section
       aria-label="Machine Metrics"
-      className="space-y-5 rounded-md border border-line bg-surface p-4 sm:p-5"
+      className="space-y-5 rounded-xl border border-line bg-surface p-4 sm:p-5"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="text-base font-semibold tracking-tight text-ink">
           Machine Metrics
         </h3>
 
-        <button
-          type="button"
+        <Button variant="secondary" fullWidthOnMobile
           onClick={onOpenScheduleModal}
-          className="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:text-sm"
         >
           <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
           <span>
             Maintenance schedule
             {upcomingScheduleCount > 0 ? ` (${upcomingScheduleCount})` : ""}
           </span>
-        </button>
+        </Button>
       </div>
 
       {advisory && (
         <div
           role="status"
-          className="flex flex-col gap-3 rounded-md border border-warning/50 bg-warning/10 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4"
+          className="flex flex-col gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4"
         >
           <div className="flex min-w-0 items-start gap-2.5">
             <AlertTriangle
@@ -175,19 +174,17 @@ export function MachineMetricsSection({
             />
             <p className="text-sm font-medium text-ink">{advisory.message}</p>
           </div>
-          <button
-            type="button"
+          <Button variant="primary" fullWidthOnMobile className="shrink-0"
             onClick={() =>
               onOpenQuickSchedule(
                 advisory.machineIds,
                 advisory.recommendedIntervalDays,
               )
             }
-            className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-accent bg-accent px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
           >
             <CalendarPlus className="size-4 shrink-0" aria-hidden="true" />
             <span>Schedule</span>
-          </button>
+          </Button>
         </div>
       )}
 

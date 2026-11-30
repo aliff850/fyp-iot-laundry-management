@@ -16,6 +16,7 @@ import {
 } from "@/app/branches/[branchId]/machines/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { getTodayMytIsoDate } from "@/components/workspace/machines/ScheduleMaintenanceModal";
+import { Button } from "@/components/ui";
 
 export function formatScheduleDateLabel(isoDate: string): string {
   const parsed = new Date(`${isoDate}T00:00:00Z`);
@@ -112,7 +113,7 @@ export function MaintenanceScheduleModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-md border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -123,41 +124,35 @@ export function MaintenanceScheduleModal({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button variant="primary" className="flex-1 sm:flex-initial"
             onClick={onOpenScheduleForm}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-accent bg-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:flex-initial"
           >
             <CalendarPlus className="size-4 shrink-0" aria-hidden="true" />
             <span>Schedule service</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button variant="subtle" size="icon"
             onClick={onClose}
             disabled={Boolean(removingId)}
             aria-label="Close maintenance schedule"
-            className="flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
           >
             <X className="size-5" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </div>
 
       <div className="mt-4 flex-1 overflow-y-auto">
         {schedules.length === 0 ? (
-          <div className="flex h-full min-h-60 flex-col items-center justify-center rounded-md border border-rule bg-raised/30 p-8 text-center">
+          <div className="flex h-full min-h-60 flex-col items-center justify-center rounded-lg border border-rule bg-raised/30 p-8 text-center">
             <CalendarClock className="size-10 text-faint" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-semibold text-ink">
               No Upcoming Maintenance Scheduled
             </h3>
-            <button
-              type="button"
+            <Button variant="secondary" className="mt-4"
               onClick={onOpenScheduleForm}
-              className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-control bg-navy px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <CalendarPlus className="size-4 shrink-0" aria-hidden="true" />
               <span>Schedule service</span>
-            </button>
+            </Button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -168,7 +163,7 @@ export function MaintenanceScheduleModal({
               return (
                 <article
                   key={item.id}
-                  className="flex flex-col justify-between gap-3 rounded-md border border-line bg-raised/50 p-4"
+                  className="flex flex-col justify-between gap-3 rounded-lg border border-line bg-raised/50 p-4"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2 border-b border-rule pb-3">
@@ -177,7 +172,7 @@ export function MaintenanceScheduleModal({
                           {formatScheduleDateLabel(dueDate)}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-control bg-navy px-2 py-0.5 font-medium text-ink">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-0.5 font-medium text-ink">
                             <Repeat className="size-3 shrink-0 text-accent" aria-hidden="true" />
                             <span>{item.interval_label}</span>
                           </span>
@@ -185,7 +180,7 @@ export function MaintenanceScheduleModal({
                         </div>
                       </div>
                       <span
-                        className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
+                        className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${
                           isToday
                             ? "border-warning/60 bg-warning/15 text-warning"
                             : "border-control bg-navy text-ink"
@@ -206,7 +201,7 @@ export function MaintenanceScheduleModal({
                           return (
                             <li
                               key={machine.source_id}
-                              className="flex items-center justify-between gap-2 rounded-md border border-rule bg-surface px-3 py-2 text-sm"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-rule bg-surface px-3 py-2 text-sm"
                             >
                               <span className="flex min-w-0 items-center gap-2 font-medium text-ink">
                                 <Icon
@@ -226,15 +221,13 @@ export function MaintenanceScheduleModal({
                   </div>
 
                   <div className="flex justify-end border-t border-rule pt-3">
-                    <button
-                      type="button"
+                    <Button variant="destructive-subtle" size="sm"
                       disabled={isRemoving}
                       onClick={() => handleRemove(item)}
-                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-line bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-negative/60 hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                     >
                       <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>{isRemoving ? "Removing..." : "Remove"}</span>
-                    </button>
+                    </Button>
                   </div>
                 </article>
               );

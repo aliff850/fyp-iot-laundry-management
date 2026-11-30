@@ -51,7 +51,7 @@ export default async function BranchDetailsPage({
     if (branchRes.status === 403) {
       return (
         <div className="flex min-h-screen items-center justify-center bg-canvas p-6 text-ink">
-          <div className="w-full max-w-md rounded-md border border-line bg-surface p-6">
+          <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6">
             <h1 className="text-lg font-bold text-ink">Access Restricted</h1>
             <p className="mt-2 text-sm text-muted">
               You are not assigned to this branch location. Contact your organization owner to request assignment.

@@ -3,6 +3,7 @@
 import React, { useTransition } from "react";
 import { UserMinus } from "lucide-react";
 import { removePersonnelFromBranch } from "@/app/personnel/actions";
+import { Button } from "@/components/ui";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 
 interface RemoveFromBranchButtonProps {
@@ -61,16 +62,16 @@ export function RemoveFromBranchButton({
 
   return (
     <div className="inline-flex items-center gap-2">
-      <button
-        type="button"
+      <Button
+        variant="destructive-subtle"
+        size="sm"
         onClick={handleRemove}
-        disabled={isPending}
+        loading={isPending}
         aria-label={`Remove ${fullName} from branch`}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded border border-negative/40 bg-negative/10 px-2.5 py-1 text-xs font-medium text-negative transition-colors hover:bg-negative/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <UserMinus className="size-3 shrink-0" aria-hidden="true" />
+        <UserMinus className="size-3.5 shrink-0" aria-hidden="true" />
         <span>{isPending ? "Removing…" : "Remove from branch"}</span>
-      </button>
+      </Button>
     </div>
   );
 }

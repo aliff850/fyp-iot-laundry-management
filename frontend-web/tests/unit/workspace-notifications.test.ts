@@ -332,8 +332,8 @@ describe("PWA manifest, push-only service worker, and PushNotificationToggle", (
     expect(data.short_name).toBe("SpinSense Operator");
     expect(data.start_url).toBe("/branches");
     expect(data.display).toBe("standalone");
-    expect(data.background_color).toBe("#171719");
-    expect(data.theme_color).toBe("#14243a");
+    expect(data.background_color).toBe("#121318");
+    expect(data.theme_color).toBe("#aa2a46");
     expect(data.icons?.map((icon) => icon.sizes)).toEqual(["192x192", "512x512", "any"]);
     expect(data.icons?.some((icon) => icon.src === "/branding/PWA_LOGO.svg")).toBe(true);
   });

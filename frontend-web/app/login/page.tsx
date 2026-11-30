@@ -10,7 +10,11 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; confirmed?: string }> }) {
   const params = await searchParams;
   return (
-    <AuthShell title="Good to see you again" description="Log in to your SpinSense account.">
+    <AuthShell
+      title="Good to see you again"
+      description="Log in to your SpinSense account."
+      showBackdrop
+    >
       <div className="space-y-5">
         {params.confirmed === "1" && <Notice kind="success">Email confirmation complete. Log in to continue.</Notice>}
         <AuthForm mode="login" configured={Boolean(getAuthConfig() && getSiteUrl())} next={safeReturnTo(params.next)} />

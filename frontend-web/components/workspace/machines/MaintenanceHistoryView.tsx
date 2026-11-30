@@ -17,6 +17,7 @@ import type {
   MaintenanceLogsPage,
   RemoteMachine,
 } from "@/lib/auth/business";
+import { Button, Input, Select } from "@/components/ui";
 
 export interface MaintenanceHistoryViewProps {
   branchId: string;
@@ -116,12 +117,12 @@ export function MaintenanceHistoryView({
     <div className="space-y-6">
       <form
         onSubmit={handleApplyFilters}
-        className="flex flex-col gap-3 rounded-md border border-line bg-surface p-3.5 sm:p-4 lg:flex-row lg:items-end"
+        className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3.5 sm:p-4 lg:flex-row lg:items-end"
       >
         {canFilterDomain && (
           <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs font-medium text-muted lg:max-w-44">
             <span>Domain</span>
-            <select
+            <Select
               name="domain"
               value={domainFilter}
               onChange={(e) => {
@@ -129,18 +130,18 @@ export function MaintenanceHistoryView({
                 setDomainFilter(nextDomain);
                 fetchLogs(nextDomain, sourceFilter, appliedSearch, 1);
               }}
-              className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
             >
               <option value="">All equipment</option>
               <option value="machine">Machines</option>
               <option value="lpg">LPG &amp; Safety</option>
-            </select>
+            </Select>
           </label>
         )}
 
         <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs font-medium text-muted">
           <span>Asset</span>
-          <select
+          <Select
             name="source_id"
             value={sourceFilter}
             onChange={(e) => {
@@ -148,7 +149,7 @@ export function MaintenanceHistoryView({
               setSourceFilter(nextSource);
               fetchLogs(domainFilter, nextSource, appliedSearch, 1);
             }}
-            className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+            className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
           >
             <option value="">All assets</option>
             {machineOptions.map(([sourceId, label]) => (
@@ -156,7 +157,7 @@ export function MaintenanceHistoryView({
                 {label} ({sourceId})
               </option>
             ))}
-          </select>
+          </Select>
         </label>
 
         <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs font-medium text-muted">
@@ -166,49 +167,45 @@ export function MaintenanceHistoryView({
               className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint"
               aria-hidden="true"
             />
-            <input
+            <Input
               type="search"
               name="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Reference, error code, employee, or repair task"
-              className="min-h-11 w-full rounded-md border border-control bg-canvas py-2 pl-9 pr-3 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-accent"
+              placeholder="Reference, error code, employee, or repair task" className="pl-9"
             />
           </div>
         </label>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <button
+          <Button variant="primary" size="sm" fullWidthOnMobile
             type="submit"
             disabled={isPending}
-            className="inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto"
           >
             {isPending ? "Loading..." : "Search"}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button variant="subtle" size="sm" fullWidthOnMobile
             disabled={isPending || (!hasActiveFilters && !searchInput)}
             onClick={handleResetFilters}
-            className="inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto"
           >
             <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Reset</span>
-          </button>
+          </Button>
         </div>
       </form>
 
       {error && (
         <p
           role="alert"
-          className="rounded-md border border-negative/40 bg-negative/10 px-4 py-3 text-sm text-negative"
+          className="rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 text-sm text-negative"
         >
           {error}
         </p>
       )}
 
       {!error && items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-md border border-line bg-surface p-10 text-center">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-10 text-center">
           <Wrench className="size-9 text-faint" aria-hidden="true" />
           <h3 className="mt-3 text-sm font-semibold text-ink">
             {hasActiveFilters
@@ -221,17 +218,15 @@ export function MaintenanceHistoryView({
               : "Service commits submitted from machine diagnostics appear here chronologically."}
           </p>
           {hasActiveFilters ? (
-            <button
-              type="button"
+            <Button variant="secondary" size="sm" className="mt-4"
               onClick={handleResetFilters}
-              className="mt-4 inline-flex min-h-11 items-center justify-center rounded-md border border-control bg-navy px-4 py-2 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
             >
               Reset filters
-            </button>
+            </Button>
           ) : (
             <Link
               href={`/branches/${branchId}/machines`}
-              className="mt-4 inline-flex min-h-11 items-center justify-center rounded-md border border-control bg-navy px-4 py-2 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
+              className="mt-4 inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent transition-all duration-150 ease-out motion-safe:active:scale-95"
             >
               Go to machines
             </Link>
@@ -257,17 +252,17 @@ export function MaintenanceHistoryView({
                   <GitCommitHorizontal className="size-3.5" />
                 </span>
 
-                <article className="rounded-md border border-line bg-surface p-4 sm:p-5">
+                <article className="rounded-xl border border-line bg-surface p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center rounded border border-warning/40 bg-warning/10 px-2 py-0.5 font-mono text-xs font-semibold text-warning">
+                        <span className="inline-flex items-center rounded-lg border border-warning/40 bg-warning/10 px-2 py-0.5 font-mono text-xs font-semibold text-warning">
                           {entry.error_code}
                         </span>
-                        <span className="inline-flex items-center rounded border border-rule bg-raised px-2 py-0.5 text-[11px] font-medium text-muted">
+                        <span className="inline-flex items-center rounded-lg border border-rule bg-raised px-2 py-0.5 text-xs font-medium text-muted">
                           {entry.domain === "lpg" ? "LPG & Safety" : "Machine"}
                         </span>
-                        <span className="inline-flex items-center rounded border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted">
+                        <span className="inline-flex items-center rounded-lg border border-line bg-canvas px-2 py-0.5 text-xs font-medium text-muted">
                           {logKindLabel(entry.log_kind)}
                         </span>
                         <h3 className="break-words text-sm font-semibold text-ink sm:text-base">
@@ -279,11 +274,11 @@ export function MaintenanceHistoryView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center rounded border border-rule bg-raised px-2 py-1 font-mono text-xs text-muted">
+                      <span className="inline-flex items-center rounded-lg border border-rule bg-raised px-2 py-1 font-mono text-xs text-muted">
                         {entry.reference_code}
                       </span>
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
                           completed
                             ? "border-positive/40 bg-positive/10 text-positive"
                             : "border-warning/40 bg-warning/10 text-warning"
@@ -299,7 +294,7 @@ export function MaintenanceHistoryView({
                     </div>
                   </div>
 
-                  <div className="mt-3 rounded-md border border-rule bg-raised/40 p-3 sm:p-3.5">
+                  <div className="mt-3 rounded-lg border border-rule bg-raised/40 p-3 sm:p-3.5">
                     <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-ink">
                       {entry.work_done}
                     </pre>
@@ -349,28 +344,24 @@ export function MaintenanceHistoryView({
       {(page > 1 || hasMore) && (
         <nav
           aria-label="Maintenance log pagination"
-          className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between"
         >
           <p className="text-xs text-muted tabular-nums">
             Page {page} of {totalPages} ({total} logs)
           </p>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button variant="subtle" size="sm" className="flex-1 sm:flex-initial"
               disabled={isPending || page <= 1}
               onClick={() => fetchLogs(domainFilter, sourceFilter, appliedSearch, page - 1)}
-              className="inline-flex min-h-11 min-w-11 flex-1 items-center justify-center rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:flex-initial"
             >
               Previous
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button variant="subtle" size="sm" className="flex-1 sm:flex-initial"
               disabled={isPending || !hasMore}
               onClick={() => fetchLogs(domainFilter, sourceFilter, appliedSearch, page + 1)}
-              className="inline-flex min-h-11 min-w-11 flex-1 items-center justify-center rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:flex-initial"
             >
               Next
-            </button>
+            </Button>
           </div>
         </nav>
       )}

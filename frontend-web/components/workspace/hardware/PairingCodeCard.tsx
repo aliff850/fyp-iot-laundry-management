@@ -5,6 +5,7 @@ import { Check, Copy, KeyRound, Loader2, RefreshCw, XCircle } from "lucide-react
 import { requestPairingCodeAction, cancelPairingClaimAction } from "@/app/branches/[branchId]/hardware-setup/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { GatewayClaimItem } from "@/lib/auth/business";
+import { Button } from "@/components/ui";
 
 interface PairingCodeCardProps {
   branchId: string;
@@ -151,7 +152,7 @@ export function PairingCodeCard({
 
   if (!isOwner) {
     return (
-      <section className="rounded-md border border-line bg-surface p-4 sm:p-6" aria-labelledby="pairingCodeHeading">
+      <section className="rounded-xl border border-line bg-surface p-4 sm:p-6" aria-labelledby="pairingCodeHeading">
         <h2 id="pairingCodeHeading" className="text-base font-semibold leading-normal text-ink">
           Pairing Code
         </h2>
@@ -163,7 +164,7 @@ export function PairingCodeCard({
   }
 
   return (
-    <section className="rounded-md border border-line bg-surface p-4 sm:p-6" aria-labelledby="pairingCodeHeading">
+    <section className="rounded-xl border border-line bg-surface p-4 sm:p-6" aria-labelledby="pairingCodeHeading">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2">
           <KeyRound className="h-5 w-5 text-accent stroke-current fill-none" aria-hidden="true" />
@@ -172,7 +173,7 @@ export function PairingCodeCard({
           </h2>
         </div>
         {activeClaim && (
-          <span className="inline-flex items-center self-start sm:self-auto rounded bg-raised px-2.5 py-1 text-xs font-medium text-warning tabular-nums">
+          <span className="inline-flex items-center self-start sm:self-auto rounded-lg bg-raised px-2.5 py-1 text-xs font-medium text-warning tabular-nums">
             Expires in {timeLeft || "..."}
           </span>
         )}
@@ -185,13 +186,11 @@ export function PairingCodeCard({
             Enter this one-time code on the Pi 5 gateway dashboard (<code className="text-ink">http://10.42.0.1:5000</code>).
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <span className="flex-1 rounded border border-control bg-raised px-4 py-3 text-center font-mono text-2xl font-bold tracking-wider text-ink select-all">
+            <span className="flex-1 rounded-lg border border-control bg-raised px-4 py-3 text-center font-mono text-2xl font-bold tracking-wider text-ink select-all">
               {issuedCode}
             </span>
-            <button
-              type="button"
+            <Button variant="accent-subtle"
               onClick={handleCopy}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded bg-ink px-4 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-accent active:translate-y-px"
             >
               {copied ? (
                 <>
@@ -204,16 +203,14 @@ export function PairingCodeCard({
                   <span>Copy Code</span>
                 </>
               )}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button variant="subtle"
               onClick={handleCancelClaim}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded border border-control bg-raised px-4 py-2.5 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
             >
               <XCircle className="h-4 w-4 stroke-current fill-none" aria-hidden="true" />
               <span>Cancel</span>
-            </button>
+            </Button>
           </div>
         </div>
       ) : activeClaim ? (
@@ -222,15 +219,13 @@ export function PairingCodeCard({
             An active pairing code has been issued and is waiting to be claimed on the local Pi dashboard.
           </p>
           <div className="flex items-center gap-3">
-            <button
-              type="button"
+            <Button variant="destructive-subtle"
               onClick={handleCancelClaim}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded border border-control bg-raised px-4 py-2.5 text-sm font-medium text-negative transition-colors hover:bg-negative/10 focus-visible:outline-2 focus-visible:outline-accent"
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin stroke-current fill-none" /> : <XCircle className="h-4 w-4" />}
               <span>Cancel Current Code</span>
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
@@ -241,11 +236,9 @@ export function PairingCodeCard({
               : "Generate a single-use pairing code valid for 10 minutes to bind your physical Pi 5 edge gateway."}
           </p>
           <div className="flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
+            <Button variant="secondary"
               onClick={() => handleRequestCode(hasActiveGateway)}
               disabled={loading}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded bg-ink px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-accent active:translate-y-px"
             >
               {loading ? (
                 <>
@@ -258,7 +251,7 @@ export function PairingCodeCard({
                   <span>{hasActiveGateway ? "Request Replacement Code" : "Request Pairing Code"}</span>
                 </>
               )}
-            </button>
+            </Button>
           </div>
         </div>
       )}

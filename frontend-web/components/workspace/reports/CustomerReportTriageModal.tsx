@@ -27,6 +27,7 @@ import {
 } from "@/app/branches/[branchId]/customer-reports/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { formatMytDateTime } from "@/lib/formatDate";
+import { Button, Input, Select, Textarea } from "@/components/ui";
 
 export type ReportsOperatorRole =
   | "owner"
@@ -201,16 +202,16 @@ export function CustomerReportTriageModal({
       aria-modal="true"
       aria-labelledby="triage-modal-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-md border border-line bg-surface shadow-lg">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg">
         {/* Top Modal Header */}
         <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-rule bg-raised/80 px-2 py-0.5 text-xs font-semibold text-ink tabular-nums">
+              <span className="rounded-lg border border-rule bg-raised/80 px-2 py-0.5 text-xs font-semibold text-ink tabular-nums">
                 #{report.id}
               </span>
               <span
-                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium ${statusBadge.wrapper}`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-medium ${statusBadge.wrapper}`}
               >
                 <span
                   className={`size-1.5 rounded-full ${statusBadge.dot}`}
@@ -218,7 +219,7 @@ export function CustomerReportTriageModal({
                 />
                 <span>{statusBadge.label}</span>
               </span>
-              <span className="rounded border border-rule bg-raised px-2 py-0.5 text-xs font-medium text-muted">
+              <span className="rounded-lg border border-rule bg-raised px-2 py-0.5 text-xs font-medium text-muted">
                 Acting as: {formatActorRole(userRole)}
               </span>
             </div>
@@ -229,27 +230,25 @@ export function CustomerReportTriageModal({
               >
                 {report.asset_name}
               </h2>
-              <span className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">
                 <AlertCircle className="size-3 text-warning shrink-0" aria-hidden="true" />
                 <span>{report.category}</span>
               </span>
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button variant="ghost" size="icon"
             onClick={onClose}
             aria-label="Close support ticket modal"
-            className="inline-flex size-8 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-line hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
           >
             <X className="size-4" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
 
         {/* Scrollable Modal Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Customer Report Observation Summary */}
-          <div className="space-y-3.5 rounded-md border border-rule bg-raised/30 p-4">
+          <div className="space-y-3.5 rounded-lg border border-rule bg-raised/30 p-4">
             {/* Header: Machine, Issue Category, and Date */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
@@ -298,7 +297,7 @@ export function CustomerReportTriageModal({
           </div>
 
           {/* Step 1: Investigation Notes & Specialist Domain Assignment */}
-          <form onSubmit={handleInvestigateSubmit} className="space-y-3 rounded-md border border-line bg-surface p-4">
+          <form onSubmit={handleInvestigateSubmit} className="space-y-3 rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <Search className="size-3.5 text-accent" aria-hidden="true" />
@@ -313,14 +312,13 @@ export function CustomerReportTriageModal({
               >
                 Investigation notes
               </label>
-              <textarea
+              <Textarea
                 id="investigation-notes"
                 rows={3}
                 disabled={isPending}
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
                 placeholder="Record inspection findings, customer follow-up, or corrective steps..."
-                className="mt-1.5 w-full rounded-md border border-control bg-canvas px-3 py-2 text-xs text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             </div>
 
@@ -338,7 +336,7 @@ export function CustomerReportTriageModal({
                       className="pointer-events-none absolute left-2.5 size-3.5 text-faint"
                       aria-hidden="true"
                     />
-                    <select
+                    <Select
                       id="specialist-domain-select"
                       disabled={isPending}
                       value={specialistRole}
@@ -350,7 +348,7 @@ export function CustomerReportTriageModal({
                             | ""
                         )
                       }
-                      className="min-h-11 w-full rounded-md border border-control bg-navy pl-8 pr-4 py-1.5 text-xs text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      className="min-h-11 w-full rounded-lg border border-control bg-navy pl-8 pr-4 py-1.5 text-xs text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                       <option value="">No specialist dispatch required</option>
                       <option value="machine_maintenance">
@@ -359,7 +357,7 @@ export function CustomerReportTriageModal({
                       <option value="lpg_maintenance">
                         LPG &amp; Gas Maintenance Specialist
                       </option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
 
@@ -370,12 +368,12 @@ export function CustomerReportTriageModal({
                   >
                     Link to active incident (optional)
                   </label>
-                  <select
+                  <Select
                     id="linked-incident-select"
                     disabled={isPending}
                     value={linkedIncidentId}
                     onChange={e => setLinkedIncidentId(e.target.value)}
-                    className="mt-1.5 min-h-11 w-full rounded-md border border-control bg-navy px-3 py-1.5 text-xs text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-control bg-navy px-3 py-1.5 text-xs text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     <option value="">No linked hardware incident</option>
                     {openIncidents.map(inc => (
@@ -384,7 +382,7 @@ export function CustomerReportTriageModal({
                         {inc.fault_code ? ` (${inc.fault_code})` : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
 
@@ -400,19 +398,18 @@ export function CustomerReportTriageModal({
                   <span />
                 )}
 
-                <button
+                <Button variant="secondary" size="sm" fullWidthOnMobile className="shrink-0"
                   type="submit"
                   disabled={isPending}
-                  className="inline-flex min-h-11 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-md border border-control bg-navy px-4 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   <span>Save &amp; Mark Investigating</span>
-                </button>
+                </Button>
               </div>
             </div>
           </form>
 
           {/* Step 2: Resolution or Dismissal with Reason */}
-          <div className="space-y-3 rounded-md border border-line bg-surface p-4">
+          <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <CheckCircle2
@@ -430,45 +427,40 @@ export function CustomerReportTriageModal({
               >
                 Resolution or dismissal reason (required to close)
               </label>
-              <input
+              <Input
                 id="resolution-reason"
                 type="text"
                 disabled={isPending}
                 value={resolutionReason}
                 onChange={e => setResolutionReason(e.target.value)}
-                placeholder="e.g., Cleaned detergent nozzle and verified rinse cycle flow..."
-                className="mt-1.5 min-h-9 w-full rounded-md border border-control bg-canvas px-3 py-1.5 text-xs text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                placeholder="e.g., Cleaned detergent nozzle and verified rinse cycle flow..." size="sm"
               />
-              <p className="mt-1 text-[11px] text-faint">
+              <p className="mt-1 text-xs text-faint">
                 Closing a customer report records the support outcome and does not override active edge hardware telemetry.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
+              <Button variant="subtle" size="sm"
                 disabled={isPending}
                 onClick={() => handleResolveAction("dismiss")}
-                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-control bg-raised px-3.5 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
               >
                 <XCircle className="size-3.5" aria-hidden="true" />
                 <span>Dismiss Report</span>
-              </button>
+              </Button>
 
-              <button
-                type="button"
+              <Button variant="secondary" size="sm"
                 disabled={isPending}
                 onClick={() => handleResolveAction("resolve")}
-                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-ink bg-ink px-4 py-1.5 text-xs font-semibold text-surface transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
               >
                 <CheckCircle2 className="size-3.5" aria-hidden="true" />
                 <span>{isClosed && report.status === "resolved" ? "Update Resolution" : "Resolve Issue"}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
           {/* Audit History Timeline (CR-01, CR-03) */}
-          <div className="space-y-2.5 rounded-md border border-rule bg-raised/20 p-4">
+          <div className="space-y-2.5 rounded-lg border border-rule bg-raised/20 p-4">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
               <Clock className="size-3.5 text-faint" aria-hidden="true" />
               <span>Ticket Activity History</span>
@@ -482,11 +474,11 @@ export function CustomerReportTriageModal({
                       <span className="font-semibold capitalize text-ink">
                         {item.action}
                       </span>
-                      <span className="rounded border border-rule bg-surface px-1.5 py-0.5 text-[11px] font-normal text-muted">
+                      <span className="rounded-lg border border-rule bg-surface px-1.5 py-0.5 text-xs font-normal text-muted">
                         {formatActorRole(item.actor_role)}
                       </span>
                     </div>
-                    <span className="text-[11px] text-faint tabular-nums">
+                    <span className="text-xs text-faint tabular-nums">
                       {formatTimestamp(item.timestamp)}
                     </span>
                   </div>

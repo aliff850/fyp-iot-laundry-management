@@ -4,6 +4,7 @@ import React, { useId } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import type { RemoteMachine } from "@/app/branches/[branchId]/machines/actions";
 import { programDisplayName } from "@/components/workspace/machines/MachineCard";
+import { Button, Input, Select } from "@/components/ui";
 
 export interface ProgramEditorModalProps {
   open: boolean;
@@ -50,7 +51,7 @@ export function ProgramEditorModal({
       }}
       className="fixed inset-0 z-20 flex items-center justify-center bg-canvas/85 p-4"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-md border border-control bg-surface text-ink shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-control bg-surface text-ink shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
           <div className="flex min-w-0 items-center gap-2">
             <SlidersHorizontal
@@ -61,20 +62,18 @@ export function ProgramEditorModal({
               {heading}
             </h3>
           </div>
-          <button
-            type="button"
+          <Button variant="subtle" size="icon"
             disabled={savingProgram}
             onClick={onClose}
             aria-label="Close program editor"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-muted transition-colors hover:border-control hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
           >
             <X className="size-4" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
           {!canEditSettings && (
-            <div className="mb-4 rounded border border-warning/30 bg-warning/10 p-3 text-xs text-ink">
+            <div className="mb-4 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-ink">
               <p className="font-semibold text-warning">
                 Modifications Restricted
               </p>
@@ -92,7 +91,7 @@ export function ProgramEditorModal({
           >
             <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
               Program name
-              <input
+              <Input
                 name="name"
                 type="text"
                 required
@@ -107,13 +106,12 @@ export function ProgramEditorModal({
                         selectedProgramRecord,
                       )
                 }
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
               />
             </label>
 
             <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
               Cycle Rate (MYR)
-              <input
+              <Input
                 name="price_myr"
                 type="number"
                 required
@@ -126,13 +124,12 @@ export function ProgramEditorModal({
                     settings.price_myr ??
                     "",
                 )}
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
               />
             </label>
 
             <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
               Default Duration (Seconds)
-              <input
+              <Input
                 name="duration_seconds"
                 type="number"
                 required
@@ -145,13 +142,12 @@ export function ProgramEditorModal({
                     settings.duration_seconds ??
                     "",
                 )}
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
               />
             </label>
 
             <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
               Operating Temperature (°C)
-              <input
+              <Input
                 name="target_temperature_c"
                 type="number"
                 required
@@ -164,7 +160,6 @@ export function ProgramEditorModal({
                     settings.target_temperature_c ??
                     "",
                 )}
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
               />
             </label>
 
@@ -172,26 +167,25 @@ export function ProgramEditorModal({
               <>
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
                   Water Level Setting
-                  <select
+                  <Select
                     name="water_level"
                     disabled={!canEditSettings}
                     defaultValue={String(
                       selectedProgramRecord?.water_level ??
                         settings.water_level ??
                         "",
-                    )}
-                    className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
+                    )} tone="raised"
                   >
                     <option value="">Unavailable</option>
                     <option value="low">Low (Economic load)</option>
                     <option value="medium">Medium (Standard load)</option>
                     <option value="high">High (Full drum)</option>
-                  </select>
+                  </Select>
                 </label>
 
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
                   Maximum Spin Speed (RPM)
-                  <input
+                  <Input
                     name="spin_rpm"
                     type="number"
                     required
@@ -204,28 +198,24 @@ export function ProgramEditorModal({
                         settings.spin_rpm ??
                         "",
                     )}
-                    className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
                   />
                 </label>
               </>
             )}
 
             <div className="flex flex-col-reverse gap-2 border-t border-rule pt-4 sm:col-span-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
+              <Button variant="secondary" fullWidthOnMobile
                 disabled={savingProgram}
                 onClick={onClose}
-                className="inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-control bg-navy px-5 text-sm font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:w-auto"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button variant="primary" fullWidthOnMobile
                 type="submit"
                 disabled={!canEditSettings || savingProgram}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-ink bg-ink px-5 py-2 text-sm font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto"
               >
                 {savingProgram ? "Saving..." : "Save program"}
-              </button>
+              </Button>
             </div>
           </form>
         </div>

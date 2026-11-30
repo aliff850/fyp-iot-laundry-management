@@ -6,6 +6,7 @@ import Chart, { type ChartConfiguration } from "chart.js/auto";
 Chart.defaults.font.family = '"Manrope", sans-serif';
 
 export interface ResolvedTheme {
+  surface: string;
   ink: string;
   muted: string;
   faint: string;
@@ -13,6 +14,7 @@ export interface ResolvedTheme {
   rule: string;
   accent: string;
   positive: string;
+  idle: string;
   warning: string;
   negative: string;
   control: string;
@@ -21,17 +23,19 @@ export interface ResolvedTheme {
 }
 
 const DEFAULT_THEME: ResolvedTheme = {
-  ink: "#f2f2f3",
-  muted: "#b4b4ba",
-  faint: "#94949d",
-  line: "#2c2b30",
-  rule: "#242328",
-  accent: "#ef6268",
-  positive: "#79c5a6",
-  warning: "#dfb463",
-  negative: "#ef8798",
-  control: "#8c8a93",
-  navySelected: "#223d5b",
+  surface: "#181a20",
+  ink: "#ffffff",
+  muted: "#ffffff",
+  faint: "#ffffff",
+  line: "#2a2e39",
+  rule: "#222630",
+  accent: "#d62d4c",
+  positive: "#68c9a3",
+  idle: "#9ea7b8",
+  warning: "#e2b763",
+  negative: "#ff8a80",
+  control: "#8b90a0",
+  navySelected: "#8c2038",
   reducedMotion: false,
 };
 
@@ -51,6 +55,7 @@ export function withHexAlpha(hex: string, alphaHex: string): string {
 export function buildTheme(): ResolvedTheme {
   if (typeof window === "undefined") return DEFAULT_THEME;
   return {
+    surface: readCssToken("--color-surface", DEFAULT_THEME.surface),
     ink: readCssToken("--color-ink", DEFAULT_THEME.ink),
     muted: readCssToken("--color-muted", DEFAULT_THEME.muted),
     faint: readCssToken("--color-faint", DEFAULT_THEME.faint),
@@ -58,6 +63,7 @@ export function buildTheme(): ResolvedTheme {
     rule: readCssToken("--color-rule", DEFAULT_THEME.rule),
     accent: readCssToken("--color-accent", DEFAULT_THEME.accent),
     positive: readCssToken("--color-positive", DEFAULT_THEME.positive),
+    idle: readCssToken("--color-idle", DEFAULT_THEME.idle),
     warning: readCssToken("--color-warning", DEFAULT_THEME.warning),
     negative: readCssToken("--color-negative", DEFAULT_THEME.negative),
     control: readCssToken("--color-control", DEFAULT_THEME.control),

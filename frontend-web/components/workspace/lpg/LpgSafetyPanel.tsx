@@ -24,14 +24,14 @@ export function LpgSafetyPanel({
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-xs text-warning"
+          className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-xs text-warning"
         >
           {errorMessage}
         </div>
       )}
 
       {devices.length === 0 ? (
-        <p className="rounded-md border border-line bg-surface px-5 py-4 text-sm text-muted md:p-7">
+        <p className="rounded-xl border border-line bg-surface px-5 py-4 text-sm text-muted md:p-7">
           No approved LPG or safety nodes on this branch.
         </p>
       ) : (

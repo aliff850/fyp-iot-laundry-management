@@ -53,8 +53,8 @@ export function WorkspaceNav({
               aria-selected={isActive}
               className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
                 isActive
-                  ? "border-accent font-semibold text-ink"
-                  : "border-transparent text-muted hover:border-line hover:text-ink"
+                  ? "border-ink font-semibold text-ink"
+                  : "border-transparent text-ink/75 hover:border-ink/40 hover:text-ink"
               }`}
             >
               <Icon className="size-3.5" aria-hidden="true" />
@@ -87,8 +87,8 @@ export function WorkspaceNav({
               aria-current={isActive ? "page" : undefined}
               className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
                 isActive
-                  ? "border-accent font-semibold text-ink"
-                  : "border-transparent text-muted hover:border-line hover:text-ink"
+                  ? "border-ink font-semibold text-ink"
+                  : "border-transparent text-ink/75 hover:border-ink/40 hover:text-ink"
               }`}
             >
               <Icon className="size-3.5" aria-hidden="true" />
@@ -117,14 +117,14 @@ export function WorkspaceNav({
                 key={`mobile-${item.id}`}
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
-                className={`flex flex-col items-center justify-center min-h-[52px] py-1 px-1 rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
                   isActive
-                    ? "text-accent font-semibold bg-navy-selected/40"
-                    : "text-muted hover:text-ink hover:bg-navy-hover/40"
+                    ? "text-ink font-semibold bg-navy-selected"
+                    : "text-ink/75 hover:text-ink hover:bg-navy-hover/60"
                 }`}
               >
                 <Icon className="size-5 shrink-0" aria-hidden="true" />
-                <span className="text-[10px] sm:text-xs font-medium tracking-tight mt-1 truncate max-w-full">
+                <span className="text-xs font-medium tracking-tight mt-1 truncate max-w-full">
                   {item.label}
                 </span>
               </Link>
@@ -136,14 +136,14 @@ export function WorkspaceNav({
             <Link
               href="/account"
               aria-current={activeId === "account" ? "page" : undefined}
-              className={`flex flex-col items-center justify-center min-h-[52px] py-1 px-1 rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
                 activeId === "account"
-                  ? "text-accent font-semibold bg-navy-selected/40"
-                  : "text-muted hover:text-ink hover:bg-navy-hover/40"
+                  ? "text-ink font-semibold bg-navy-selected"
+                  : "text-ink/75 hover:text-ink hover:bg-navy-hover/60"
               }`}
             >
               <User className="size-5 shrink-0" aria-hidden="true" />
-              <span className="text-[10px] sm:text-xs font-medium tracking-tight mt-1 truncate max-w-full">
+              <span className="text-xs font-medium tracking-tight mt-1 truncate max-w-full">
                 Account
               </span>
             </Link>

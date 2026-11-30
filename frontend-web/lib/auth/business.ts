@@ -1252,7 +1252,11 @@ export interface OverviewAnalyticsSummary {
   avg_gas_ppm: number | null;
   gas_node_count: number;
   total_lpg_nodes: number;
-  gas_aggregation_mode: "uncalibrated" | "single_node" | "multi_node_average";
+  gas_aggregation_mode:
+    | "uncalibrated"
+    | "single_node"
+    | "multi_node_separate"
+    | "multi_node_average";
   complaints_total: number | null;
   incidents_total?: number;
 }
@@ -1297,6 +1301,15 @@ export interface OverviewGasPoint {
   label: string;
   avg_ppm: number | null;
   contributing_nodes: number;
+}
+
+export interface OverviewGasNodeSeries {
+  branch_id?: string;
+  branch_name?: string;
+  source_id: string;
+  label: string;
+  calibrated: boolean;
+  values: Array<number | null>;
 }
 
 export interface OverviewComplaintsPoint {
@@ -1382,10 +1395,15 @@ export interface BranchOverviewAnalytics {
   machines: OverviewMachineMetric[];
   revenue_series: OverviewRevenuePoint[];
   gas_series: {
-    aggregation_mode: "uncalibrated" | "single_node" | "multi_node_average";
+    aggregation_mode:
+      | "uncalibrated"
+      | "single_node"
+      | "multi_node_separate"
+      | "multi_node_average";
     node_count: number;
     nodes: OverviewGasNodeSummary[];
     series: OverviewGasPoint[];
+    node_series?: OverviewGasNodeSeries[];
   };
   complaints: {
     implemented: boolean;

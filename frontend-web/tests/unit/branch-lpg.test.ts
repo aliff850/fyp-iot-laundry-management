@@ -228,7 +228,7 @@ describe("LpgSafetyPanel & LpgWorkspaceView", () => {
     expect(text).not.toContain("Recalibrate gas");
     expect(text).toContain("Online");
     expect(raw).toContain("min-h-11");
-    expect(raw).toContain("bg-navy");
+    expect(raw).toContain("rounded-full");
     expect(raw).not.toContain("size-2 rounded-full");
     expect(raw).not.toContain("bg-control");
     expect(raw).not.toContain("font-mono");
@@ -273,8 +273,8 @@ describe("LpgSafetyPanel & LpgWorkspaceView", () => {
     expect(text).not.toContain("Recalibrate gas");
     expect(text).not.toContain("Complete tank swap");
     expect(text).toContain("Morning cylinder swap");
-    expect(raw).toContain("bg-ink");
-    expect(raw).toContain("text-surface");
+    expect(raw).toContain("bg-navy");
+    expect(raw).toContain("text-ink");
   });
 
   it("renders Low mode reminder badge when fuel falls below 15% without creating an Incident badge", () => {

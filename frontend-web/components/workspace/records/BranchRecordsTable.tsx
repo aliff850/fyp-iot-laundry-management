@@ -18,6 +18,7 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
+import { Button } from "@/components/ui";
 
 export interface BranchRecordsTableProps {
   branchId: string;
@@ -257,7 +258,7 @@ export function BranchRecordsTable({
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-md border border-line bg-surface p-4 sm:p-5"
+      className="rounded-xl border border-line bg-surface p-4 sm:p-5"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 id={headingId} className="text-base font-bold text-ink">
@@ -285,8 +286,8 @@ export function BranchRecordsTable({
                   onClick={() => handleScopeChange(scopeOption)}
                   className={
                     active
-                      ? "min-h-11 whitespace-nowrap rounded-md border border-navy-selected bg-navy-selected px-4 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-md border border-control bg-canvas px-4 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-4 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-4 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   }
                 >
                   {SCOPE_LABELS[scopeOption]}
@@ -311,7 +312,7 @@ export function BranchRecordsTable({
       {errorMessage && (
         <div
           role="status"
-          className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
+          className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
         >
           {errorMessage}
         </div>
@@ -320,7 +321,7 @@ export function BranchRecordsTable({
       {/* Mobile Cards (320px - 767px) */}
       <div className="mt-4 space-y-3 md:hidden">
         {items.length === 0 ? (
-          <div className="rounded-md border border-rule bg-raised px-4 py-6 text-center text-xs text-muted">
+          <div className="rounded-lg border border-rule bg-raised px-4 py-6 text-center text-xs text-muted">
             No matching {SCOPE_SUBJECTS[activeScope]} in this time range.
           </div>
         ) : (
@@ -330,7 +331,7 @@ export function BranchRecordsTable({
               return (
                 <article
                   key={lpg.record_id}
-                  className="rounded-md border border-rule bg-raised p-3.5 text-xs"
+                  className="rounded-lg border border-rule bg-raised p-3.5 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-semibold text-ink">{lpg.device_label}</span>
@@ -359,7 +360,7 @@ export function BranchRecordsTable({
               return (
                 <article
                   key={env.record_id}
-                  className="rounded-md border border-rule bg-raised p-3.5 text-xs"
+                  className="rounded-lg border border-rule bg-raised p-3.5 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-semibold text-ink">{env.device_label}</span>
@@ -391,12 +392,12 @@ export function BranchRecordsTable({
             return (
               <article
                 key={cycle.cycle_id}
-                className="rounded-md border border-rule bg-raised p-3.5 text-xs"
+                className="rounded-lg border border-rule bg-raised p-3.5 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="font-semibold text-ink">{cycle.device_label}</span>
                   <span
-                    className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium ${outcomeBadgeClass(
+                    className={`shrink-0 rounded-lg border px-2 py-0.5 text-xs font-medium ${outcomeBadgeClass(
                       cycle.outcome
                     )}`}
                   >
@@ -437,7 +438,7 @@ export function BranchRecordsTable({
 
       {/* Desktop & Tablet Scrollable Table (>= 768px) */}
       <div
-        className="mt-4 hidden overflow-x-auto rounded-md border border-rule md:block"
+        className="mt-4 hidden overflow-x-auto rounded-xl border border-rule md:block"
         role="region"
         aria-label={`${title} table`}
       >
@@ -584,7 +585,7 @@ export function BranchRecordsTable({
                     )}
                     <td className="whitespace-nowrap px-3.5 py-2.5">
                       <span
-                        className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium ${outcomeBadgeClass(
+                        className={`inline-block rounded-lg border px-2 py-0.5 text-xs font-medium ${outcomeBadgeClass(
                           cycle.outcome
                         )}`}
                       >
@@ -605,22 +606,18 @@ export function BranchRecordsTable({
           Page {page} of {totalPages}
         </span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button variant="secondary" size="sm" className="flex-1 sm:flex-initial"
             disabled={isPending || page <= 1}
             onClick={() => handlePageStep(-1)}
-            className="min-h-11 flex-1 rounded-md border border-control bg-navy px-4 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:flex-initial"
           >
             Previous
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button variant="secondary" size="sm" className="flex-1 sm:flex-initial"
             disabled={isPending || page >= totalPages}
             onClick={() => handlePageStep(1)}
-            className="min-h-11 flex-1 rounded-md border border-control bg-navy px-4 text-xs font-medium text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:flex-initial"
           >
             Next
-          </button>
+          </Button>
         </div>
       </div>
     </section>

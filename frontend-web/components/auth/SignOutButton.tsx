@@ -5,7 +5,7 @@ import Link from "next/link";
 import { LogOut, User } from "lucide-react";
 import { Notice } from "@/components/auth/AuthForm";
 import { useSignOutAction } from "@/components/auth/useSignOutAction";
-import { secondaryButton } from "@/lib/auth/styles";
+import { Button } from "@/components/ui";
 
 interface SignOutButtonProps {
   variant?: "dropdown" | "button";
@@ -52,13 +52,12 @@ export function SignOutButton({ variant = "dropdown" }: SignOutButtonProps) {
         className="space-y-4"
       >
         {state.message && <Notice>{state.message}</Notice>}
-        <button
+        <Button variant="subtle" className="w-full"
           type="submit"
           disabled={isPending}
-          className={`${secondaryButton} w-full`}
         >
           {isPending ? "Signing out…" : "Sign out"}
-        </button>
+        </Button>
       </form>
     );
   }
@@ -83,14 +82,14 @@ export function SignOutButton({ variant = "dropdown" }: SignOutButtonProps) {
           role="menu"
           aria-orientation="vertical"
           aria-labelledby="user-menu-button"
-          className="absolute right-0 top-full mt-2 w-48 rounded-md border border-line bg-surface p-1.5 shadow-xl z-50 focus:outline-none"
+          className="absolute right-0 top-full mt-2 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-xl z-50 focus:outline-none"
         >
           <div className="py-1" role="none">
             <Link
               href="/account"
               role="menuitem"
               onClick={() => setIsOpen(false)}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded px-3 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
             >
               <User className="size-4 shrink-0 text-muted" aria-hidden="true" />
               <span>Account</span>
@@ -108,7 +107,7 @@ export function SignOutButton({ variant = "dropdown" }: SignOutButtonProps) {
                 type="submit"
                 role="menuitem"
                 disabled={isPending}
-                className="flex min-h-11 w-full items-center gap-2.5 rounded px-3 py-2 text-xs font-medium text-negative transition-colors duration-150 hover:bg-negative/15 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-h-11 sm:min-h-9 w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-xs font-medium text-negative transition-all duration-150 ease-out motion-safe:enabled:active:scale-95 hover:bg-negative/15 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted"
               >
                 <LogOut className="size-4 shrink-0" aria-hidden="true" />
                 <span>{isPending ? "Signing out…" : "Sign Out"}</span>

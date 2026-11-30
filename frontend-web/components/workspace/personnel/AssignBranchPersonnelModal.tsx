@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { UserPlus, X } from "lucide-react";
 import { assignPersonnelToBranch } from "@/app/personnel/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
+import { Button, FormField, Select } from "@/components/ui";
 import { formatRoleBadge } from "@/components/workspace/personnel/PersonnelDirectoryTable";
 import type { OrganizationPersonnel } from "@/lib/auth/business";
 
@@ -145,14 +146,10 @@ export function AssignBranchPersonnelModal({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={handleOpen}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded bg-accent px-4 py-2 font-sans text-sm font-medium text-ink transition-colors hover:bg-accent/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-      >
+      <Button variant="primary" onClick={handleOpen}>
         <UserPlus className="size-4 shrink-0" aria-hidden="true" />
         <span>Assign Personnel</span>
-      </button>
+      </Button>
 
       <dialog
         ref={dialogRef}
@@ -166,7 +163,7 @@ export function AssignBranchPersonnelModal({
           }
         }}
         aria-labelledby="assign-branch-personnel-title"
-        className="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-md border border-line bg-surface p-0 font-sans text-ink backdrop:bg-canvas/75 backdrop:backdrop-blur-xs open:flex"
+        className="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 font-sans text-ink backdrop:bg-canvas/75 backdrop:backdrop-blur-xs open:flex"
       >
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
           <div className="min-w-0">
@@ -178,15 +175,13 @@ export function AssignBranchPersonnelModal({
             </h3>
             <p className="mt-0.5 truncate text-xs text-muted">{branchName}</p>
           </div>
-          <button
-            type="button"
+          <Button variant="ghost" size="icon"
             onClick={handleClose}
             disabled={isPending}
             aria-label="Close modal"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded border border-transparent text-muted transition-colors hover:border-line hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
           >
             <X className="size-4" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
 
         {eligiblePersonnel.length === 0 ? (
@@ -196,32 +191,23 @@ export function AssignBranchPersonnelModal({
               branch.
             </p>
             <div className="flex justify-end">
-              <button
-                type="button"
+              <Button variant="subtle"
                 onClick={handleClose}
-                className="inline-flex min-h-11 items-center justify-center rounded border border-line bg-raised px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-control focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Close
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4 p-5">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="assign-personnel-member"
-                className="block text-xs font-medium text-muted"
-              >
-                Personnel
-              </label>
-              <select
+            <FormField label="Personnel" htmlFor="assign-personnel-member">
+              <Select
                 id="assign-personnel-member"
                 name="userId"
                 value={selectedUserId}
                 onChange={(event) => handlePersonChange(event.target.value)}
                 disabled={isPending}
                 required
-                className="min-h-11 w-full rounded border border-line bg-control px-3 py-2 font-sans text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
               >
                 {eligiblePersonnel.map((person) => {
                   const roleLabel = formatRoleBadge(person.role).label;
@@ -231,17 +217,19 @@ export function AssignBranchPersonnelModal({
                     </option>
                   );
                 })}
-              </select>
-            </div>
+              </Select>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="assign-personnel-role"
-                className="block text-xs font-medium text-muted"
-              >
-                Assigned Role
-              </label>
-              <select
+            <FormField
+              label="Assigned Role"
+              htmlFor="assign-personnel-role"
+              helpText={
+                hasAssignedBranchManager
+                  ? "A Branch Manager is already assigned to this branch."
+                  : undefined
+              }
+            >
+              <Select
                 id="assign-personnel-role"
                 name="role"
                 value={selectedRole}
@@ -250,37 +238,34 @@ export function AssignBranchPersonnelModal({
                 }
                 disabled={isPending}
                 required
-                className="min-h-11 w-full rounded border border-line bg-control px-3 py-2 font-sans text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
               >
                 {availableRoles.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
-              </select>
-              {hasAssignedBranchManager && (
-                <p className="text-xs text-muted">
-                  A Branch Manager is already assigned to this branch.
-                </p>
-              )}
-            </div>
+              </Select>
+            </FormField>
 
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
+              <Button
+                variant="subtle"
                 onClick={handleClose}
                 disabled={isPending}
-                className="inline-flex min-h-11 items-center justify-center rounded border border-line bg-raised px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-control focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                fullWidthOnMobile
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                disabled={isPending || !selectedPerson}
-                className="inline-flex min-h-11 items-center justify-center rounded bg-accent px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-accent/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                variant="primary"
+                disabled={!selectedPerson}
+                loading={isPending}
+                loadingLabel="Assigning…"
+                fullWidthOnMobile
               >
-                {isPending ? "Assigning…" : "Assign to Branch"}
-              </button>
+                Assign to Branch
+              </Button>
             </div>
           </form>
         )}

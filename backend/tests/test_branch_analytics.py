@@ -125,7 +125,7 @@ def test_multi_branch_aggregation_separates_identical_source_ids():
     assert result["summary"]["estimated_revenue_myr"] == "10.00"
     assert result["summary"]["avg_gas_ppm"] == 15.0
     assert result["summary"]["gas_node_count"] == 2
-    assert result["summary"]["gas_aggregation_mode"] == "multi_node_average"
+    assert result["summary"]["gas_aggregation_mode"] == "multi_node_separate"
 
     assert len(result["machines"]) == 2
     assert result["machines"][0]["branch_name"] == "MSU Shah Alam"
@@ -140,6 +140,18 @@ def test_multi_branch_aggregation_separates_identical_source_ids():
     assert result["gas_series"]["nodes"][0]["period_avg_ppm"] == 10.0
     assert result["gas_series"]["nodes"][1]["branch_name"] == "Subang SS15"
     assert result["gas_series"]["nodes"][1]["period_avg_ppm"] == 20.0
+
+    # Per-node series are returned separately (never cross-averaged between branches)
+    assert len(result["gas_series"]["node_series"]) == 2
+    ns0, ns1 = result["gas_series"]["node_series"]
+    assert ns0["branch_name"] == "MSU Shah Alam"
+    assert ns0["source_id"] == "esp32-lpg-01"
+    assert [v for v in ns0["values"] if v is not None] == [10.0]
+    assert ns1["branch_name"] == "Subang SS15"
+    assert ns1["source_id"] == "esp32-lpg-01"
+    assert [v for v in ns1["values"] if v is not None] == [20.0]
+    assert len(ns0["values"]) == len(result["gas_series"]["series"])
+    assert len(ns1["values"]) == len(result["gas_series"]["series"])
 
     # Branch comparison sorted by revenue descending
     assert [b["branch_name"] for b in result["branch_breakdown"]] == ["Subang SS15", "MSU Shah Alam"]

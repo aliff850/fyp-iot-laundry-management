@@ -555,12 +555,33 @@ def aggregate_branch_overview_analytics(
             "contributing_nodes": len(node_means),
         })
 
+    gas_node_series: list[dict[str, Any]] = []
+    for node in lpg_nodes:
+        n_key = (str(node.get("branch_id") or branch_id), node["source_id"])
+        if n_key not in calibrated_node_keys_seen:
+            continue
+        values: list[float | None] = []
+        for entry in buckets:
+            acc = bucket_node_sums[entry["bucket"]].get(n_key)
+            values.append(round(acc[0] / acc[1], 1) if (acc and acc[1] > 0) else None)
+        series_item: dict[str, Any] = {
+            "source_id": node["source_id"],
+            "label": lpg_labels[n_key],
+            "calibrated": True,
+            "values": values,
+        }
+        if node.get("branch_id") is not None:
+            series_item["branch_id"] = str(node["branch_id"])
+        if node.get("branch_name") is not None:
+            series_item["branch_name"] = node["branch_name"]
+        gas_node_series.append(series_item)
+
     if not calibrated_node_keys:
         gas_mode = "uncalibrated"
     elif len(calibrated_node_keys) == 1:
         gas_mode = "single_node"
     else:
-        gas_mode = "multi_node_average"
+        gas_mode = "multi_node_separate"
 
     overall_gas_avg = (
         round(sum(contributing_period_avgs) / len(contributing_period_avgs), 1)
@@ -666,6 +687,7 @@ def aggregate_branch_overview_analytics(
             "node_count": len(calibrated_node_keys),
             "nodes": nodes_summary,
             "series": gas_bucket_series,
+            "node_series": gas_node_series,
         },
         "incident_metrics": incident_metrics,
         "complaints": {

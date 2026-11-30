@@ -9,6 +9,7 @@ import {
 } from "@/app/branches/actions";
 import type { GeocodeResult } from "@/lib/auth/business";
 import { attachResilientOsmTileLayer } from "@/lib/maps/tileLayer";
+import { Button, Input } from "@/components/ui";
 
 const MALAYSIA_CENTER: [number, number] = [4.2105, 101.9758];
 const MALAYSIA_DEFAULT_ZOOM = 6;
@@ -268,13 +269,13 @@ export function BranchLocationPicker({
   return (
     <div className="space-y-3">
       {allowAddressSearch && (
-        <div className="space-y-2 rounded-md border border-line bg-raised/40 p-3">
+        <div className="space-y-2 rounded-lg border border-line bg-raised/40 p-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <label htmlFor="branch-address-search" className="sr-only">
               Search map pin address
             </label>
             <div className="relative flex-1">
-              <input
+              <Input
                 id="branch-address-search"
                 type="search"
                 value={searchQuery}
@@ -291,8 +292,7 @@ export function BranchLocationPicker({
                     void runAddressSearch(searchQuery, { showShortError: true });
                   }
                 }}
-                placeholder="Type street, landmark, or city to drop pin (e.g., Jalan Universiti, Shah Alam)"
-                className="min-h-11 w-full rounded-md border border-control bg-canvas px-3 pr-10 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                placeholder="Type street, landmark, or city to drop pin (e.g., Jalan Universiti, Shah Alam)" className="pr-10"
               />
               {searching && (
                 <Loader2
@@ -303,32 +303,28 @@ export function BranchLocationPicker({
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {trimmedContext.length >= 3 && (
-                <button
-                  type="button"
+                <Button variant="subtle" size="sm"
                   onClick={() => {
                     clearPendingDebounce();
                     setSearchQuery(trimmedContext);
                     void runAddressSearch(trimmedContext, { showShortError: true });
                   }}
                   disabled={searching}
-                  className="inline-flex min-h-11 items-center justify-center rounded-md border border-control bg-surface px-3 text-xs font-medium text-muted hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   Use branch address
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <Button variant="accent-subtle"
                 onClick={() => {
                   clearPendingDebounce();
                   void runAddressSearch(searchQuery, { showShortError: true });
                 }}
                 disabled={searching}
                 aria-busy={searching}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-accent/50 bg-accent/15 px-4 text-xs font-semibold text-ink hover:bg-accent/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 sm:text-sm"
               >
                 <Search className="size-4 shrink-0 text-accent" aria-hidden="true" />
                 <span>{searching ? "Searching…" : "Search"}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -343,14 +339,12 @@ export function BranchLocationPicker({
               <span>
                 No matching public locations found. Click on the map below to place the pin manually.
               </span>
-              <button
-                type="button"
+              <Button variant="ghost" size="icon"
                 onClick={handleDismissSearchResults}
                 aria-label="Dismiss map search notice"
-                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-muted hover:text-ink"
               >
                 <X className="size-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             </div>
           )}
 
@@ -360,14 +354,12 @@ export function BranchLocationPicker({
                 <span className="text-xs font-medium text-muted">
                   Tap a result to move the map pin
                 </span>
-                <button
-                  type="button"
+                <Button variant="secondary" size="sm"
                   onClick={handleDismissSearchResults}
-                  className="inline-flex min-h-9 items-center gap-1 rounded px-2 text-xs text-muted hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                   <span>Close</span>
-                </button>
+                </Button>
               </div>
               {searchResults.map((item, idx) => (
                 <button
@@ -376,7 +368,7 @@ export function BranchLocationPicker({
                   role="option"
                   aria-selected={false}
                   onClick={() => handleSelectResult(item)}
-                  className="flex min-h-11 w-full flex-col gap-0.5 rounded-md border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  className="flex min-h-11 w-full flex-col gap-0.5 rounded-xl border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                 >
                   <span className="min-w-0 text-xs font-medium text-ink break-words">
                     {item.display_name}
@@ -401,14 +393,12 @@ export function BranchLocationPicker({
         </div>
 
         {hasCoords && (
-          <button
-            type="button"
+          <Button variant="subtle" size="sm"
             onClick={handleClearPin}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-control bg-raised px-3 text-xs font-medium text-muted hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <X className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Clear pin</span>
-          </button>
+          </Button>
         )}
       </div>
 
@@ -416,27 +406,25 @@ export function BranchLocationPicker({
         ref={container}
         role="application"
         aria-label="Interactive map for selecting branch coordinates"
-        className="relative z-0 isolate h-80 w-full overflow-hidden rounded-md border border-line md:h-96"
+        className="relative z-0 isolate h-80 w-full overflow-hidden rounded-xl border border-line md:h-96"
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-faint">Zoom to:</span>
           {REGION_PRESETS.map((preset) => (
-            <button
+            <Button variant="subtle" size="sm"
               key={preset.label}
-              type="button"
               onClick={() => handleJumpToPreset(preset.coords, preset.zoom)}
-              className="inline-flex min-h-11 items-center rounded-md border border-line bg-surface px-2.5 text-xs text-muted hover:bg-navy-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               {preset.label}
-            </button>
+            </Button>
           ))}
         </div>
 
         <div className="flex items-center gap-2">
           {hasCoords ? (
-            <span className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-line bg-navy px-2.5 py-1 text-xs tabular-nums text-ink">
+            <span className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-navy px-2.5 py-1 text-xs tabular-nums text-ink">
               <span className="text-positive font-semibold" aria-hidden="true">PIN</span>
               <span>
                 {latitude}, {longitude}
