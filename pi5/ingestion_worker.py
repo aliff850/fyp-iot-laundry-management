@@ -505,6 +505,28 @@ class EdgeIngestionWorker:
                     maintenance_mode=maint_mode,
                 ),
             )
+        if (
+            "gross_weight_kg" in sensor_data
+            or "weight_valid" in quality
+            or "weight_valid" in sensor_data
+        ):
+            weight_valid = (
+                quality.get("weight_valid") is not False
+                and sensor_data.get("weight_valid") is not False
+            )
+            self._persist_condition_step(
+                conn,
+                source_id,
+                "lpg_scale_fault",
+                lambda st: self.hysteresis_tracker.evaluate_scale_health(
+                    st,
+                    gross_weight_kg=sensor_data.get("gross_weight_kg"),
+                    weight_valid=weight_valid,
+                    sample_identity=sample_identity,
+                    sample_at=sample_at,
+                    maintenance_mode=maint_mode,
+                ),
+            )
 
     def _record_machine_condition(
         self,

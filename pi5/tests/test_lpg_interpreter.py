@@ -473,3 +473,38 @@ def test_short_ppm_burst_vs_sustained_leak_auto_escalation_and_heartbeat():
     assert hb_tr["severity"] == "critical"
     assert hb_tr["evidence"]["peak_ppm"] == 52.0
     assert hb_tr["evidence"]["duration_seconds"] == 120
+
+
+def test_scale_fault_entry_and_recovery():
+    tracker = lpg_interpreter.HysteresisStateTracker()
+    base = datetime(2026, 12, 2, 17, 0, 0, tzinfo=timezone.utc)
+    st = lpg_interpreter.ConditionTrackerState("gw-1", "lpg-node-01", "lpg_scale_fault")
+
+    # 1. Negative gross weight (< -0.20 kg) opens SCALE_FAULT after 3 samples
+    for idx in range(3):
+        st, tr = tracker.evaluate_scale_health(
+            st,
+            gross_weight_kg=-2.62,
+            weight_valid=False,
+            sample_identity=f"neg:{idx}",
+            sample_at=base + timedelta(seconds=idx * 5),
+        )
+    assert tr is not None
+    assert tr["transition_type"] == "opened"
+    assert tr["fault_code"] == "SCALE_FAULT"
+    assert tr["severity"] == "warning"
+    ep = tr["episode_id"]
+
+    # 2. Valid non-negative weight clears SCALE_FAULT after 3 samples
+    for idx in range(3):
+        st, tr = tracker.evaluate_scale_health(
+            st,
+            gross_weight_kg=2.64,
+            weight_valid=True,
+            sample_identity=f"ok:{idx}",
+            sample_at=base + timedelta(seconds=30 + idx * 5),
+        )
+    assert tr is not None
+    assert tr["transition_type"] == "cleared"
+    assert tr["episode_id"] == ep
+    assert st.active_episode_id is None
