@@ -64,6 +64,11 @@ def test_explain_fault_supports_lpg_domain_and_empty_code():
     assert "IMMINENT FIRE & EXPLOSION DANGER" in lpg["safety_precautions"]
     assert "Evacuate" in lpg["safety_precautions"]
 
+    scale_fault = fault_catalog.explain_fault("SCALE_FAULT", domain="lpg")
+    assert scale_fault is not None
+    assert scale_fault["source_status"] == "spinsense_safety_rule"
+    assert "HX711" in scale_fault["plain_explanation"]
+
 
 class _Result:
     def __init__(self, row=None, rows=None):

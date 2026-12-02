@@ -992,6 +992,56 @@ class HysteresisStateTracker:
             sample_at=ts,
         )
 
+    def evaluate_scale_health(
+        self,
+        state: ConditionTrackerState,
+        *,
+        gross_weight_kg: Any,
+        weight_valid: bool,
+        sample_identity: str,
+        sample_at: datetime,
+        maintenance_mode: bool = False,
+    ) -> Tuple[ConditionTrackerState, Optional[Dict[str, Any]]]:
+        """Detect invalid HX711 scale readings or corrupted negative tare offsets."""
+        ts = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
+        if maintenance_mode or self._is_stale_or_duplicate(state, sample_identity, ts):
+            return state, None
+
+        gross = finite_float(gross_weight_kg)
+        is_fault = (not weight_valid) or (gross is None) or (gross < -0.20)
+        active = state.active_severity
+        target: Optional[str] = None
+        fault_code: Optional[str] = None
+        summary = (
+            f"Scale reading normalized at {gross:.2f} kg"
+            if gross is not None
+            else "Scale reading normalized"
+        )
+
+        if active is None and is_fault:
+            target, fault_code = "warning", "SCALE_FAULT"
+            if gross is not None and gross < -0.20:
+                summary = f"Scale reported invalid negative gross weight ({gross:.2f} kg); check tare or load cell"
+            else:
+                summary = "HX711 scale failed to report a valid weight reading"
+        elif active is not None and not is_fault and gross >= -0.05:
+            target = "normal"
+
+        return self._apply_hysteresis_target(
+            state,
+            target=target,
+            domain="lpg",
+            fault_code=fault_code,
+            fault_name=None,
+            summary=summary,
+            evidence={
+                "gross_weight_kg": round(gross, 3) if gross is not None else None,
+                "weight_valid": bool(weight_valid),
+            },
+            sample_identity=sample_identity,
+            sample_at=ts,
+        )
+
     def evaluate_machine_fault(
         self,
         state: ConditionTrackerState,

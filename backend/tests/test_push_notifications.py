@@ -409,3 +409,36 @@ def test_edge_sync_batch_evaluates_only_newest_lpg_sample_per_device(monkeypatch
         assert seen_samples == ["2026-11-16T01:09:00Z"]
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_stale_lpg_critical_still_dispatches_push(monkeypatch):
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = None
+    dispatched: list[dict] = []
+
+    monkeypatch.setattr(
+        push_notifications,
+        "_dispatch_alerts_for_device",
+        lambda _c, **kwargs: dispatched.extend(kwargs["alerts"]) or len(kwargs["alerts"]),
+    )
+    device = {
+        "id": DEV_L1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "lpg-node-01",
+        "label": "LPG Node 01",
+        "status": "active",
+    }
+    sent = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={
+            "freshness": "stale",
+            "sample_at": "2026-12-02T17:00:45Z",
+            "values": {"lpg_percent": 0.0},
+            "quality": {"maintenance_mode": False},
+        },
+        gas_info={"ppm_calibrated": False, "gas_condition": None, "estimated_ppm": None},
+    )
+    assert sent == 1
+    assert [a["kind"] for a in dispatched] == ["lpg_critical"]

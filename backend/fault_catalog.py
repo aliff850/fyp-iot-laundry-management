@@ -278,6 +278,28 @@ _LPG_ENTRIES: dict[str, FaultCatalogEntry] = {
             "Wait for enclosure temperature to recover below 43 C across consecutive valid readings before resolving.",
         ),
     ),
+    "SCALE_FAULT": FaultCatalogEntry(
+        title="LPG Scale Sensor Fault / Invalid Zero",
+        source_status="spinsense_safety_rule",
+        disclaimer="",
+        plain_explanation=(
+            "The HX711 weighing scale stopped responding or reported an invalid negative gross weight (< -0.20 kg), "
+            "which can happen if the node rebooted with a cylinder on the scale or if load-cell wiring is loose."
+        ),
+        likely_causes=(
+            "ESP32 LPG node rebooted while weighted without a saved zero-load offset",
+            "Loose HX711 DOUT/SCK or load-cell bridge wiring",
+            "HX711 ADC lockup requiring a power cycle",
+        ),
+        safety_precautions=(
+            "Confirm ambient LPG PPM readings are normal before inspecting the weighing platform."
+        ),
+        troubleshooting_steps=(
+            "Inspect the HX711 DOUT/SCK and load-cell wires for loose connections.",
+            "Remove the cylinder from the scale and trigger a clean empty-scale tare or power-cycle the node.",
+            "Verify gross weight returns to >= 0.0 kg and matches the physical cylinder before resolving.",
+        ),
+    ),
 }
 
 

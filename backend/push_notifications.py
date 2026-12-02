@@ -364,12 +364,13 @@ def evaluate_and_dispatch_lpg_observation(
     quality = observation.get("quality") if isinstance(observation.get("quality"), dict) else {}
     values = observation.get("values") if isinstance(observation.get("values"), dict) else {}
     fresh = observation.get("freshness") == "fresh"
+    live_ok = observation.get("freshness") in ("fresh", "stale")
     device_status = str(device.get("status") or "active").strip().lower()
     is_maint = device_status == "maintenance" or bool(
-        observation.get("freshness") in ("fresh", "stale")
+        live_ok
         and quality.get("maintenance_mode") is True
     )
-    curr_band = _lpg_fill_band(values.get("lpg_percent")) if (fresh and not is_maint) else None
+    curr_band = _lpg_fill_band(values.get("lpg_percent")) if (live_ok and not is_maint) else None
     ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
     raw_gas_cond = gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None
     curr_gas = str(raw_gas_cond) if raw_gas_cond in ("normal", "warning", "critical") else None
@@ -428,7 +429,7 @@ def evaluate_and_dispatch_lpg_observation(
         )
 
     pct = values.get("lpg_percent")
-    if fresh and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
+    if live_ok and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
         if curr_band == "critical" and prev_band != "critical":
             alerts.append(
                 {

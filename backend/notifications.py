@@ -257,11 +257,12 @@ def _build_lpg_summaries_and_events(
             or bool(obs and obs["freshness"] in ("fresh", "stale") and quality.get("maintenance_mode") is True)
         )
         fresh = bool(obs and obs.get("freshness") == "fresh")
+        live_ok = bool(obs and obs.get("freshness") in ("fresh", "stale"))
         values = (obs or {}).get("values") or {}
         gas_info = _gas_interpretation_from_observation(obs)
         ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
         sample_at_iso = (obs or {}).get("sample_at") or checked_at_iso
-        pct = values.get("lpg_percent") if fresh else None
+        pct = values.get("lpg_percent") if live_ok else None
 
         devices.append({
             "branch_id": branch_id_str,
@@ -300,7 +301,7 @@ def _build_lpg_summaries_and_events(
 
         active_inc_id = str(row["active_incident_id"]) if row.get("active_incident_id") else None
 
-        if fresh and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
+        if live_ok and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
             if pct < 5:
                 events.append({
                     "id": f"live:{branch_id_str}:lpg:{source_id}:critical",

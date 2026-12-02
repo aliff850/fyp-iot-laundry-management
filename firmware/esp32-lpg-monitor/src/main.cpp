@@ -3,6 +3,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <Arduino.h>
+#include <Preferences.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <Wire.h>
@@ -46,6 +47,9 @@ DHT dht(DHT_PIN, DHTTYPE);
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 HX711 scale;
+Preferences scalePrefs;
+uint8_t scaleMissCount = 0;
+bool scaleReadingValid = true;
 
 // --- Scale & Operation Constants ---
 const float CALIBRATION_FACTOR = 20632.40;
@@ -234,6 +238,16 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   } else if (body.indexOf("\"online\"") >= 0) {
     nodeMode = "online";
   }
+  if (body.indexOf("\"tare\":true") >= 0 && scale.is_ready()) {
+    scale.tare(20);
+    long newOffset = scale.get_offset();
+    scalePrefs.putLong("scale_offset", newOffset);
+    scalePrefs.putBool("has_offset", true);
+    scaleMissCount = 0;
+    scaleReadingValid = true;
+    Serial.print("Remote tare complete. Saved NVS offset: ");
+    Serial.println(newOffset);
+  }
 }
 
 // Non-blocking Wi-Fi and MQTT connection manager
@@ -306,16 +320,36 @@ void setup() {
   // Initialize HX711
   scale.begin(LOADCELL_DOUT_PIN, LOADCELL_SCK_PIN);
   unsigned long start_time = millis();
-  while (!scale.is_ready()) {
-    delay(100);
-    if (millis() - start_time > 3000) {
-      Serial.println("HX711 not responding. Check wiring.");
+  bool hxReady = false;
+  while (millis() - start_time <= 3000) {
+    if (scale.is_ready()) {
+      hxReady = true;
       break;
     }
+    delay(100);
+  }
+  if (!hxReady) {
+    Serial.println("HX711 not responding. Check wiring.");
   }
 
   scale.set_scale(CALIBRATION_FACTOR);
-  scale.tare(20);
+  scalePrefs.begin("spinsense", false);
+  bool hasSavedOffset = scalePrefs.getBool("has_offset", false);
+  if (hasSavedOffset) {
+    long savedOffset = scalePrefs.getLong("scale_offset", 0L);
+    scale.set_offset(savedOffset);
+    Serial.print("Restored saved scale offset from NVS: ");
+    Serial.println(savedOffset);
+  } else if (hxReady) {
+    scale.tare(20);
+    long newOffset = scale.get_offset();
+    scalePrefs.putLong("scale_offset", newOffset);
+    scalePrefs.putBool("has_offset", true);
+    Serial.print("First-boot tare complete. Saved NVS offset: ");
+    Serial.println(newOffset);
+  } else {
+    scaleReadingValid = false;
+  }
   Serial.println("Scale initialized.");
 
   // Register Wi-Fi Event Diagnostics
@@ -379,9 +413,18 @@ void loop() {
     lastDisplayTime = currentMillis;
 
     if (scale.wait_ready_timeout(100)) {
+      scaleMissCount = 0;
       grossKg = scale.get_units(3); // 3-sample average for responsive updates
       if (grossKg < 0.03f && grossKg > -0.03f) {
         grossKg = 0.0f;
+      }
+      scaleReadingValid = isfinite(grossKg) && (grossKg >= -0.20f);
+    } else {
+      if (scaleMissCount < 255) {
+        scaleMissCount++;
+      }
+      if (scaleMissCount >= 10) {
+        scaleReadingValid = false;
       }
     }
 
@@ -479,7 +522,8 @@ void loop() {
           "\"data\":{\"mq6_raw_adc\":%d,\"voltage\":%s,\"temperature\":%s,\"humidity\":%s,\"lpg_weight_kg\":%s,\"gross_weight_kg\":%s,"
           "\"lpg_percent\":%s,\"sequence\":%lu}}",
           DEVICE_ID, static_cast<unsigned long>(bootId), isnan(cachedTemp) ? "false" : "true",
-          isnan(cachedHumidity) ? "false" : "true", isfinite(grossKg) ? "true" : "false",
+          isnan(cachedHumidity) ? "false" : "true",
+          (scaleReadingValid && isfinite(grossKg)) ? "true" : "false",
           cachedGasADC, voltageText, temperatureText, humidityText, gasText, grossText,
           percentText, telemetrySequence);
 
