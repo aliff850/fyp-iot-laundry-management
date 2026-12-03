@@ -442,3 +442,25 @@ def test_stale_lpg_critical_still_dispatches_push(monkeypatch):
     )
     assert sent == 1
     assert [a["kind"] for a in dispatched] == ["lpg_critical"]
+
+
+def test_send_web_push_uses_high_urgency_ttl_and_copies_claims(monkeypatch):
+    captured: dict = {}
+
+    def fake_webpush(**kwargs):
+        kwargs["vapid_claims"]["aud"] = "https://fcm.googleapis.com"
+        captured.update(kwargs)
+
+    monkeypatch.setattr(push_notifications, "webpush", fake_webpush)
+    original_claims = {"sub": "mailto:ops@example.com"}
+
+    push_notifications._send_web_push(
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "k1", "auth": "a1"}},
+        '{"title":"Alert"}',
+        "priv-key",
+        original_claims,
+    )
+
+    assert captured["ttl"] == 900
+    assert captured["headers"] == {"Urgency": "high"}
+    assert "aud" not in original_claims

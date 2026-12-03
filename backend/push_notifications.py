@@ -98,8 +98,9 @@ def _send_web_push(
         subscription_info=subscription_info,
         data=payload_json,
         vapid_private_key=vapid_private_key,
-        vapid_claims=vapid_claims,
-        ttl=300,
+        vapid_claims=dict(vapid_claims),
+        ttl=900,
+        headers={"Urgency": "high"},
     )
 
 

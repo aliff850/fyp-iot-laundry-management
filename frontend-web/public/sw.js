@@ -48,10 +48,20 @@ self.addEventListener("push", (event) => {
     badge: "/branding/icon-192x192.png",
     tag,
     renotify: true,
+    vibrate: [200, 100, 200],
+    requireInteraction: payload.severity === "negative",
     data: { url },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options).catch(() =>
+      self.registration.showNotification(title, {
+        body,
+        tag,
+        data: { url },
+      }),
+    ),
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {
