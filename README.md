@@ -32,17 +32,18 @@
 
 1. [Problem Statement & User Roles](#1-problem-statement--user-roles)
 2. [System Architecture](#2-system-architecture)
-3. [End-to-End Setup & Onboarding Workflow](#3-end-to-end-setup--onboarding-workflow)
-4. [Repository Structure](#4-repository-structure)
-5. [Embedded Hardware & Firmware (`firmware/`)](#5-embedded-hardware--firmware-firmware)
-6. [Edge Gateway Layer (`pi5/`)](#6-edge-gateway-layer-pi5)
-7. [Cloud Backend & Database (`backend/`)](#7-cloud-backend--database-backend)
-8. [Operator Web App & PWA (`frontend-web/`)](#8-operator-web-app--pwa-frontend-web)
-9. [Customer Mobile App (`mobile-app/`)](#9-customer-mobile-app-mobile-app)
-10. [Architecture Decision Records (ADRs)](#10-architecture-decision-records-adrs)
-11. [Local Setup & Development Commands](#11-local-setup--development-commands)
-12. [Deployment & Configuration Reference](#12-deployment--configuration-reference)
-13. [Verification, Testing & Evaluation Protocol](#13-verification-testing--evaluation-protocol)
+3. [Business End-to-End Setup & Onboarding Workflow](#3-business-end-to-end-setup--onboarding-workflow)
+4. [Technical End-to-End Setup & Onboarding Workflow](#4-technical-end-to-end-setup--onboarding-workflow)
+5. [Repository Structure](#5-repository-structure)
+6. [Embedded Hardware & Firmware (`firmware/`)](#6-embedded-hardware--firmware-firmware)
+7. [Edge Gateway Layer (`pi5/`)](#7-edge-gateway-layer-pi5)
+8. [Cloud Backend & Database (`backend/`)](#8-cloud-backend--database-backend)
+9. [Operator Web App & PWA (`frontend-web/`)](#9-operator-web-app--pwa-frontend-web)
+10. [Customer Mobile App (`mobile-app/`)](#10-customer-mobile-app-mobile-app)
+11. [Architecture Decision Records (ADRs)](#11-architecture-decision-records-adrs)
+12. [Local Setup & Development Commands](#12-local-setup--development-commands)
+13. [Deployment & Configuration Reference](#13-deployment--configuration-reference)
+14. [Verification, Testing & Evaluation Protocol](#14-verification-testing--evaluation-protocol)
 
 ---
 
@@ -127,42 +128,53 @@ flowchart LR
 
 ---
 
-## 3. End-to-End Setup & Onboarding Workflow
+## 3. Business End-to-End Setup & Onboarding Workflow
 
-If you are deploying SpinSense for a new laundromat branch from scratch, follow this four-stage setup workflow—from physical hardware and Pi 5 connectivity through local account creation, cloud registration, and pairing-key synchronization:
+For laundromat owners, managers, and business stakeholders setting up a new shop on SpinSense, getting from unboxing to live customer visibility takes **five straightforward steps**:
 
 ```mermaid
-flowchart TD
-    subgraph S1["1. Branch Edge Node, Machine & Pi 5 Connectivity"]
-        A1["Configure Pi 5 Gateway<br/>(AP 10.42.0.1/24, WAN uplink, MariaDB, Mosquitto + ACLs)"] --> A2["Flash ESP32 Firmware<br/>(lpg-node-01 &amp; washer-sim-01 with Pi AP &amp; matching MQTT credentials)"]
-        A2 --> A3["Power On Edge Nodes<br/>(ESP32s join Pi AP &amp; publish on local/devices/{id}/...)"]
-        A3 --> A4["Pi ingestion_worker.py<br/>stages unknown nodes in device_discoveries"]
-    end
-
-    subgraph S2["2. Local Pi 5 Dashboard Account Setup"]
-        B1["Connect laptop/phone to Pi 5 AP<br/>Open http://10.42.0.1:5000"] --> B2["First-Time Setup (/setup)<br/>Create Local Staff Account + Installer Account"]
-        B2 --> B3["Save/Download credentials<br/>(written to mode-0600 local_auth.json)"]
-        B3 --> B4["Sign in at /login as Staff<br/>Verify local LPG/machine nodes appear"]
-    end
-
-    subgraph S3["3. Cloud Web Dashboard Registration"]
-        C1["Open Operator Web App (/register/owner)<br/>Sign up &amp; confirm email (/auth/confirm)"] --> C2["Create Organization<br/>(+ optional public logo)"]
-        C2 --> C3["Create Branch (/branches/new)<br/>(Leaflet + Photon address, hours, timezone)"]
-    end
-
-    subgraph S4["4. Sync Web Dashboard with Pi 5 via Pairing Key"]
-        D1["Web: /branches/{id}/hardware-setup<br/>Generate One-Time Pairing Code"] --> D2["Pi 5 Overview: Click 'Sign in as installer'<br/>Enter Installer Account in modal"]
-        D2 --> D3["Pi 5 Gateway setup: Paste Pairing Code<br/>Click 'Claim code'"]
-        D3 --> D4["Web: Verify visual gateway fingerprint<br/>Click 'Confirm' to issue 256-bit credential"]
-        D4 --> D5["Pi sync_worker.py starts HTTPS sync<br/>Web: Approve discovered devices &amp; publish branch"]
-    end
-
-    A4 --> B1
-    B4 --> C1
-    C3 --> D1
+flowchart LR
+    B1["1. Power On Shop Hardware<br/>Gateway + Machines + LPG Scale"] --> B2["2. Set Shop Logins<br/>Staff &amp; Installer Accounts"]
+    B2 --> B3["3. Register Business Online<br/>Company, Logo &amp; Branch"]
+    B3 --> B4["4. Pair Shop with Key<br/>Link Gateway &amp; Approve Units"]
+    B4 --> B5["5. Onboard Team &amp; Go Live<br/>Assign Staff &amp; Publish Branch"]
 ```
 
-### Step-by-Step Walkthrough
+### How It Works in Practice
+
+1. **Power On the Shop Hardware:** Plug in the SpinSense gateway box at your outlet alongside your machine terminals and LPG cylinder scale. Even before connecting to your cloud account, the shop hardware immediately starts monitoring machines, gas safety, and cylinder levels locally.
+2. **Create Your Shop's Local Logins:** Connect a phone or laptop to the shop gateway's Wi-Fi and open its local dashboard once to create two accounts: a **Branch Staff** login (for day-to-day checks inside the outlet) and an **Installer** login (used to connect the outlet to your cloud account).
+3. **Register Your Business Online:** Open the SpinSense Web Portal, sign up as an **Owner**, confirm your email, enter your business name and logo, and create your first branch with its address, contact details, and opening hours.
+4. **Link Your Shop via One-Time Pairing Key:** Generate a one-time pairing code inside your branch's **Hardware Setup** page, enter it on the shop's gateway screen using the Installer login, confirm the verification match, and approve the detected washers, dryers, and LPG tanks so they start syncing live to your dashboard.
+5. **Onboard Your Team & Publish to Customers:** Review and approve join requests from your **Branch Managers**, **Machine Technicians**, and **LPG Technicians**, assign each person to their branches, and toggle **Publish** on the branch so customers can immediately find live machine availability and opening hours in the SpinSense mobile app.
+
+---
+
+## 4. Technical End-to-End Setup & Onboarding Workflow
+
+For engineers and installers deploying a SpinSense branch stack end-to-end—spanning ESP32 firmware, Pi 5 networking/ACLs, local auth initialization, cloud onboarding, and pairing-key exchange:
+
+```mermaid
+flowchart LR
+    subgraph T1["1. Edge Connectivity"]
+        E1["Pi 5 AP + Mosquitto ACLs<br/>(10.42.0.1:1883)"] --> E2["ESP32 Nodes<br/>(local/devices/{id}/...)"]
+    end
+    subgraph T2["2. Pi 5 Local Auth"]
+        P1["/setup: Staff + Installer<br/>(local_auth.json)"] --> P2["/login: Verify<br/>device_discoveries"]
+    end
+    subgraph T3["3. Cloud Onboarding"]
+        W1["/register/owner<br/>+ /auth/confirm"] --> W2["Org + /branches/new<br/>(Leaflet / Photon)"]
+    end
+    subgraph T4["4. Pairing Key Sync"]
+        K1["Web Pairing Code →<br/>Pi Installer 'Claim code'"] --> K2["Fingerprint Confirm →<br/>HTTPS Sync &amp; Approve"]
+    end
+
+    E2 --> P1
+    P2 --> W1
+    W2 --> K1
+```
+
+### Step-by-Step Technical Walkthrough
 
 1. **Pi 5 & Edge Hardware Connectivity:**
    - Provision the Raspberry Pi 5 with its isolated branch Wi-Fi AP (`10.42.0.1/24` on `wlan0`), upstream internet (`wlan1`), MariaDB (`edge_iot` with `pi5/migrations/001`–`014`), Mosquitto bound to `10.42.0.1:1883` using `pi5/spinsense.acl.local` (`/etc/mosquitto/spinsense.acl`), and the systemd worker services (`ingestion_worker`, `sync_worker`, `machine_dispatcher`, `demo_terminal_bridge`, `dashboard`).
@@ -183,7 +195,7 @@ flowchart TD
 
 ---
 
-## 4. Repository Structure
+## 5. Repository Structure
 
 | Path | Role & Contents |
 |---|---|
@@ -200,11 +212,11 @@ flowchart TD
 
 ---
 
-## 5. Embedded Hardware & Firmware (`firmware/`)
+## 6. Embedded Hardware & Firmware (`firmware/`)
 
 Both ESP32 nodes target `board = esp32dev` under PlatformIO (`framework = arduino`, `monitor_speed = 115200`) and keep Wi-Fi/MQTT credentials in git-ignored local headers (`device_config.h`, `terminal_config.h`) copied from `*.example.h`. Firmware uses **branch-agnostic `local/devices/{device_id}/...` MQTT topics**, so nodes do not need reflashing when assigned to a new branch—each device's Mosquitto username must match its `source_id` (e.g., `lpg-node-01`, `washer-sim-01`).
 
-### 5.1 Physical LPG & Environment Monitor (`firmware/esp32-lpg-monitor/`)
+### 6.1 Physical LPG & Environment Monitor (`firmware/esp32-lpg-monitor/`)
 
 Monitors one physical weighing station, ambient temperature/humidity, and combustible gas voltage, displaying status locally on an SSD1306 OLED and publishing telemetry over MQTT.
 
@@ -222,7 +234,7 @@ Monitors one physical weighing station, ambient temperature/humidity, and combus
   - Publishes every `5000 ms` to `local/devices/{device_id}/telemetry` with `device_id`, random `boot_id`, monotonic `sequence`, `quality` flags, and `data` (`mq6_raw_adc`, `voltage`, `temperature`, `humidity`, `lpg_weight_kg`, `gross_weight_kg`, `lpg_percent`, `sequence`).
   - Subscribes (QoS 1) to `local/devices/{device_id}/mode` for edge-driven display mode updates (`online`, `low`, `maintenance`).
 
-### 5.2 Simulated Washer & Checkout Terminal (`firmware/esp32-machine-terminal/`)
+### 6.2 Simulated Washer & Checkout Terminal (`firmware/esp32-machine-terminal/`)
 
 Acts as a physical-display simulated washer (`washer-sim-01`) with persistent LittleFS state (`/washer.json`), a 240×320 SPI TFT UI, three physical tactile buttons, QR code rendering for local demo checkouts, and full remote command execution (`src/machine_engine.h`).
 
@@ -237,11 +249,11 @@ Acts as a physical-display simulated washer (`washer-sim-01`) with persistent Li
 
 ---
 
-## 6. Edge Gateway Layer (`pi5/`)
+## 7. Edge Gateway Layer (`pi5/`)
 
 The Raspberry Pi 5 runs the local branch gateway stack: an isolated Wi-Fi access point (`wlan0` at `10.42.0.1/24` via `hostapd`/`dnsmasq`), upstream internet (`wlan1`), an authenticated Mosquitto 2.x broker bound exclusively to `10.42.0.1:1883` with per-device/service topic ACLs (`pi5/spinsense.acl.local`), MariaDB 11.x (`edge_iot`), Python worker services, and a local Flask/Waitress diagnostic dashboard.
 
-### 6.1 Edge Workers & Responsibilities
+### 7.1 Edge Workers & Responsibilities
 
 | Module | Responsibility |
 |---|---|
@@ -254,7 +266,7 @@ The Raspberry Pi 5 runs the local branch gateway stack: an isolated Wi-Fi access
 | `pi5/demo_checkout.py` & `demo_terminal_bridge.py` | Bridges ESP32 terminal `select` / `cancel` MQTT requests to `demo_checkouts` rows and signed phone checkout URLs (`10.42.0.1:5000/demo/...`). |
 | `pi5/dashboard/` & `local_auth.py` | Waitress-served Flask app (`dashboard.py`, `index.html`, `setup.html`, `login.html`) bound to `10.42.0.1:5000` with first-time setup (`/setup` writing mode-`0600` `local_auth.json` for Staff & Installer accounts), staff session auth (`/login`), modal installer pairing auth (`/api/setup/login`, `/api/setup/pair`), CSRF protection, overview analytics charts, local machine/LPG status, uncommissioned device diagnostics, and guest demo checkout page. |
 
-### 6.2 Local MariaDB Schema (`pi5/migrations/001`–`014`)
+### 7.2 Local MariaDB Schema (`pi5/migrations/001`–`014`)
 
 - `001_gateway_onboarding.sql` – `002_dashboard_device_scope.sql`: `gateway_configuration`, `device_registry`, `device_discoveries`, and attributed `sensor_telemetry` columns (`gateway_id`, `record_id`, `boot_id`, `source_sequence`, `source_kind`, `cloud_acknowledged_at`, `quarantine_reason`).
 - `003_machine_commands.sql` – `008_machine_cycle_cloud_ack.sql`: `machine_commands`, `machine_cycles`, `machine_cycle_daily_runtime`, `demo_checkouts`, `machine_presence`, and cloud cycle ACK flags.
@@ -262,11 +274,11 @@ The Raspberry Pi 5 runs the local branch gateway stack: an isolated Wi-Fi access
 
 ---
 
-## 7. Cloud Backend & Database (`backend/`)
+## 8. Cloud Backend & Database (`backend/`)
 
 Built with **FastAPI**, **Pydantic v2**, **psycopg 3** (PostgreSQL connection pool), **HTTPX**, and **pywebpush**, deployed via `backend/main.py`. An HTTP middleware (`retire_unsecured_prototype`) returns `410 Gone` for any legacy unmigrated prototype route.
 
-### 7.1 FastAPI Domain Modules & API Surface
+### 8.1 FastAPI Domain Modules & API Surface
 
 | Module | Key Endpoints | Responsibility |
 |---|---|---|
@@ -287,7 +299,7 @@ Built with **FastAPI**, **Pydantic v2**, **psycopg 3** (PostgreSQL connection po
 | `notifications.py` & `push_notifications.py` | `GET /notifications`, `GET /push/public-key`, `POST/DELETE /push/subscriptions` | Role- and domain-scoped notification inbox plus VAPID Web Push subscription storage and edge-transition dispatch with retry/attempt tracking. |
 | `public_customer.py` & `customer_reports.py` | `POST/DELETE /organization/logo`, `GET /public/branches`, `GET /public/branches/{id}/availability`, `POST /public/branches/{id}/machines/{id}/reports` | Cursor-paginated cross-organization public directory, privacy-safe 90-day relative `peak_hours` occupancy profile, freshness-gated availability, rate-limited UUID-idempotent guest report intake, and PII-redacted report projections for specialists. |
 
-### 7.2 Cloud PostgreSQL Migrations (`backend/migrations/001`–`016`)
+### 8.2 Cloud PostgreSQL Migrations (`backend/migrations/001`–`016`)
 
 All tables enable Row-Level Security (RLS) and revoke direct `anon` and `authenticated` table grants:
 
@@ -299,7 +311,7 @@ All tables enable Row-Level Security (RLS) and revoke direct `anon` and `authent
 - `009_public_customer_portal.sql` – `010_branch_images.sql`: `customer_reports`, `customer_report_history`, `customer_report_rate_limits`, `branch_images`, branch publication/schedule columns, and organization logo paths.
 - `011_incidents_and_tasks.sql` – `012_machine_maintenance_logs.sql`: `incidents`, `incident_events`, `maintenance_tasks`, and `machine_maintenance_logs`.
 
-### 7.3 Security & Multi-Tenant Isolation Model
+### 8.3 Security & Multi-Tenant Isolation Model
 
 - **Database Defense-in-Depth:** Every cloud table enables PostgreSQL Row-Level Security (RLS) and revokes direct `anon` and `authenticated` table grants; all browser and mobile traffic flows exclusively through FastAPI.
 - **Authoritative RBAC:** Supabase Auth verifies identity/credentials, while FastAPI validates every bearer JWT and enforces current PostgreSQL `organizations`, `memberships`, `branch_assignments`, and specialist-domain boundaries on every request (never trusting editable client metadata).
@@ -308,11 +320,11 @@ All tables enable Row-Level Security (RLS) and revoke direct `anon` and `authent
 
 ---
 
-## 8. Operator Web App & PWA (`frontend-web/`)
+## 9. Operator Web App & PWA (`frontend-web/`)
 
 Built with **Next.js 16.4.6** (App Router), **React 19.2.8**, **TypeScript 5**, **Tailwind CSS v4**, `@supabase/ssr`, **Chart.js 4.6**, **Leaflet 1.9**, and **Lucide React**.
 
-### 8.1 Canonical Routes
+### 9.1 Canonical Routes
 
 - **Public & Auth Flow:** `/`, `/login`, `/register`, `/register/owner`, `/register/personnel`, `/check-email`, `/auth/confirm`, `/membership-status`.
 - **Organization Workspace:** `/branches` (streamlined 3-column organization overview KPIs — `Branches`, `Approved personnel`, `Pending requests` — directory, resilient OpenStreetMap `BranchMap`, and owner all-branch `PerformanceChart`), `/branches/new` (branch setup with Leaflet + Photon address picker), `/personnel` (owner-only organization settings, public logo upload, join-request review, staff roles & branch assignments), `/account` (own profile, password update, and Web Push toggle).
@@ -328,7 +340,7 @@ Built with **Next.js 16.4.6** (App Router), **React 19.2.8**, **TypeScript 5**, 
   - `personnel` & `details`: Branch personnel (owner manage / manager view-only) and owner-only branch metadata, structured weekly hours, dedicated **Customer App Visibility** publish section with public-availability notice, and branch photo gallery manager.
   - Legacy `/dashboard` remains gated.
 
-### 8.2 PWA, Maps & Design System
+### 9.2 PWA, Maps & Design System
 
 - **PWA (`app/manifest.ts` & `public/sw.js`):** Standalone manifest (`start_url: "/branches"`, `background_color: "#171719"`, `theme_color: "#14243a"`) and a **push-only Service Worker** that handles VAPID `push` notifications and `notificationclick` deep-link routing while performing **zero** caching of protected APIs, auth sessions, or map tiles.
 - **Resilient OpenStreetMap Tiles (`lib/maps/tileLayer.ts`):** Both `BranchMap` and `BranchLocationPicker` use standard `https://tile.openstreetmap.org/{z}/{x}/{y}.png` as primary and automatically fall back to CARTO Voyager (`basemaps.cartocdn.com`) if consecutive tile errors occur with zero successful loads.
@@ -336,7 +348,7 @@ Built with **Next.js 16.4.6** (App Router), **React 19.2.8**, **TypeScript 5**, 
 
 ---
 
-## 9. Customer Mobile App (`mobile-app/`)
+## 10. Customer Mobile App (`mobile-app/`)
 
 Located at `mobile-app/mobile-app/`, built with **Flutter 3.41.9** (Dart SDK `^3.11.5`), `flutter_map` (`^8.3.2`), `latlong2`, `geolocator` (`^14.1.2`), `url_launcher`, `google_fonts`, `flutter_svg`, and `uuid`. Defaults `SPINSENSE_API_URL` to the hosted Render API (`https://esp32-gas-api.onrender.com`) with a `30s` cold-start-tolerant request timeout in `PublicApiService`.
 
@@ -347,7 +359,7 @@ Located at `mobile-app/mobile-app/`, built with **Flutter 3.41.9** (Dart SDK `^3
 
 ---
 
-## 10. Architecture Decision Records (ADRs)
+## 11. Architecture Decision Records (ADRs)
 
 Key design choices, alternatives considered, and architectural trade-offs are documented in `docs/decisions/`:
 
@@ -362,7 +374,7 @@ Key design choices, alternatives considered, and architectural trade-offs are do
 
 ---
 
-## 11. Local Setup & Development Commands
+## 12. Local Setup & Development Commands
 
 ### Prerequisites
 
@@ -419,7 +431,7 @@ cd mobile-app/mobile-app && flutter run -d <device-id> --dart-define=SPINSENSE_A
 
 ---
 
-## 12. Deployment & Configuration Reference
+## 13. Deployment & Configuration Reference
 
 Never commit populated `.env`, `.env.local`, `device_config.h`, `terminal_config.h`, or gateway credential files.
 
@@ -438,16 +450,16 @@ Never commit populated `.env`, `.env.local`, `device_config.h`, `terminal_config
 
 ---
 
-## 13. Verification, Testing & Evaluation Protocol
+## 14. Verification, Testing & Evaluation Protocol
 
 ### Automated Test Suites
 
 | Subsystem | Command | Scope & Coverage |
 |---|---|---|
-| **Backend (`backend/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest backend -q` | 16 pytest suites (`182 passed, 2 skipped` locally) covering onboarding, branches, gateways, machine/LPG operations, fault catalog, incidents, maintenance logs, analytics, records, notifications, push, geocoding, public customer APIs, and gateway DB/migration checks (live DB checks skip unless `TEST_DATABASE_URL` is set). |
-| **Pi 5 Edge (`pi5/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest pi5 -q` | 12 pytest suites covering `lpg_interpreter`, `sync_worker`, `ingestion_worker`, `machine_dispatcher`, `simulator_core`, `demo_checkout`, dashboard views/setup, installer login modal (`test_installer_login_modal.py`), branch-agnostic MQTT topics (`test_local_mqtt_topics.py`), LPG history filtering, and AP watchdog. |
+| **Backend (`backend/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest backend -q` | 18 pytest suites (`126 passed, 2 skipped` locally) covering onboarding, branches, gateways, machine/LPG operations, fault catalog (`SCALE_FAULT`), incidents, maintenance logs & schedules, analytics, records, notifications, Web Push (`Urgency: high`), public customer APIs, and gateway DB/migration checks (live DB checks skip unless `TEST_DATABASE_URL` is set). |
+| **Pi 5 Edge (`pi5/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest pi5 -q` | 12 pytest suites covering `lpg_interpreter` (including `SCALE_FAULT`), `sync_worker`, `ingestion_worker`, `machine_dispatcher`, `simulator_core`, `demo_checkout`, dashboard views/setup, installer login modal (`test_installer_login_modal.py`), branch-agnostic MQTT topics (`test_local_mqtt_topics.py`), LPG history filtering, and AP watchdog. |
 | **Pi 5 Dashboard UI** | `node --test pi5/tests/dashboard/notifications.test.mjs pi5/tests/dashboard/overview_analytics.test.mjs` | Node test suites for Pi dashboard notification toasts and overview analytics charts. |
-| **Web Unit (`frontend-web/`)** | `npm --prefix frontend-web test` | 34 Vitest unit suites (`226 passed`) covering auth actions/boundaries, onboarding, confirmation, provider boundaries, branch workspace views, merged `PerformanceChart`, resilient OSM tile loader, notifications, and `ActionToast`. |
+| **Web Unit (`frontend-web/`)** | `npm --prefix frontend-web test` | 9 Vitest unit suites (`80 passed`) focused on auth actions/boundaries, onboarding, confirmation, provider boundaries, resilient OSM tile loader, workspace polling routes, notifications / `sw.js` / VAPID key matching, and sign-out race safety. |
 | **Web E2E & Static** | `npm --prefix frontend-web run test:e2e`, `npm --prefix frontend-web run lint`, `npx --no-install tsc --noEmit --incremental false` | Playwright specs (`auth.spec.ts`, `unconfigured.spec.ts`), ESLint, TypeScript check, and production `next build --webpack`. |
 | **Flutter (`mobile-app/mobile-app/`)** | `flutter analyze` and `flutter test` | Static analysis (`0` issues on Flutter `3.41.9`) and 6 test suites (`26 passed`: `widget_test`, `discovery_widget_test`, `branch_availability_widget_test`, `report_problem_widget_test`, `public_api_service_test`, `location_service_test`). |
 
