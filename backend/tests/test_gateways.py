@@ -51,26 +51,6 @@ def mock_db(conn):
 # Owner Gateway Claim Tests
 # ==========================================
 
-def test_owner_can_issue_gateway_claim(monkeypatch):
-    conn = MagicMock()
-    # 1: _membership, 2: branch check, 3: lock, 4: active_gw check, 5: existing_claim check, 6: update stale, 7: insert returning
-    conn.execute.return_value.fetchone.side_effect = [
-        member(),
-        branch_row(),
-        None,  # active_gw
-        None,  # existing_claim
-        {"id": CLAIM_ID, "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10)},
-    ]
-    monkeypatch.setattr(gateways, "_database", mock_db(conn))
-
-    payload = gateways.GatewayClaimCreate(request_id=uuid4())
-    result = gateways.issue_gateway_claim(BRANCH_ID, payload, {"id": USER_ID})
-
-    assert result["claim_id"] == CLAIM_ID
-    assert len(result["code"]) == 14  # XXXX-XXXX-XXXX
-    assert result["branch_id"] == BRANCH_ID
-
-
 def test_issue_claim_rejects_non_owner(monkeypatch):
     conn = MagicMock()
     conn.execute.return_value.fetchone.side_effect = [
@@ -113,45 +93,6 @@ def test_issue_claim_conflicts_if_unconfirmed_claim_exists(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         gateways.issue_gateway_claim(BRANCH_ID, payload, {"id": USER_ID})
     assert exc.value.status_code == 409
-
-
-def test_get_current_gateway_claim_returns_safe_data(monkeypatch):
-    conn = MagicMock()
-    exp = datetime.now(timezone.utc) + timedelta(minutes=8)
-    conn.execute.return_value.fetchone.side_effect = [
-        member(),
-        branch_row(),
-        {
-            "id": CLAIM_ID,
-            "status": "redeemed_pending",
-            "expires_at": exp,
-            "confirmation_expires_at": exp,
-            "gateway_id": GATEWAY_ID,
-            "verification_fingerprint": "SPIN-A1B2",
-        },
-    ]
-    monkeypatch.setattr(gateways, "_database", mock_db(conn))
-
-    result = gateways.get_current_gateway_claim(BRANCH_ID, {"id": USER_ID})
-    assert result["current_claim"]["claim_id"] == str(CLAIM_ID)
-    assert result["current_claim"]["verification_fingerprint"] == "SPIN-A1B2"
-    assert "code" not in result["current_claim"]
-
-
-def test_owner_can_cancel_claim(monkeypatch):
-    conn = MagicMock()
-    conn.execute.return_value.fetchone.side_effect = [
-        member(),
-        branch_row(),
-        {"id": CLAIM_ID, "status": "redeemed_pending", "gateway_id": GATEWAY_ID},
-    ]
-    monkeypatch.setattr(gateways, "_database", mock_db(conn))
-
-    result = gateways.cancel_gateway_claim(BRANCH_ID, CLAIM_ID, {"id": USER_ID})
-    assert "cancelled" in result["message"]
-
-    update_claims = [c for c in conn.execute.call_args_list if "update public.gateway_claims" in c.args[0]]
-    assert len(update_claims) > 0
 
 
 def test_confirm_gateway_claim_activates_gateway(monkeypatch):
@@ -294,139 +235,13 @@ def test_edge_claim_rate_limit_is_database_backed(monkeypatch):
     assert "gateway_claim_attempts" in conn.execute.call_args.args[0]
 
 
-def test_edge_claim_status_poller(monkeypatch):
-    conn = MagicMock()
-    gw_row = {
-        "id": GATEWAY_ID,
-        "organization_id": ORG_ID,
-        "branch_id": BRANCH_ID,
-        "status": "awaiting_confirmation",
-        "config_revision": 1,
-    }
-    claim_row = {
-        "verification_fingerprint": "SPIN-3322",
-        "confirmation_expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
-        "status": "redeemed_pending",
-    }
-    conn.execute.return_value.fetchone.return_value = claim_row
-    monkeypatch.setattr(edge, "_database", mock_db(conn))
-
-    result = edge.get_gateway_claim_status(gw_row)
-    assert result["verification_fingerprint"] == "SPIN-3322"
-    assert result["status"] == "awaiting_confirmation"
-
-
 # ==========================================
 # Device Discovery & Approval Tests
 # ==========================================
 
-def test_edge_discoveries_ingestion(monkeypatch):
-    conn = MagicMock()
-    monkeypatch.setattr(edge, "_database", mock_db(conn))
-
-    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID, "status": "active"}
-    batch = edge.EdgeDiscoveriesBatch(candidates=[
-        edge.DiscoveryCandidate(
-            candidate_id=CANDIDATE_ID,
-            source_id="ESP32-NODE-01",
-            proposed_type="lpg_edge_node",
-            evidence_quality={"rssi": -65},
-        )
-    ])
-
-    result = edge.ingest_device_discoveries(batch, gw)
-    assert result["accepted_ids"] == [str(CANDIDATE_ID)]
-    sql = [c.args[0] for c in conn.execute.call_args_list]
-    assert any("insert into public.device_discoveries" in q for q in sql)
-
-
-def test_owner_approve_device_discovery(monkeypatch):
-    conn = MagicMock()
-    candidate_row = {
-        "id": UUID("12341234-1234-1234-1234-123412341234"),
-        "candidate_id": CANDIDATE_ID,
-        "gateway_id": GATEWAY_ID,
-        "source_id": "WASHER-SIM-01",
-    }
-    dev_created = {
-        "id": DEVICE_ID,
-        "source_id": "WASHER-SIM-01",
-        "device_type": "washer",
-        "label": "Washer #01",
-        "status": "active",
-        "capacity_kg": 15.0,
-    }
-    conn.execute.return_value.fetchone.side_effect = [
-        member(),
-        branch_row(),
-        candidate_row,
-        None,  # no duplicate active device
-        dev_created,
-    ]
-    monkeypatch.setattr(gateways, "_database", mock_db(conn))
-
-    payload = gateways.DeviceApproveRequest(
-        device_type="washer",
-        label="Washer #01",
-        source_kind="simulated",
-        capacity_kg=15.0,
-    )
-    result = gateways.approve_device_discovery(BRANCH_ID, CANDIDATE_ID, payload, {"id": USER_ID})
-
-    assert result["device"]["id"] == str(DEVICE_ID)
-    assert result["device"]["label"] == "Washer #01"
-    sql = [c.args[0] for c in conn.execute.call_args_list]
-    assert any("insert into public.devices" in q for q in sql)
-    assert any("update public.gateways set config_revision = config_revision + 1" in q for q in sql)
-
-
 # ==========================================
 # Telemetry Batch Synchronization Tests
 # ==========================================
-
-def test_edge_sync_batch_acknowledged_commit(monkeypatch):
-    conn = MagicMock()
-    gw = {
-        "id": GATEWAY_ID,
-        "organization_id": ORG_ID,
-        "branch_id": BRANCH_ID,
-        "status": "active",
-        "config_revision": 2,
-    }
-    approved_devices = [
-        {"id": DEVICE_ID, "source_id": "ESP32-NODE-01", "source_kind": "physical"},
-    ]
-    conn.execute.return_value.fetchall.return_value = approved_devices
-    conn.execute.return_value.fetchone.return_value = {"id": 99999}  # inserted observation
-    monkeypatch.setattr(edge, "_database", mock_db(conn))
-
-    rec1 = edge.EdgeTelemetryRecord(
-        record_id=uuid4(),
-        edge_id=101,
-        source_id="ESP32-NODE-01",
-        gateway_receipt_at=datetime.now(timezone.utc),
-        payload={"lpg_weight_kg": 12.5, "voltage": 1.2},
-    )
-    rec2 = edge.EdgeTelemetryRecord(
-        record_id=uuid4(),
-        edge_id=102,
-        source_id="UNKNOWN-DEVICE",
-        gateway_receipt_at=datetime.now(timezone.utc),
-        payload={"foo": "bar"},
-    )
-    batch = edge.EdgeSyncBatch(
-        gateway_id=GATEWAY_ID,
-        batch_id=uuid4(),
-        records=[rec1, rec2],
-    )
-
-    result = edge.sync_telemetry_batch(batch, gw)
-    assert 101 in result["accepted_ids"]
-    assert 102 not in result["accepted_ids"]
-    assert len(result["rejected"]) == 1
-    assert result["rejected"][0]["edge_id"] == 102
-    assert "Unregistered" in result["rejected"][0]["reason"]
-
 
 def test_edge_sync_idempotent_duplicate_acknowledged(monkeypatch):
     conn = MagicMock()

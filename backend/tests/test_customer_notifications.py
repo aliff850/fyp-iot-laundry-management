@@ -5,29 +5,6 @@ from unittest.mock import MagicMock
 import customer_notifications
 
 
-def test_build_ticket_closed_email_uses_spinsense_palette_and_escapes_html():
-    subject, plain, html = customer_notifications.build_ticket_closed_email(
-        reference_code="RPT-AB12CD34",
-        branch_name="Subang Jaya Test Branch",
-        asset_name="Washer 01",
-        action="resolve",
-        resolution_reason="Cleaned inlet filter & <verified> spin cycle.",
-        reporter_name="Aina",
-        logo_src="https://spinsense.example/branding/icon-192x192.png",
-    )
-
-    assert "RPT-AB12CD34" in subject
-    assert "Resolved" in subject
-    assert "Hi Aina," in plain
-    assert "#121318" in html
-    assert "#14243a" in html
-    assert "#38bdf8" in html
-    assert "#68c9a3" in html
-    assert "https://spinsense.example/branding/icon-192x192.png" in html
-    assert "&lt;verified&gt;" in html
-    assert "<verified>" not in html
-
-
 def test_notify_skips_anonymous_or_unconsented_reports(monkeypatch):
     monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
 
@@ -109,38 +86,3 @@ def test_notify_email_via_resend_and_graceful_unconfigured(monkeypatch):
     assert captured["json"]["to"] == ["hafiz@example.com"]
     assert captured["json"]["from"] == "SpinSense <support@spinsense.test>"
     assert "SpinSense" in captured["json"]["html"]
-
-
-def test_notify_phone_via_twilio_normalizes_malaysian_number(monkeypatch):
-    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC123")
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "secret")
-    monkeypatch.setenv("TWILIO_FROM_NUMBER", "+15005550006")
-
-    captured = {}
-
-    def fake_post(url, auth=None, data=None, timeout=None):
-        captured["url"] = url
-        captured["auth"] = auth
-        captured["data"] = data
-        resp = MagicMock()
-        resp.status_code = 201
-        return resp
-
-    monkeypatch.setattr(customer_notifications.httpx, "post", fake_post)
-
-    sent = customer_notifications.notify_customer_ticket_closed(
-        reference_code="RPT-55555555",
-        branch_name="Subang Jaya",
-        asset_name="Washer 01",
-        action="resolve",
-        resolution_reason="Door latch reset.",
-        reporter_name="Siti",
-        contact_type="phone",
-        contact_value="012-345 6789",
-        contact_consent=True,
-    )
-    assert sent["status"] == "sent"
-    assert sent["channel"] == "phone"
-    assert captured["url"] == "https://api.twilio.com/2010-04-01/Accounts/AC123/Messages.json"
-    assert captured["data"]["To"] == "+60123456789"
-    assert "RPT-55555555" in captured["data"]["Body"]

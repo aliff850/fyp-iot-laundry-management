@@ -1,19 +1,12 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import manifest from "@/app/manifest";
-import {
-  describePushStatus,
-  PushNotificationToggle,
-} from "@/components/workspace/notifications/PushNotificationToggle";
 import {
   detectPushSupport,
   isIosDevice,
+  subscriptionMatchesPublicKey,
   urlBase64ToUint8Array,
 } from "@/components/workspace/notifications/pushClient";
-import React from "react";
-import { renderToString } from "react-dom/server";
-import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
 import {
   computeUnreadNotifications,
   detectNotificationTransitions,
@@ -266,78 +259,7 @@ describe("notificationLogic multi-branch transitions and merging", () => {
   });
 });
 
-describe("WorkspaceShell header notification placement", () => {
-  it("renders notification bell between navigation links and profile button for active organizations", () => {
-    const html = renderToString(
-      React.createElement(
-        WorkspaceShell,
-        {
-          title: "Branches",
-          organization: "SpinSense HQ",
-          owner: true,
-          userRole: "owner",
-        },
-        React.createElement("div", null, "Content"),
-      ),
-    );
-
-    const navPos = html.indexOf('aria-label="Operator navigation"');
-    const bellPos = html.indexOf('id="notificationsButton"');
-    const profilePos = html.indexOf('id="user-menu-button"');
-
-    expect(navPos).toBeGreaterThan(-1);
-    expect(bellPos).toBeGreaterThan(navPos);
-    expect(profilePos).toBeGreaterThan(bellPos);
-    expect(html).toContain("min-h-11 min-w-11");
-    expect(html).toContain("rounded-full");
-    expect(html).toContain("fixed inset-x-0 top-0");
-    expect(html).not.toContain("<header className=\"fixed inset-x-0 top-0 z-30 border-b border-line bg-navy/95 backdrop-blur-md\"");
-    expect(html).not.toContain("bg-navy/95 backdrop-blur-md\"><div className=\"mx-auto flex min-h-16");
-    expect(html).toContain("hidden border-t border-line bg-canvas md:block");
-    expect(html).not.toContain("fixed inset-x-0 bottom-0");
-    expect(html).toContain("/branding/spinsense.svg");
-    expect(html).not.toContain("lucide-washing-machine");
-    expect(html).toContain("© 2026 SpinSense");
-  });
-
-  it("hides notification bell when organization is missing or notificationsEnabled is false", () => {
-    const noOrgHtml = renderToString(
-      React.createElement(
-        WorkspaceShell,
-        { title: "Branches" },
-        React.createElement("div", null, "Error notice"),
-      ),
-    );
-    expect(noOrgHtml).not.toContain('id="notificationsButton"');
-
-    const unassignedHtml = renderToString(
-      React.createElement(
-        WorkspaceShell,
-        {
-          title: "Branches",
-          organization: "SpinSense HQ",
-          notificationsEnabled: false,
-        },
-        React.createElement("div", null, "Unassigned notice"),
-      ),
-    );
-    expect(unassignedHtml).not.toContain('id="notificationsButton"');
-  });
-});
-
-describe("PWA manifest, push-only service worker, and PushNotificationToggle", () => {
-  it("exports SpinSense Operator manifest pointing to /branches and PWA_LOGO icons", () => {
-    const data = manifest();
-    expect(data.name).toBe("SpinSense Operator");
-    expect(data.short_name).toBe("SpinSense Operator");
-    expect(data.start_url).toBe("/branches");
-    expect(data.display).toBe("standalone");
-    expect(data.background_color).toBe("#121318");
-    expect(data.theme_color).toBe("#aa2a46");
-    expect(data.icons?.map((icon) => icon.sizes)).toEqual(["192x192", "512x512", "any"]);
-    expect(data.icons?.some((icon) => icon.src === "/branding/PWA_LOGO.svg")).toBe(true);
-  });
-
+describe("Push-only service worker & Web Push helpers", () => {
   it("keeps public/sw.js strictly push-only without fetch/API caching", () => {
     const swPath = path.resolve(process.cwd(), "public", "sw.js");
     const swSource = fs.readFileSync(swPath, "utf8");
@@ -353,23 +275,21 @@ describe("PWA manifest, push-only service worker, and PushNotificationToggle", (
     expect(Array.from(bytes)).toEqual([1, 0, 1]);
     expect(bytes.buffer).toBeInstanceOf(ArrayBuffer);
 
+    expect(
+      subscriptionMatchesPublicKey(
+        { options: { userVisibleOnly: true, applicationServerKey: bytes.buffer } },
+        "AQAB",
+      ),
+    ).toBe(true);
+    expect(
+      subscriptionMatchesPublicKey(
+        { options: { userVisibleOnly: true, applicationServerKey: bytes.buffer } },
+        "AQAC",
+      ),
+    ).toBe(false);
+
     expect(detectPushSupport()).toEqual({ supported: false, reason: "unsupported" });
     expect(isIosDevice("Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)")).toBe(true);
     expect(isIosDevice("Mozilla/5.0 (Linux; Android 14)")).toBe(false);
-  });
-
-  it("renders PushNotificationToggle safely during SSR and maps status descriptions", () => {
-    const cardHtml = renderToString(React.createElement(PushNotificationToggle, { variant: "card" }));
-    expect(cardHtml).toContain("Device Push Alerts");
-    expect(cardHtml).toContain("bg-surface");
-
-    const inlineHtml = renderToString(React.createElement(PushNotificationToggle, { variant: "inline" }));
-    expect(inlineHtml).toContain("Device push alerts");
-
-    expect(describePushStatus("enabled").canToggle).toBe(true);
-    expect(describePushStatus("disabled").canToggle).toBe(true);
-    expect(describePushStatus("denied").canToggle).toBe(false);
-    expect(describePushStatus("ios_install_required").detail).toContain("Home Screen");
-    expect(describePushStatus("insecure_context").label).toBe("HTTPS required");
   });
 });

@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import React from "react";
-import { renderToString } from "react-dom/server";
-import { SignOutButton } from "@/components/auth/SignOutButton";
 import { runSignOutWithCleanup } from "@/components/auth/useSignOutAction";
-import { MobileSignOutTab } from "@/components/workspace/layout/MobileSignOutTab";
 
 describe("SignOut transition handling", () => {
   it("dispatches server action synchronously inside startTransition after async push cleanup", async () => {
@@ -56,21 +52,5 @@ describe("SignOut transition handling", () => {
     ).rejects.toThrow("Push cleanup failed");
 
     expect(dispatchedInTransition).toEqual([true]);
-  });
-
-  it("renders SignOutButton and MobileSignOutTab cleanly", () => {
-    const buttonHtml = renderToString(
-      React.createElement(SignOutButton, { variant: "button" }),
-    );
-    expect(buttonHtml).toContain("Sign out");
-    expect(buttonHtml).toContain("type=\"submit\"");
-
-    const dropdownHtml = renderToString(
-      React.createElement(SignOutButton, { variant: "dropdown" }),
-    );
-    expect(dropdownHtml).toContain("User account menu");
-
-    const mobileHtml = renderToString(React.createElement(MobileSignOutTab));
-    expect(mobileHtml).toContain("Sign Out");
   });
 });

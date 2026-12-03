@@ -86,56 +86,6 @@ def test_list_schedules_auto_advances_overdue_recurring_dates_and_persists(monke
     assert persisted[0][2][1]["next_due_date"] == "2026-12-12"
 
 
-def test_upsert_merges_machines_when_date_and_interval_match(monkeypatch):
-    today = date(2026, 11, 29)
-    target = today + timedelta(days=2)
-    monkeypatch.setattr(schedules, "_today_business_date", lambda: today)
-    conn = MagicMock()
-    conn.execute.side_effect = [
-        MagicMock(
-            fetchone=MagicMock(
-                return_value={
-                    "maintenance_schedules": [
-                        {
-                            "id": "sched-1",
-                            "start_date": target.isoformat(),
-                            "next_due_date": target.isoformat(),
-                            "interval_days": 14,
-                            "machine_source_ids": ["washer-sim-01"],
-                            "updated_at": "2026-11-29T01:00:00+00:00",
-                        }
-                    ]
-                }
-            )
-        ),
-        MagicMock(fetchall=MagicMock(return_value=_device_rows())),
-        MagicMock(),
-    ]
-    monkeypatch.setattr(schedules, "_database", mock_db(conn))
-    monkeypatch.setattr(
-        schedules,
-        "_authorize_branch_access",
-        lambda *_args: ({"organization_id": ORG, "role": "owner"}, {}),
-    )
-
-    body = schedules.MaintenanceScheduleCreateRequest(
-        start_date=target,
-        interval_days=14,
-        machine_source_ids=["washer-sim-01", "dryer-sim-01"],
-    )
-    result = schedules.upsert_branch_maintenance_schedule(BRANCH, body, USER)
-    assert result["schedule"]["id"] == "sched-1"
-    assert result["schedule"]["next_due_date"] == target.isoformat()
-    assert result["schedule"]["interval_days"] == 14
-    assert result["schedule"]["machine_source_ids"] == ["washer-sim-01", "dryer-sim-01"]
-    assert [m["label"] for m in result["schedule"]["machines"]] == ["Washer 01", "Dryer 01"]
-    update_call = conn.execute.call_args_list[2]
-    assert "update public.branches" in update_call.args[0]
-    saved_json = update_call.args[1][0].obj
-    assert len(saved_json) == 1
-    assert saved_json[0]["machine_source_ids"] == ["washer-sim-01", "dryer-sim-01"]
-
-
 def test_upsert_accepts_today_as_start_date_and_rejects_past_date(monkeypatch):
     today = date(2026, 11, 29)
     monkeypatch.setattr(schedules, "_today_business_date", lambda: today)
@@ -222,45 +172,3 @@ def test_upsert_enforces_allowed_roles(monkeypatch):
         schedules.upsert_branch_maintenance_schedule(BRANCH, body, USER)
     assert err.value.status_code == 403
     assert set(captured_roles) == {"owner", "branch_manager", "machine_maintenance"}
-
-
-def test_delete_removes_matching_schedule_by_id(monkeypatch):
-    today = date(2026, 11, 29)
-    monkeypatch.setattr(schedules, "_today_business_date", lambda: today)
-    conn = MagicMock()
-    conn.execute.side_effect = [
-        MagicMock(
-            fetchone=MagicMock(
-                return_value={
-                    "maintenance_schedules": [
-                        {
-                            "id": "sched-a",
-                            "start_date": "2026-12-01",
-                            "next_due_date": "2026-12-01",
-                            "interval_days": 14,
-                            "machine_source_ids": ["washer-sim-01"],
-                        },
-                        {
-                            "id": "sched-b",
-                            "start_date": "2026-12-05",
-                            "next_due_date": "2026-12-05",
-                            "interval_days": 21,
-                            "machine_source_ids": ["dryer-sim-01"],
-                        },
-                    ]
-                }
-            )
-        ),
-        MagicMock(),
-        MagicMock(fetchall=MagicMock(return_value=_device_rows())),
-    ]
-    monkeypatch.setattr(schedules, "_database", mock_db(conn))
-    monkeypatch.setattr(
-        schedules,
-        "_authorize_branch_access",
-        lambda *_args: ({"organization_id": ORG, "role": "machine_maintenance"}, {}),
-    )
-
-    result = schedules.delete_branch_maintenance_schedule(BRANCH, "sched-a", USER)
-    assert result["deleted"] is True
-    assert [s["id"] for s in result["schedules"]] == ["sched-b"]

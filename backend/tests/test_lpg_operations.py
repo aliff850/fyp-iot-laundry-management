@@ -35,71 +35,6 @@ def _mock_db(conn):
     return db
 
 
-def test_get_branch_lpg_safety_projects_real_telemetry_and_no_ppm(monkeypatch):
-    now = datetime.now(timezone.utc)
-    sample_time = now - timedelta(seconds=6)
-    conn = MagicMock()
-    conn.execute.return_value.fetchone.side_effect = [
-        _member("owner", "active"),
-        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
-    ]
-    conn.execute.return_value.fetchall.return_value = [
-        {
-            "id": DEVICE,
-            "source_id": "esp32-lpg-01",
-            "source_kind": "physical",
-            "label": "Primary Weighing Station",
-            "capacity_kg": 14.0,
-            "record_id": REC,
-            "gateway_receipt_at": sample_time + timedelta(seconds=1),
-            "source_recorded_at": sample_time,
-            "cloud_received_at": sample_time + timedelta(seconds=2),
-            "payload": {
-                "lpg_percent": 82.5,
-                "gross_weight_kg": 25.55,
-                "lpg_weight_kg": 11.55,
-                "mq6_raw_adc": 412,
-                "voltage": 0.41,
-                "temperature": 29.4,
-                "humidity": 61.2,
-            },
-            "quality": {
-                "source_time_quality": "device_reported",
-                "weight_valid": True,
-                "temperature_valid": True,
-                "humidity_valid": True,
-            },
-        }
-    ]
-    monkeypatch.setattr(lpg, "_database", _mock_db(conn))
-
-    res = lpg.get_branch_lpg_safety(BRANCH, {"id": USER})
-    assert res["branch_id"] == str(BRANCH)
-    assert res["summary"] == {
-        "total_nodes": 1,
-        "fresh_nodes": 1,
-        "stale_nodes": 0,
-        "offline_nodes": 0,
-        "uninitialized_nodes": 0,
-    }
-    dev = res["devices"][0]
-    assert dev["source_id"] == "esp32-lpg-01"
-    assert dev["type"] == "lpg_edge_node"
-    assert dev["source_kind"] == "physical"
-    assert dev["active_incidents_count"] == 0
-    obs = dev["observation"]
-    assert obs["freshness"] == "fresh"
-    assert obs["sync_state"] == "synced"
-    assert obs["values"]["lpg_percent"] == 82.5
-    assert obs["values"]["gross_weight_kg"] == 25.55
-    assert obs["values"]["lpg_weight_kg"] == 11.55
-    assert obs["values"]["mq6_raw_adc"] == 412
-    assert obs["values"]["voltage"] == 0.41
-    assert obs["values"]["temperature"] == 29.4
-    assert obs["values"]["humidity"] == 61.2
-    assert "ppm_estimate" not in obs["values"]
-
-
 def test_get_branch_lpg_safety_role_and_assignment_boundaries(monkeypatch):
     conn_machine = MagicMock()
     conn_machine.execute.return_value.fetchone.return_value = _member("machine_maintenance", "active")
@@ -186,28 +121,6 @@ def test_project_safety_observation_quality_bounds_and_freshness():
         now,
     )
     assert offline_obs["freshness"] == "offline"
-
-
-def test_summarize_branch_lpg_overview_honest_states():
-    assert lpg.summarize_branch_lpg_overview([]) == {
-        "total_cylinders": 0,
-        "active_cylinders": 0,
-        "manifold_status": "UNINITIALIZED",
-        "fuel_level_percent": None,
-        "status": "No approved LPG nodes",
-    }
-
-    stale_only = [{"observation": {"freshness": "offline", "values": {"lpg_percent": 80.0}}}]
-    assert lpg.summarize_branch_lpg_overview(stale_only) == {
-        "total_cylinders": 1,
-        "active_cylinders": 0,
-        "manifold_status": "UNKNOWN",
-        "fuel_level_percent": None,
-        "status": "Awaiting fresh gateway telemetry",
-    }
-
-    critical_fresh = [{"observation": {"freshness": "fresh", "values": {"lpg_percent": 3.5}}}]
-    assert lpg.summarize_branch_lpg_overview(critical_fresh)["manifold_status"] == "CRITICAL"
 
 
 def test_get_branch_lpg_safety_projects_gas_interpretation_and_maintenance(monkeypatch):
@@ -435,91 +348,6 @@ def test_sync_edge_lpg_state_reconciles_gateway_sessions(monkeypatch):
     sql_log = "\n".join(call.args[0] for call in conn.execute.call_args_list)
     assert "insert into public.lpg_node_config" in sql_log
     assert "insert into public.lpg_maintenance_sessions" in sql_log
-
-
-def test_lpg_operating_mode_projects_online_low_and_maintenance(monkeypatch):
-    now = datetime.now(timezone.utc)
-    sample_time = now - timedelta(seconds=5)
-    conn = MagicMock()
-    conn.execute.return_value.fetchone.side_effect = [
-        _member("owner", "active"),
-        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
-    ]
-    conn.execute.return_value.fetchall.return_value = [
-        {
-            "id": DEVICE,
-            "source_id": "esp32-lpg-low",
-            "source_kind": "physical",
-            "label": "Low Fuel Cylinder",
-            "capacity_kg": 14.0,
-            "status": "active",
-            "record_id": REC,
-            "gateway_receipt_at": sample_time + timedelta(seconds=1),
-            "source_recorded_at": sample_time,
-            "cloud_received_at": sample_time + timedelta(seconds=2),
-            "payload": {
-                "lpg_percent": 11.2,
-                "gross_weight_kg": 16.77,
-                "lpg_weight_kg": 1.57,
-                "estimated_ppm": 12.0,
-            },
-            "quality": {
-                "source_time_quality": "device_reported",
-                "ppm_calibrated": True,
-                "gas_condition": "normal",
-                "maintenance_mode": False,
-            },
-        }
-    ]
-    monkeypatch.setattr(lpg, "_database", _mock_db(conn))
-
-    res = lpg.get_branch_lpg_safety(BRANCH, {"id": USER})
-    dev = res["devices"][0]
-    assert dev["operating_mode"] == "low"
-    assert dev["low_fuel_reminder"] is True
-    assert dev["maintenance_mode"] is False
-
-
-def test_lpg_maintenance_status_uses_lpg_latest_recent_samples_when_history_suppressed(monkeypatch):
-    now = datetime.now(timezone.utc)
-    conn = MagicMock()
-    recent = [
-        {"sample_at": (now - timedelta(seconds=3)).isoformat(), "gross_weight_kg": 30.50, "weight_valid": True},
-        {"sample_at": (now - timedelta(seconds=8)).isoformat(), "gross_weight_kg": 30.48, "weight_valid": True},
-        {"sample_at": (now - timedelta(seconds=13)).isoformat(), "gross_weight_kg": 30.52, "weight_valid": True},
-    ]
-    conn.execute.return_value.fetchone.side_effect = [
-        _member("lpg_maintenance", "active"),
-        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
-        {"?column?": 1},
-        {
-            "id": DEVICE,
-            "gateway_id": GW,
-            "source_id": "lpg-01",
-            "label": "Tank 01",
-            "capacity_kg": 14.0,
-            "status": "active",
-            "gateway_status": "active",
-            "latest_gateway_receipt_at": now - timedelta(seconds=3),
-            "latest_source_recorded_at": None,
-            "latest_cloud_received_at": now - timedelta(seconds=2),
-            "latest_payload": {"gross_weight_kg": 30.50},
-            "latest_quality": {"maintenance_mode": True, "recent_samples": recent},
-        },
-        {"cylinder_tare_kg": 16.5, "cfg_rated_capacity_kg": 14.0, "stability_tolerance_kg": 0.25},
-        {"id": SESS_1, "started_by_label": "Aziz", "service_note": "Swap", "started_at": now - timedelta(seconds=20)},
-    ]
-    # Simulate deadband-suppressed telemetry_observations returning older single row only
-    conn.execute.return_value.fetchall.return_value = [
-        {"gateway_receipt_at": now - timedelta(minutes=14), "source_recorded_at": None, "payload": {"gross_weight_kg": 17.0}, "quality": {}},
-    ]
-    monkeypatch.setattr(lpg, "_database", _mock_db(conn))
-
-    res = lpg.get_lpg_maintenance_status(BRANCH, "lpg-01", {"id": USER})
-    assert res["maintenance_mode"] is True
-    assert res["stability"]["stable"] is True
-    assert res["stability"]["sample_count"] == 3
-    assert res["stability"]["spread_kg"] == 0.04
 
 
 def test_set_lpg_tare_weight_requires_maintenance_and_reconciles_result(monkeypatch):

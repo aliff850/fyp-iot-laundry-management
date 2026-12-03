@@ -12,6 +12,7 @@ import {
   ensurePushServiceWorker,
   extractPushKeys,
   getActiveBrowserPushSubscription,
+  subscriptionMatchesPublicKey,
   urlBase64ToUint8Array,
   type PushCapabilityStatus,
 } from "@/components/workspace/notifications/pushClient";
@@ -134,7 +135,10 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
       }
 
       setPublicKey(keyResult.publicKey);
-      setStatus(existingSub ? "enabled" : "disabled");
+      const hasMatchingSub = Boolean(
+        existingSub && subscriptionMatchesPublicKey(existingSub, keyResult.publicKey),
+      );
+      setStatus(hasMatchingSub ? "enabled" : "disabled");
     }
 
     void inspectState();
@@ -164,6 +168,10 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
 
       const reg = await ensurePushServiceWorker();
       let sub = await reg.pushManager.getSubscription();
+      if (sub && !subscriptionMatchesPublicKey(sub, publicKey)) {
+        await sub.unsubscribe();
+        sub = null;
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,

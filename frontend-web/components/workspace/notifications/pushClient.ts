@@ -35,6 +35,25 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
   return outputArray;
 }
 
+export function subscriptionMatchesPublicKey(
+  sub: Pick<PushSubscription, "options"> | null | undefined,
+  publicKey: string,
+): boolean {
+  const existingKey = sub?.options?.applicationServerKey;
+  if (!existingKey) return true;
+  try {
+    const expected = urlBase64ToUint8Array(publicKey);
+    const actual = new Uint8Array(existingKey);
+    if (actual.length !== expected.length) return false;
+    for (let i = 0; i < actual.length; i += 1) {
+      if (actual[i] !== expected[i]) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isStandalonePwa(): boolean {
   if (typeof window === "undefined") return false;
   const nav = window.navigator as Navigator & { standalone?: boolean };
