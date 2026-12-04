@@ -168,10 +168,11 @@ export async function syncGrantedPushSubscriptionOnce(
   }
 
   try {
-    const [keyRes, existingSub] = await Promise.all([
+    const [keyRes, reg] = await Promise.all([
       fetchKey(),
-      getActiveBrowserPushSubscription(),
+      ensurePushServiceWorker(),
     ]);
+    const existingSub = await reg.pushManager.getSubscription();
     if (!keyRes.ok || !keyRes.configured || !keyRes.publicKey || !existingSub) {
       return false;
     }

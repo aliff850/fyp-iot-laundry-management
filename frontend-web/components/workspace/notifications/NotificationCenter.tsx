@@ -29,8 +29,12 @@ import type {
   WorkspaceNotificationEvent,
 } from "@/lib/auth/business";
 import { PushNotificationToggle } from "@/components/workspace/notifications/PushNotificationToggle";
-import { syncGrantedPushSubscriptionOnce } from "@/components/workspace/notifications/pushClient";
 import {
+  syncGrantedPushSubscriptionOnce,
+  unsubscribeBrowserPush,
+} from "@/components/workspace/notifications/pushClient";
+import {
+  clearWorkspaceNotificationsStorage,
   computeUnreadNotifications,
   detectNotificationTransitions,
   formatNotificationTimestamp,
@@ -290,6 +294,8 @@ export function NotificationCenter({
       if (!result.ok) {
         if (result.status === 401 || result.status === 403) {
           authStopped = true;
+          clearWorkspaceNotificationsStorage();
+          void unsubscribeBrowserPush();
         }
         setPollError(result.message);
         return;
