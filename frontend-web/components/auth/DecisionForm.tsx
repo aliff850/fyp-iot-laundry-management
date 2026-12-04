@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { Check, X } from "lucide-react";
 import { decideJoinRequest } from "@/app/membership-status/actions";
 import { Notice } from "@/components/auth/AuthForm";
-import { inputClass } from "@/lib/auth/styles";
+import { Button } from "@/components/ui";
 
 export function DecisionForm({
   requestId,
@@ -14,37 +14,33 @@ export function DecisionForm({
 }) {
   const [state, action, pending] = useActionState(decideJoinRequest, {});
 
-  const approveButtonClass =
-    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ink bg-ink px-4 py-2 text-xs font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted motion-safe:enabled:active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
-
-  const rejectButtonClass =
-    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-control bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors duration-150 enabled:hover:border-negative enabled:hover:bg-negative/15 enabled:hover:text-negative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted motion-reduce:transition-none";
-
   return (
     <form action={action} className="mt-3 flex flex-wrap items-center gap-2.5" aria-busy={pending}>
       <input type="hidden" name="requestId" value={requestId} />
 
-      <button
+      <Button
         type="submit"
         name="decision"
         value="approve"
+        variant="primary"
+        size="sm"
         disabled={pending}
-        className={approveButtonClass}
       >
         <Check className="size-3.5" aria-hidden="true" />
         {pending ? "Approving…" : "Approve"}
-      </button>
+      </Button>
 
-      <button
+      <Button
         type="submit"
         name="decision"
         value="reject"
+        variant="destructive-subtle"
+        size="sm"
         disabled={pending}
-        className={rejectButtonClass}
       >
         <X className="size-3.5" aria-hidden="true" />
         {pending ? "Rejecting…" : "Reject"}
-      </button>
+      </Button>
 
       {state.message && (
         <div className="w-full mt-2">

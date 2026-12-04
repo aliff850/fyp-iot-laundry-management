@@ -8,7 +8,7 @@ import {
 } from "@/app/branches/[branchId]/lpg/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { LpgNodeConfig, SafetyNodeDevice } from "@/lib/auth/business";
-import { Input } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
 
 export interface LpgGasCalibrationModuleProps {
   branchId: string;
@@ -27,15 +27,6 @@ const POLL_TIMEOUT_MS = 45000;
 
 const INPUT_CLASS =
   "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-
-const PRIMARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-ink bg-ink px-3.5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
-
-const SECONDARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto";
-
-const DESTRUCTIVE_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-negative bg-negative px-3.5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
 
 function randomRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -405,32 +396,35 @@ export function LpgGasCalibrationModule({
 
       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
+          <Button
+            variant="destructive-subtle"
+            size="sm"
+            fullWidthOnMobile
             disabled={controlsLocked || !isCalibrated}
             onClick={() => void submitAction("reset")}
-            className={DESTRUCTIVE_BTN_CLASS}
           >
             {submitting === "reset" ? "Clearing…" : "Clear calibration"}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidthOnMobile
             disabled={controlsLocked || !isCalibrated}
             onClick={() => void submitAction("save")}
-            className={SECONDARY_BTN_CLASS}
           >
             {submitting === "save" ? "Saving…" : "Save alert limits"}
-          </button>
+          </Button>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
+          fullWidthOnMobile
           disabled={controlsLocked}
           onClick={() => void submitAction("calibrate")}
-          className={PRIMARY_BTN_CLASS}
         >
           {submitting === "calibrate" ? "Calibrating…" : "Calibrate clean air"}
-        </button>
+        </Button>
       </div>
     </section>
   );

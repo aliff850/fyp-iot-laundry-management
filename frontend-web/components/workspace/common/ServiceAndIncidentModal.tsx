@@ -720,22 +720,19 @@ export function ServiceAndIncidentModal({
                   const Icon = opt.icon;
                   const selected = lpgOption === opt.id;
                   return (
-                    <button
+                    <Button
                       key={opt.id}
-                      type="button"
+                      variant={selected ? "primary" : "subtle"}
+                      size="sm"
                       role="radio"
                       aria-checked={selected}
                       disabled={busy}
                       onClick={() => selectLpgOption(opt.id)}
-                      className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
-                        selected
-                          ? "border-accent bg-navy-selected text-ink"
-                          : "border-control bg-surface text-muted hover:bg-raised hover:text-ink"
-                      }`}
+                      className="w-full"
                     >
                       <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>{opt.label}</span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -850,24 +847,24 @@ export function ServiceAndIncidentModal({
           </div>
 
           <div className="flex flex-wrap gap-1.5" aria-label="Quick service codes">
-            {quickCodes.map((code) => (
-              <button
-                key={code}
-                type="button"
-                disabled={busy || !maintenanceActive}
-                onClick={() => {
-                  customCodeEditedRef.current = true;
-                  setErrorCode(code);
-                }}
-                className={`min-h-11 rounded-full border px-3 py-1 font-mono text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
-                  errorCode.trim().toUpperCase() === code
-                    ? "border-accent bg-navy-selected text-ink"
-                    : "border-rule bg-raised text-muted hover:border-control hover:text-ink"
-                }`}
-              >
-                {code}
-              </button>
-            ))}
+            {quickCodes.map((code) => {
+              const selected = errorCode.trim().toUpperCase() === code;
+              return (
+                <Button
+                  key={code}
+                  variant={selected ? "primary" : "subtle"}
+                  size="sm"
+                  disabled={busy || !maintenanceActive}
+                  onClick={() => {
+                    customCodeEditedRef.current = true;
+                    setErrorCode(code);
+                  }}
+                  className="font-mono"
+                >
+                  {code}
+                </Button>
+              );
+            })}
           </div>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted">

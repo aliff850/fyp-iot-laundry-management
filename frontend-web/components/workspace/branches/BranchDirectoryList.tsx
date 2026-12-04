@@ -1,10 +1,9 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import { ArrowRight, MapPin, Trash2, User } from "lucide-react";
 import type { WorkspaceBranch } from "@/lib/auth/business";
-import { Button } from "@/components/ui";
+import { Button, LinkButton } from "@/components/ui";
 
 export interface BranchDirectoryCardProps {
   branch: WorkspaceBranch;
@@ -100,13 +99,15 @@ export function BranchDirectoryCard({
 
       {/* Action Row: Open Dashboard */}
       <div className="mt-3 flex items-center justify-end">
-        <Link
+        <LinkButton
           href={`/branches/${branch.id}`}
-          className="inline-flex min-h-11 sm:min-h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-full border border-control/80 bg-surface px-4 py-1.5 text-xs sm:text-sm font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-ink hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
+          variant="subtle"
+          size="md"
+          fullWidthOnMobile
         >
           <span>Dashboard</span>
           <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
-        </Link>
+        </LinkButton>
       </div>
     </article>
   );

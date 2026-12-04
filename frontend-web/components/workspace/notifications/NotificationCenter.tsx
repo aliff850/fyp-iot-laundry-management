@@ -640,23 +640,19 @@ export function NotificationCenter({
                       ? branchFilteredEvents.length
                       : branchFilteredEvents.filter((item) => item.category === key).length;
                   return (
-                    <button
+                    <Button
                       key={key}
-                      type="button"
+                      variant={active ? "primary" : "subtle"}
+                      size="sm"
                       aria-pressed={active}
                       onClick={() => {
                         setCategoryFilter(key);
                         setModalPage(1);
                         if (modalListRef.current) modalListRef.current.scrollTop = 0;
                       }}
-                      className={
-                        active
-                          ? "inline-flex min-h-11 items-center justify-center rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                          : "inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                      }
                     >
                       {`${label} (${count})`}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

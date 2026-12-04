@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js/auto";
 import type { BranchOverviewAnalytics } from "@/lib/auth/business";
 import { ChartCanvas, type ResolvedTheme } from "@/components/workspace/branches/ChartCanvas";
+import { Button } from "@/components/ui";
 
 type BranchComparisonView = "revenue" | "cycles";
 
@@ -214,19 +215,15 @@ export function BusinessInsightsSections({
               {BRANCH_METRIC_OPTIONS.map((opt) => {
                 const active = branchMetric === opt.key;
                 return (
-                  <button
+                  <Button
                     key={opt.key}
-                    type="button"
+                    variant={active ? "primary" : "subtle"}
+                    size="sm"
                     aria-pressed={active}
                     onClick={() => setBranchMetric(opt.key)}
-                    className={
-                      active
-                        ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                    }
                   >
                     {opt.label}
-                  </button>
+                  </Button>
                 );
               })}
             </div>

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 import { AlertTriangle, ArrowRight, Wrench } from "lucide-react";
 import type {
   SafetyNodeDevice,
@@ -9,7 +8,7 @@ import type {
   SafetyNodeValues,
 } from "@/lib/auth/business";
 import { ServiceAndIncidentModal } from "@/components/workspace/common/ServiceAndIncidentModal";
-import { Button } from "@/components/ui";
+import { Button, LinkButton } from "@/components/ui";
 
 export interface LpgCylinderCardProps {
   device: SafetyNodeDevice;
@@ -357,13 +356,16 @@ export function LpgCylinderCard({
             </span>
           </div>
           {incidentsHref ? (
-            <Link
+            <LinkButton
               href={incidentsHref}
-              className="inline-flex min-h-11 sm:min-h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-full border border-negative/40 bg-raised px-3.5 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-negative/60 hover:bg-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+              variant="destructive-subtle"
+              size="sm"
+              fullWidthOnMobile
+              className="shrink-0"
             >
               <span>View incidents</span>
               <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-            </Link>
+            </LinkButton>
           ) : null}
         </div>
       )}

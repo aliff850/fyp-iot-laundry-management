@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,7 +14,7 @@ import { Notice } from "@/components/auth/AuthForm";
 import { fetchBranchIncidentsAction } from "@/app/branches/[branchId]/incidents/actions";
 import type { IncidentSummary } from "@/lib/auth/business";
 import { formatMytDateTime } from "@/lib/formatDate";
-import { Button, Select } from "@/components/ui";
+import { Button, LinkButton, Select } from "@/components/ui";
 
 interface BranchIncidentsClientProps {
   branchId: string;
@@ -123,20 +122,16 @@ export function BranchIncidentsClient({
           ).map((option) => {
             const selected = statusView === option.id;
             return (
-              <button
+              <Button
                 key={option.id}
-                type="button"
+                variant={selected ? "primary" : "subtle"}
+                size="sm"
                 disabled={isPending}
                 aria-pressed={selected}
                 onClick={() => loadFiltered(option.id, domainView)}
-                className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                  selected
-                    ? "border-accent bg-navy-selected text-ink"
-                    : "border-control bg-navy text-muted hover:bg-navy-hover hover:text-ink"
-                }`}
               >
                 {option.label}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -150,7 +145,6 @@ export function BranchIncidentsClient({
               onChange={(e) =>
                 loadFiltered(statusView, e.target.value as DomainView)
               }
-              className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
             >
               <option value="all">All equipment</option>
               <option value="machine">Machines</option>
@@ -187,11 +181,10 @@ export function BranchIncidentsClient({
             const isActiveEdge = inc.edge_condition_state === "active";
 
             return (
-              <Link
+              <article
                 key={inc.id}
-                href={`/branches/${branchId}/incidents/${inc.id}`}
                 role="listitem"
-                className={`group block min-w-0 rounded-xl border bg-surface p-4 transition-colors hover:border-control hover:bg-raised/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:p-5 ${
+                className={`min-w-0 rounded-xl border bg-surface p-4 transition-colors hover:border-control hover:bg-raised/40 sm:p-5 ${
                   inc.workflow_state !== "resolved"
                     ? "border-negative/35"
                     : "border-line"
@@ -297,13 +290,18 @@ export function BranchIncidentsClient({
                   </div>
 
                   <div className="flex shrink-0 items-center">
-                    <span className="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors group-hover:border-accent/60 group-hover:bg-navy-hover sm:w-auto">
+                    <LinkButton
+                      href={`/branches/${branchId}/incidents/${inc.id}`}
+                      variant="primary"
+                      size="sm"
+                      fullWidthOnMobile
+                    >
                       <span>Inspect Incident</span>
                       <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-                    </span>
+                    </LinkButton>
                   </div>
                 </div>
-              </Link>
+              </article>
             );
           })}
         </div>

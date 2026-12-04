@@ -15,9 +15,9 @@ import {
   useActionToast,
   withActionToast,
 } from "@/components/workspace/common/ActionToastContext";
-import { inputClass, secondaryButton, textLink } from "@/lib/auth/styles";
+import { inputClass, textLink } from "@/lib/auth/styles";
 import type { ManagerOption } from "@/lib/auth/business";
-import { Button, Input, Select } from "@/components/ui";
+import { Button, Input, LinkButton, Select } from "@/components/ui";
 
 export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
   const router = useRouter();
@@ -255,18 +255,15 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
               <div className="flex flex-col gap-3">
                 {/* 24 Hours Option Toggle Button */}
                 <div>
-                  <button
-                    type="button"
+                  <Button
+                    variant={is24Hours ? "primary" : "subtle"}
+                    size="sm"
                     aria-pressed={is24Hours}
                     onClick={() => handleToggle24Hours(!is24Hours)}
-                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-xs sm:text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${is24Hours
-                      ? "border-accent bg-accent/15 text-ink font-semibold"
-                      : "border-control bg-surface text-muted hover:border-ink hover:text-ink hover:bg-raised"
-                      }`}
                   >
                     <Clock className="size-4 shrink-0" aria-hidden="true" />
                     <span>24 Hours / Always Open</span>
-                  </button>
+                  </Button>
                 </div>
 
                 {/* Custom Time Inputs or 24/7 Notice */}
@@ -438,12 +435,13 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
             >
               Retry failed uploads
             </Button>
-            <Link
+            <LinkButton
               href={`/branches/${photoUploadState.failedBranchId}/details`}
-              className={secondaryButton}
+              variant="secondary"
+              size="sm"
             >
               Manage photos in Branch Details
-            </Link>
+            </LinkButton>
             <Link
               href={`/branches/${photoUploadState.failedBranchId}/hardware-setup`}
               className={textLink}

@@ -17,7 +17,7 @@ import type {
   MaintenanceLogsPage,
   RemoteMachine,
 } from "@/lib/auth/business";
-import { Button, Input, Select } from "@/components/ui";
+import { Button, Input, LinkButton, Select } from "@/components/ui";
 
 export interface MaintenanceHistoryViewProps {
   branchId: string;
@@ -224,12 +224,14 @@ export function MaintenanceHistoryView({
               Reset filters
             </Button>
           ) : (
-            <Link
+            <LinkButton
               href={`/branches/${branchId}/machines`}
-              className="mt-4 inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-medium text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent transition-all duration-150 ease-out motion-safe:active:scale-95"
+              variant="primary"
+              size="sm"
+              className="mt-4"
             >
               Go to machines
-            </Link>
+            </LinkButton>
           )}
         </div>
       ) : (

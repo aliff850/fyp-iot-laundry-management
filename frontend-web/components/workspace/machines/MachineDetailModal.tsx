@@ -1928,20 +1928,16 @@ export function MachineDetailModal({
               {VENDOR_PARAMETER_GROUPS.map(([gKey, gLabel]) => {
                 const active = activeParamGroup === gKey;
                 return (
-                  <button
+                  <Button
                     key={gKey}
-                    type="button"
+                    variant={active ? "primary" : "subtle"}
+                    size="sm"
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveParamGroup(gKey)}
-                    className={
-                      active
-                        ? "min-h-11 rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                    }
                   >
                     {gLabel}
-                  </button>
+                  </Button>
                 );
               })}
             </div>

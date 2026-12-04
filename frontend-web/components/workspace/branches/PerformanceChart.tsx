@@ -22,7 +22,7 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
-import { Select } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
 
 export type MachineMetricView = "cycles" | "runtime" | "revenue";
 
@@ -754,19 +754,15 @@ export function PerformanceChart({
             {visibleMetricOptions.map((opt) => {
               const active = metricView === opt.key;
               return (
-                <button
+                <Button
                   key={opt.key}
-                  type="button"
+                  variant={active ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={active}
                   onClick={() => setMetricView(opt.key)}
-                  className={
-                    active
-                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  }
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -966,19 +962,15 @@ export function PerformanceChart({
             {METRIC_OPTIONS.map((opt) => {
               const active = metricView === opt.key;
               return (
-                <button
+                <Button
                   key={opt.key}
-                  type="button"
+                  variant={active ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={active}
                   onClick={() => setMetricView(opt.key)}
-                  className={
-                    active
-                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  }
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
