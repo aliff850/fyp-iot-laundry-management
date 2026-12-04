@@ -558,3 +558,76 @@ def test_branch_reliability_counts_machine_and_lpg_incidents_per_branch():
         "total_incidents": 0,
         "unresolved_incidents": 0,
     }
+
+
+def test_per_machine_breakdown_count_tracks_machine_incidents_only():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="week",
+        now_utc=now_utc,
+        machines=[
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "washer-01",
+                "label": "Washer 01",
+                "device_type": "washer",
+                "state_payload": None,
+            },
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "dryer-01",
+                "label": "Dryer 01",
+                "device_type": "dryer",
+                "state_payload": None,
+            },
+        ],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        incident_rows=[
+            {
+                "id": "m-1",
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "m-1",  # duplicate id should only count once
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "m-2",
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "critical",
+                "workflow_state": "resolved",
+                "opened_at": datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "lpg-1",
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "domain": "lpg",
+                "severity": "critical",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc),
+            },
+        ],
+    )
+
+    by_source = {m["source_id"]: m for m in result["machines"]}
+    assert by_source["washer-01"]["breakdown_count"] == 2
+    assert by_source["dryer-01"]["breakdown_count"] == 0

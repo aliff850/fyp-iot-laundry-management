@@ -481,7 +481,13 @@ def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
     assert denied_exc.value.status_code == 403
 
     # Allowed specialist (lpg_maintenance) on arbitrary LPG node source_id
-    fixed_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)  # 22:00 MYT
+    from zoneinfo import ZoneInfo
+
+    fixed_now = (
+        datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
+        .replace(hour=0, minute=10, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+    )
     conn_ok = MagicMock()
     conn_ok.execute.return_value.fetchone.side_effect = [
         _member("lpg_maintenance", "active"),
@@ -543,10 +549,11 @@ def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
     assert res["series"][0]["avg_humidity"] == 65.0
 
     # All-time daily bucketing with uncalibrated gas exclusion
+    fixed_all_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)
     all_res = lpg.aggregate_lpg_device_statistics(
         source_id="lpg-node-02",
         period="all",
-        now_utc=fixed_now,
+        now_utc=fixed_all_now,
         rows=[
             {
                 "gateway_receipt_at": datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc),
@@ -555,7 +562,7 @@ def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
                 "quality": {"ppm_calibrated": False, "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
             },
             {
-                "gateway_receipt_at": fixed_now,
+                "gateway_receipt_at": fixed_all_now,
                 "source_recorded_at": None,
                 "payload": {"estimated_ppm": 18.0, "lpg_weight_kg": 10.5, "temperature": 29.0, "humidity": 70.0},
                 "quality": {"ppm_calibrated": True, "gas_condition": "warning", "weight_valid": True, "temperature_valid": True, "humidity_valid": True},

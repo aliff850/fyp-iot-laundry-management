@@ -192,9 +192,45 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");
+    expect(html).toContain("Number of breakdowns");
+    expect(html).toContain("Program mix");
+    expect(html).toContain("Most selected (Cycles)");
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
+  });
+
+  it("renders Number of breakdowns in machineMetricsOnly mode even for machine_maintenance when revenue is hidden", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(PerformanceChart, {
+        branchId: BRANCH_A,
+        machineMetricsOnly: true,
+        showRevenue: false,
+        initialAnalytics: makeAnalytics({
+          branch_id: BRANCH_A,
+          machines: [
+            {
+              source_id: "washer-01",
+              label: "Washer 01",
+              device_type: "washer",
+              completed_cycles: 5,
+              running_seconds: 300,
+              running_minutes: 5,
+              estimated_revenue_myr: "0.00",
+              breakdown_count: 3,
+              cycles_by_program: {},
+            },
+          ],
+        }),
+      }),
+    );
+
+    expect(html).toContain("Completed cycles");
+    expect(html).toContain("Running minutes");
+    expect(html).toContain("Number of breakdowns");
+    expect(html).toContain("Breakdowns");
+    expect(html).toContain(">3<");
+    expect(html).not.toContain("Estimated revenue");
   });
 });
 
@@ -215,6 +251,7 @@ describe("BusinessInsightsSections donut charts and Branch Reliability combi bar
     );
     expect(programCfg.type).toBe("doughnut");
     expect(programCfg.data.labels).toEqual(["Quick", "Standard"]);
+    expect(programCfg.data.datasets[0]?.data).toEqual([4, 2]);
 
     const reliabilityCfg = buildBranchReliabilityComboConfig(
       analytics.branch_reliability ?? [],

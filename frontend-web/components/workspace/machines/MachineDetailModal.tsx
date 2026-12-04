@@ -2117,8 +2117,8 @@ export interface LpgDetailModalProps {
 }
 
 const LPG_METRIC_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsMetric>> = [
-  { value: "gas_ppm", label: "Gas Concentration (PPM)" },
   { value: "fuel_kg", label: "Gas Level (kg)" },
+  { value: "gas_ppm", label: "Gas Concentration (PPM)" },
   { value: "environment", label: "Temperature & Humidity" },
 ];
 
@@ -2145,7 +2145,7 @@ export function LpgDetailModal({
   onClose,
 }: LpgDetailModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [metric, setMetric] = useState<LpgStatsMetric>("gas_ppm");
+  const [metric, setMetric] = useState<LpgStatsMetric>("fuel_kg");
   const [period, setPeriod] = useState<LpgStatsPeriod>("day");
   const [statsData, setStatsData] = useState<LpgStatisticsPayload | null>(null);
   const [statsState, setStatsState] = useState<"loading" | "ready" | "unavailable">("loading");

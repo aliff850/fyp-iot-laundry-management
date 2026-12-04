@@ -573,6 +573,7 @@ def aggregate_branch_overview_analytics(
             "completed_cycles": 0,
             "running_seconds": 0,
             "estimated_revenue_myr": Decimal("0.00"),
+            "breakdown_count": 0,
             "cycles_by_program": {},
         }
         if m.get("branch_id") is not None:
@@ -763,6 +764,25 @@ def aggregate_branch_overview_analytics(
         else None
     )
 
+    seen_machine_incident_ids: set[str] = set()
+    for row in incident_rows or []:
+        if str(row.get("condition_key") or "").strip().lower() == "lpg_fuel":
+            continue
+        if str(row.get("domain") or "").strip().lower() != "machine":
+            continue
+        raw_id = row.get("id")
+        inc_id = str(raw_id).strip() if raw_id is not None else ""
+        if not inc_id or inc_id in seen_machine_incident_ids:
+            continue
+        opened_dt = _as_utc_dt(row.get("opened_at"))
+        if opened_dt is None or _bucket_key_for_dt(opened_dt, granularity, zone) not in bucket_keys:
+            continue
+        seen_machine_incident_ids.add(inc_id)
+        i_branch = str(row.get("branch_id") or branch_id)
+        i_source = row.get("source_id")
+        if isinstance(i_source, str) and (i_branch, i_source) in machine_stats:
+            machine_stats[(i_branch, i_source)]["breakdown_count"] += 1
+
     programs_catalog = _resolve_program_labels(machines, observed_program_ids)
     machine_list: list[dict[str, Any]] = []
     for item in machine_stats.values():
@@ -774,6 +794,7 @@ def aggregate_branch_overview_analytics(
             "running_seconds": item["running_seconds"],
             "running_minutes": round(item["running_seconds"] / 60.0, 1),
             "estimated_revenue_myr": str(item["estimated_revenue_myr"].quantize(Decimal("0.01"))),
+            "breakdown_count": item["breakdown_count"],
             "cycles_by_program": dict(item["cycles_by_program"]),
         }
         if "branch_id" in item:

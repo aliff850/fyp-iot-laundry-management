@@ -1377,6 +1377,7 @@ export interface OverviewMachineMetric {
   running_seconds: number;
   running_minutes: number;
   estimated_revenue_myr: string;
+  breakdown_count?: number;
   cycles_by_program: Record<string, number>;
 }
 

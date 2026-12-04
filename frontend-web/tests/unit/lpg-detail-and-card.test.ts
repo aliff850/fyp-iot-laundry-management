@@ -131,7 +131,7 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(html).toContain("29.4 °C");
     expect(html).toContain("68.0%");
     expect(html).toContain("Gas Concentration (PPM)");
-    expect(html).toContain("Gas Level (kg)");
+    expect(html).toContain('<option value="fuel_kg" selected="">Gas Level (kg)</option>');
     expect(html).toContain("Temperature &amp; Humidity");
     expect(html).toContain("Today");
     expect(html).toContain("Past 7 days");

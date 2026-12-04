@@ -101,18 +101,17 @@ export function buildBranchComparisonDonutConfig(
   };
 }
 
+export type ProgramMixMetric = "cycles" | "revenue";
+
 export function buildProgramMixDonutConfig(
   programBreakdown: OverviewProgramBreakdown[],
   theme: ResolvedTheme,
+  metric: ProgramMixMetric = "cycles",
 ): ChartConfiguration<"doughnut"> {
   const palette = getInsightPalette(theme);
-  const totalRevenue = programBreakdown.reduce(
-    (sum, item) => sum + Number(item.estimated_revenue_myr || 0),
-    0,
-  );
-  const useCyclesFallback = totalRevenue <= 0;
+  const useCycles = metric === "cycles";
   const values = programBreakdown.map((item) =>
-    useCyclesFallback ? item.completed_cycles : Number(item.estimated_revenue_myr || 0),
+    useCycles ? item.completed_cycles : Number(item.estimated_revenue_myr || 0),
   );
   const total = values.reduce((sum, val) => sum + val, 0);
 
@@ -122,7 +121,7 @@ export function buildProgramMixDonutConfig(
       labels: programBreakdown.map((item) => item.label),
       datasets: [
         {
-          label: useCyclesFallback ? "Completed cycles" : "Estimated revenue (RM)",
+          label: useCycles ? "Completed cycles" : "Estimated revenue (RM)",
           data: values,
           backgroundColor: programBreakdown.map((_, idx) => palette[idx % palette.length]),
           borderColor: theme.surface,
@@ -160,7 +159,7 @@ export function buildProgramMixDonutConfig(
               const raw = Number(ctx.parsed ?? 0);
               const pct = total > 0 ? ((raw / total) * 100).toFixed(1) : "0.0";
               if (!item) return "";
-              if (useCyclesFallback) {
+              if (useCycles) {
                 return `${item.label}: ${item.completed_cycles} cycles (${pct}%)`;
               }
               return `${item.label}: RM ${raw.toFixed(2)} · ${item.completed_cycles} cycles (${pct}%)`;
@@ -170,6 +169,147 @@ export function buildProgramMixDonutConfig(
       },
     },
   };
+}
+
+export function ProgramMixSection({
+  programBreakdown,
+  showRevenue = true,
+}: {
+  programBreakdown: OverviewProgramBreakdown[];
+  showRevenue?: boolean;
+}) {
+  const [programMetric, setProgramMetric] = useState<ProgramMixMetric>("cycles");
+  const effectiveMetric: ProgramMixMetric = showRevenue ? programMetric : "cycles";
+
+  const hasProgramChartActivity = useMemo(
+    () =>
+      programBreakdown.some((item) =>
+        effectiveMetric === "cycles"
+          ? item.completed_cycles > 0
+          : Number(item.estimated_revenue_myr || 0) > 0,
+      ),
+    [effectiveMetric, programBreakdown],
+  );
+
+  const programChartConfig = useMemo(
+    () => (theme: ResolvedTheme) =>
+      buildProgramMixDonutConfig(programBreakdown, theme, effectiveMetric) as ChartConfiguration,
+    [effectiveMetric, programBreakdown],
+  );
+
+  return (
+    <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h3 className="text-base font-bold text-ink">Program mix</h3>
+
+        {showRevenue ? (
+          <div
+            role="group"
+            aria-label="Program mix metric"
+            className="flex flex-wrap gap-2"
+          >
+            {(
+              [
+                ["cycles", "Most selected (Cycles)"],
+                ["revenue", "Revenue"],
+              ] as const
+            ).map(([key, label]) => {
+              const active = effectiveMetric === key;
+              return (
+                <Button
+                  key={key}
+                  variant={active ? "primary" : "subtle"}
+                  size="sm"
+                  aria-pressed={active}
+                  onClick={() => setProgramMetric(key)}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-xs font-medium text-faint">Completed cycles</span>
+        )}
+      </div>
+
+      <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
+        {!hasProgramChartActivity ? (
+          <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            No completed program cycles in this timeframe.
+          </div>
+        ) : (
+          <ChartCanvas
+            ariaLabel={`Program mix donut chart showing ${effectiveMetric}`}
+            buildConfig={programChartConfig}
+          />
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
+        <table className="min-w-full divide-y divide-rule text-left text-sm">
+          <thead className="bg-surface/80">
+            <tr>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
+                Program
+              </th>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                Cycles
+              </th>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                Share
+              </th>
+              {showRevenue && (
+                <>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Revenue (RM)
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Avg per cycle (RM)
+                  </th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-rule bg-surface">
+            {programBreakdown.length === 0 ? (
+              <tr>
+                <td colSpan={showRevenue ? 5 : 3} className="px-3.5 py-3 text-sm text-muted">
+                  No completed cycles recorded for this timeframe.
+                </td>
+              </tr>
+            ) : (
+              programBreakdown.map((prog) => (
+                <tr key={prog.program_id} className="hover:bg-raised/30">
+                  <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
+                    {prog.label}
+                  </td>
+                  <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                    {prog.completed_cycles}
+                  </td>
+                  <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-muted">
+                    {prog.share_pct !== null ? `${prog.share_pct.toFixed(1)}%` : "—"}
+                  </td>
+                  {showRevenue && (
+                    <>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                        {Number(prog.estimated_revenue_myr || 0).toFixed(2)}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-muted">
+                        {prog.avg_revenue_myr !== null
+                          ? Number(prog.avg_revenue_myr).toFixed(2)
+                          : "—"}
+                      </td>
+                    </>
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 export function buildBranchReliabilityComboConfig(
@@ -305,15 +445,6 @@ export function BusinessInsightsSections({
     [branchReliability],
   );
 
-  const hasProgramChartActivity = useMemo(
-    () =>
-      programBreakdown.some(
-        (item) =>
-          Number(item.estimated_revenue_myr || 0) > 0 || item.completed_cycles > 0,
-      ),
-    [programBreakdown],
-  );
-
   const hasHourlyActivity = useMemo(
     () => hourlyDemand.some((pt) => pt.completed_cycles > 0),
     [hourlyDemand],
@@ -340,12 +471,6 @@ export function BusinessInsightsSections({
     () => (theme: ResolvedTheme) =>
       buildBranchReliabilityComboConfig(branchReliability, theme),
     [branchReliability],
-  );
-
-  const programChartConfig = useMemo(
-    () => (theme: ResolvedTheme) =>
-      buildProgramMixDonutConfig(programBreakdown, theme) as ChartConfiguration,
-    [programBreakdown],
   );
 
   const hourlyChartConfig = useMemo(() => {
@@ -574,78 +699,7 @@ export function BusinessInsightsSections({
       )}
 
       {/* Program Mix Donut */}
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-ink">Program mix</h3>
-          <span className="text-xs font-medium text-faint">Completed cycles</span>
-        </div>
-
-        <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
-          {!hasProgramChartActivity ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No completed program cycles in this timeframe.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel="Program mix donut chart"
-              buildConfig={programChartConfig}
-            />
-          )}
-        </div>
-
-        <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
-          <table className="min-w-full divide-y divide-rule text-left text-sm">
-            <thead className="bg-surface/80">
-              <tr>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
-                  Program
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Cycles
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Share
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Revenue (RM)
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Avg per cycle (RM)
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-rule bg-surface">
-              {programBreakdown.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-3.5 py-3 text-sm text-muted">
-                    No completed cycles recorded for this timeframe.
-                  </td>
-                </tr>
-              ) : (
-                programBreakdown.map((prog) => (
-                  <tr key={prog.program_id} className="hover:bg-raised/30">
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
-                      {prog.label}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {prog.completed_cycles}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-muted">
-                      {prog.share_pct !== null ? `${prog.share_pct.toFixed(1)}%` : "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {Number(prog.estimated_revenue_myr || 0).toFixed(2)}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-muted">
-                      {prog.avg_revenue_myr !== null ? Number(prog.avg_revenue_myr).toFixed(2) : "—"}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <ProgramMixSection programBreakdown={programBreakdown} />
 
       {/* Peak Demand Hours */}
       <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">

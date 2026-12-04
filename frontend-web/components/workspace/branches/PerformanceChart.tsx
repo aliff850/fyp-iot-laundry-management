@@ -17,14 +17,17 @@ import {
   withHexAlpha,
   type ResolvedTheme,
 } from "@/components/workspace/branches/ChartCanvas";
-import { BusinessInsightsSections } from "@/components/workspace/branches/BusinessInsightsSections";
+import {
+  BusinessInsightsSections,
+  ProgramMixSection,
+} from "@/components/workspace/branches/BusinessInsightsSections";
 import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
 import { Button, Select } from "@/components/ui";
 
-export type MachineMetricView = "cycles" | "runtime" | "revenue";
+export type MachineMetricView = "cycles" | "runtime" | "revenue" | "breakdowns";
 
 export interface PerformanceChartProps {
   branchId: string;
@@ -33,6 +36,7 @@ export interface PerformanceChartProps {
   branches?: Array<Pick<WorkspaceBranch, "id" | "name">>;
   showMachineMetrics?: boolean;
   showBusinessInsights?: boolean;
+  showProgramMix?: boolean;
   machineMetricsOnly?: boolean;
   showRevenue?: boolean;
   onFetchPeriod?: (
@@ -52,6 +56,7 @@ const METRIC_OPTIONS: { key: MachineMetricView; label: string }[] = [
   { key: "cycles", label: "Completed cycles" },
   { key: "runtime", label: "Running minutes" },
   { key: "revenue", label: "Estimated revenue" },
+  { key: "breakdowns", label: "Number of breakdowns" },
 ];
 
 const EMPTY_INCIDENT_METRICS: OverviewIncidentMetrics = {
@@ -267,6 +272,7 @@ export function PerformanceChart({
   branches,
   showMachineMetrics = true,
   showBusinessInsights = false,
+  showProgramMix = true,
   machineMetricsOnly = false,
   showRevenue = true,
   onFetchPeriod,
@@ -316,9 +322,31 @@ export function PerformanceChart({
     fetchAnalytics(nextBranchId, period);
   }
 
+  const orderedMachines = useMemo(() => {
+    if (metricView !== "breakdowns") return activeData.machines;
+    return [...activeData.machines].sort((a, b) => {
+      const diff = (b.breakdown_count ?? 0) - (a.breakdown_count ?? 0);
+      if (diff !== 0) return diff;
+      return (a.label || a.source_id).localeCompare(b.label || b.source_id);
+    });
+  }, [activeData.machines, metricView]);
+
+  const totalMachineBreakdowns = useMemo(
+    () =>
+      orderedMachines.reduce((sum, item) => sum + (item.breakdown_count ?? 0), 0),
+    [orderedMachines],
+  );
+
+  const topBreakdownMachine = useMemo(() => {
+    if (metricView !== "breakdowns" || orderedMachines.length === 0) return null;
+    const first = orderedMachines[0];
+    const count = first.breakdown_count ?? 0;
+    return count > 0 ? { label: first.label || first.source_id, count } : null;
+  }, [metricView, orderedMachines]);
+
   const machineChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration => {
-      const labels = activeData.machines.map((m) => {
+      const labels = orderedMachines.map((m) => {
         const name = m.label || m.source_id;
         return viewingAllBranches && m.branch_name ? [name, m.branch_name] : name;
       });
@@ -339,7 +367,7 @@ export function PerformanceChart({
                 const color = programColors[idx % programColors.length];
                 return {
                   label: prog.label,
-                  data: activeData.machines.map(
+                  data: orderedMachines.map(
                     (m) => m.cycles_by_program[prog.program_id] ?? 0
                   ),
                   backgroundColor: color,
@@ -349,7 +377,7 @@ export function PerformanceChart({
             : [
                 {
                   label: "Completed cycles",
-                  data: activeData.machines.map((m) => m.completed_cycles),
+                  data: orderedMachines.map((m) => m.completed_cycles),
                   backgroundColor: theme.accent,
                   borderRadius: 3,
                 },
@@ -395,7 +423,7 @@ export function PerformanceChart({
             datasets: [
               {
                 label: "Running minutes",
-                data: activeData.machines.map((m) => m.running_minutes),
+                data: orderedMachines.map((m) => m.running_minutes),
                 backgroundColor: theme.positive,
                 borderRadius: 3,
               },
@@ -424,6 +452,44 @@ export function PerformanceChart({
         };
       }
 
+      if (metricView === "breakdowns") {
+        return {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Breakdowns",
+                data: orderedMachines.map((m) => m.breakdown_count ?? 0),
+                backgroundColor: theme.negative,
+                borderRadius: 3,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: theme.reducedMotion ? false : undefined,
+            plugins: {
+              legend: { display: false },
+            },
+            scales: {
+              x: {
+                ticks: { color: theme.muted },
+                grid: { color: theme.rule },
+              },
+              y: {
+                beginAtZero: true,
+                suggestedMax: 3,
+                title: { display: true, text: "Errors", color: theme.muted },
+                ticks: { color: theme.muted, precision: 0 },
+                grid: { color: theme.rule },
+              },
+            },
+          },
+        };
+      }
+
       return {
         type: "bar",
         data: {
@@ -431,7 +497,7 @@ export function PerformanceChart({
           datasets: [
             {
               label: "Estimated revenue (RM)",
-              data: activeData.machines.map((m) => Number(m.estimated_revenue_myr || 0)),
+              data: orderedMachines.map((m) => Number(m.estimated_revenue_myr || 0)),
               backgroundColor: theme.warning,
               borderRadius: 3,
             },
@@ -459,7 +525,7 @@ export function PerformanceChart({
         },
       };
     };
-  }, [activeData.machines, activeData.programs, metricView, viewingAllBranches]);
+  }, [activeData.programs, metricView, orderedMachines, viewingAllBranches]);
 
   const revenueView = useMemo(
     () => selectRevenueSeriesValues(activeData),
@@ -651,10 +717,24 @@ export function PerformanceChart({
         )}
 
         <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
+          {topBreakdownMachine && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs">
+              <span className="font-medium text-muted">Highest errors</span>
+              <span className="font-semibold text-negative">
+                {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
+                {topBreakdownMachine.count === 1 ? "error" : "errors"})
+              </span>
+            </div>
+          )}
+
           <div className="h-64 w-full min-w-0 sm:h-72">
-            {activeData.machines.length === 0 ? (
+            {orderedMachines.length === 0 ? (
               <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
                 No approved machines in this branch.
+              </div>
+            ) : metricView === "breakdowns" && totalMachineBreakdowns === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No machine errors recorded in this timeframe.
               </div>
             ) : (
               <ChartCanvas
@@ -677,6 +757,9 @@ export function PerformanceChart({
                   <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
                     Runtime (min)
                   </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Breakdowns
+                  </th>
                   {showRevenue && (
                     <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
                       Revenue (RM)
@@ -685,14 +768,14 @@ export function PerformanceChart({
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule bg-surface">
-                {activeData.machines.length === 0 ? (
+                {orderedMachines.length === 0 ? (
                   <tr>
-                    <td colSpan={showRevenue ? 4 : 3} className="px-3.5 py-3 text-sm text-muted">
+                    <td colSpan={showRevenue ? 5 : 4} className="px-3.5 py-3 text-sm text-muted">
                       No recorded machine activity for this timeframe.
                     </td>
                   </tr>
                 ) : (
-                  activeData.machines.map((machine) => (
+                  orderedMachines.map((machine) => (
                     <tr
                       key={`${machine.branch_id ?? ""}:${machine.source_id}`}
                       className="hover:bg-raised/30"
@@ -705,6 +788,9 @@ export function PerformanceChart({
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
                         {machine.running_minutes.toFixed(1)}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                        {machine.breakdown_count ?? 0}
                       </td>
                       {showRevenue && (
                         <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
@@ -816,7 +902,7 @@ export function PerformanceChart({
             aria-label="Machine metric chart"
             className="flex flex-wrap gap-2"
           >
-            {METRIC_OPTIONS.map((opt) => {
+            {visibleMetricOptions.map((opt) => {
               const active = metricView === opt.key;
               return (
                 <Button
@@ -833,14 +919,28 @@ export function PerformanceChart({
           </div>
         </div>
 
+        {topBreakdownMachine && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs">
+            <span className="font-medium text-muted">Highest errors</span>
+            <span className="font-semibold text-negative">
+              {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
+              {topBreakdownMachine.count === 1 ? "error" : "errors"})
+            </span>
+          </div>
+        )}
+
         <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
-          {activeData.machines.length === 0 ? (
+          {orderedMachines.length === 0 ? (
             <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
               {viewingAllBranches
                 ? (branches?.length ?? 0) === 0
                   ? "No branches recorded yet."
                   : "No approved machines across branches."
                 : "No approved machines in this branch."}
+            </div>
+          ) : metricView === "breakdowns" && totalMachineBreakdowns === 0 ? (
+            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+              No machine errors recorded in this timeframe.
             </div>
           ) : (
             <ChartCanvas
@@ -869,19 +969,29 @@ export function PerformanceChart({
                   Runtime (min)
                 </th>
                 <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Revenue (RM)
+                  Breakdowns
                 </th>
+                {showRevenue && (
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                    Revenue (RM)
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-rule bg-surface">
-              {activeData.machines.length === 0 ? (
+              {orderedMachines.length === 0 ? (
                 <tr>
-                  <td colSpan={viewingAllBranches ? 5 : 4} className="px-3.5 py-3 text-sm text-muted">
+                  <td
+                    colSpan={
+                      4 + (viewingAllBranches ? 1 : 0) + (showRevenue ? 1 : 0)
+                    }
+                    className="px-3.5 py-3 text-sm text-muted"
+                  >
                     No recorded machine activity for this timeframe.
                   </td>
                 </tr>
               ) : (
-                activeData.machines.map((machine) => (
+                orderedMachines.map((machine) => (
                   <tr
                     key={`${machine.branch_id ?? ""}:${machine.source_id}`}
                     className="hover:bg-raised/30"
@@ -901,8 +1011,13 @@ export function PerformanceChart({
                       {machine.running_minutes.toFixed(1)}
                     </td>
                     <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                      {machine.breakdown_count ?? 0}
                     </td>
+                    {showRevenue && (
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                        {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -912,12 +1027,19 @@ export function PerformanceChart({
       </div>
       )}
 
-      {showBusinessInsights && (
+      {showBusinessInsights ? (
         <BusinessInsightsSections
           analytics={activeData}
           viewingAllBranches={viewingAllBranches}
           hasLoadedData={analytics !== null}
         />
+      ) : (
+        showProgramMix && (
+          <ProgramMixSection
+            programBreakdown={activeData.program_breakdown ?? []}
+            showRevenue={showRevenue}
+          />
+        )
       )}
 
       {/* Section 2: Estimated Revenue Timeline (Hourly for Today; Cumulative for 7d/30d) */}
