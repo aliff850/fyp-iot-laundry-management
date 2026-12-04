@@ -400,6 +400,83 @@ def _build_branch_breakdown(
     return rows
 
 
+def _build_branch_reliability_breakdown(
+    incident_rows: list[dict[str, Any]],
+    *,
+    branches: list[dict[str, Any]] | None,
+    machines: list[dict[str, Any]],
+    lpg_nodes: list[dict[str, Any]],
+    buckets: list[dict[str, str]],
+    granularity: Literal["hour", "day"],
+    zone: ZoneInfo,
+) -> list[dict[str, Any]]:
+    bucket_keys = {entry["bucket"] for entry in buckets}
+    rollup: dict[str, dict[str, Any]] = {}
+
+    def ensure_branch(bid: str, name: str | None = None) -> dict[str, Any]:
+        entry = rollup.setdefault(
+            bid,
+            {
+                "branch_id": bid,
+                "branch_name": name or bid,
+                "machine_incidents": 0,
+                "lpg_incidents": 0,
+                "total_incidents": 0,
+                "unresolved_incidents": 0,
+            },
+        )
+        if name and entry["branch_name"] == bid:
+            entry["branch_name"] = name
+        return entry
+
+    for branch in branches or []:
+        bid = str(branch.get("id") or "").strip()
+        if bid:
+            ensure_branch(bid, branch.get("name"))
+    for row in [*machines, *lpg_nodes]:
+        bid = str(row.get("branch_id") or "").strip()
+        if bid:
+            ensure_branch(bid, row.get("branch_name"))
+
+    seen_ids: set[str] = set()
+    for row in incident_rows:
+        if str(row.get("condition_key") or "").strip().lower() == "lpg_fuel":
+            continue
+        raw_id = row.get("id")
+        if raw_id is None:
+            continue
+        inc_id = str(raw_id).strip()
+        if not inc_id or inc_id in seen_ids:
+            continue
+        opened_dt = _as_utc_dt(row.get("opened_at"))
+        if opened_dt is None or _bucket_key_for_dt(opened_dt, granularity, zone) not in bucket_keys:
+            continue
+        seen_ids.add(inc_id)
+        bid = str(row.get("branch_id") or "").strip()
+        if not bid:
+            continue
+        target = ensure_branch(bid)
+        domain = str(row.get("domain") or "").strip().lower()
+        if domain == "machine":
+            target["machine_incidents"] += 1
+        elif domain == "lpg":
+            target["lpg_incidents"] += 1
+        target["total_incidents"] += 1
+        workflow_state = str(row.get("workflow_state") or "open").strip().lower()
+        if workflow_state in ("open", "acknowledged"):
+            target["unresolved_incidents"] += 1
+
+    rows = list(rollup.values())
+    rows.sort(
+        key=lambda item: (
+            -item["total_incidents"],
+            -item["unresolved_incidents"],
+            str(item["branch_name"]).lower(),
+        )
+    )
+    return rows
+
+
 def _cycle_alloc_key(row: dict[str, Any]) -> tuple[str, str]:
     return (str(row.get("gateway_id") or ""), str(row.get("cycle_id") or ""))
 
@@ -753,6 +830,15 @@ def aggregate_branch_overview_analytics(
         granularity=granularity,
         zone=zone,
     )
+    branch_reliability = _build_branch_reliability_breakdown(
+        incident_rows or [],
+        branches=branches,
+        machines=machines,
+        lpg_nodes=lpg_nodes,
+        buckets=buckets,
+        granularity=granularity,
+        zone=zone,
+    )
     complaints_metrics = _aggregate_customer_complaints(
         customer_report_rows or [],
         buckets=buckets,
@@ -781,6 +867,7 @@ def aggregate_branch_overview_analytics(
         "programs": programs_catalog,
         "machines": machine_list,
         "branch_breakdown": branch_breakdown,
+        "branch_reliability": branch_reliability,
         "program_breakdown": program_breakdown,
         "cycle_outcomes": cycle_outcomes,
         "hourly_demand": hourly_demand,

@@ -15,6 +15,10 @@ export interface LpgTankEntry {
   weightKg: number | null;
   stateLabel: string;
   tone: "positive" | "warning" | "negative" | "neutral";
+  gasPpm: number | null;
+  gasPpmText: string;
+  gasStatusLabel: string;
+  gasTone: "positive" | "warning" | "negative" | "neutral";
 }
 
 export interface LpgTankLevelsChartProps {
@@ -54,12 +58,9 @@ export function deriveLpgTankEntries(devices: SafetyNodeDevice[]): LpgTankEntry[
       tone = "warning";
     } else if (!obs || obs.freshness === "unknown") {
       stateLabel = "No reading";
-    } else if (obs.freshness === "offline") {
+    } else if (obs.freshness === "offline" || obs.freshness === "stale") {
       stateLabel = "Offline";
       tone = "negative";
-    } else if (obs.freshness === "stale") {
-      stateLabel = "Stale";
-      tone = "warning";
     } else if (quality.weight_valid === false) {
       stateLabel = "Scale fault";
       tone = "negative";
@@ -84,6 +85,56 @@ export function deriveLpgTankEntries(devices: SafetyNodeDevice[]): LpgTankEntry[
         ? rawWeight
         : null;
 
+    const isFresh = obs?.freshness === "fresh";
+    const gasInfo = device.gas_interpretation;
+    const rawGasPpm =
+      obs?.values?.estimated_ppm ?? gasInfo?.estimated_ppm ?? null;
+    const validGasPpm =
+      isFresh &&
+      typeof rawGasPpm === "number" &&
+      Number.isFinite(rawGasPpm) &&
+      rawGasPpm >= 0
+        ? rawGasPpm
+        : null;
+
+    let gasPpm: number | null = null;
+    let gasPpmText = "—";
+    let gasStatusLabel = isFresh ? "Uncalibrated" : "Offline";
+    let gasTone: LpgTankEntry["gasTone"] = "neutral";
+
+    if (isFresh && gasInfo?.ppm_calibrated) {
+      if (gasInfo.gas_condition === "out_of_range") {
+        gasStatusLabel = "Out of range";
+        gasTone = "warning";
+      } else if (validGasPpm !== null) {
+        gasPpm = validGasPpm;
+        gasPpmText = `${validGasPpm.toFixed(validGasPpm < 100 ? 1 : 0)} ppm`;
+        if (gasInfo.gas_condition === "critical") {
+          gasStatusLabel = "Critical";
+          gasTone = "negative";
+        } else if (gasInfo.gas_condition === "warning") {
+          gasStatusLabel = "Elevated";
+          gasTone = "warning";
+        } else if (gasInfo.gas_condition === "normal") {
+          gasStatusLabel = "Normal";
+          gasTone = "positive";
+        } else {
+          gasStatusLabel = "Unavailable";
+        }
+      } else {
+        gasStatusLabel = "Unavailable";
+      }
+    } else if (isFresh) {
+      if (gasInfo?.gas_condition === "out_of_range") {
+        gasStatusLabel = "Out of range";
+        gasTone = "warning";
+      } else {
+        gasPpmText = "Baseline needed";
+        gasStatusLabel = "Uncalibrated";
+        gasTone = "warning";
+      }
+    }
+
     return {
       source_id: device.source_id,
       label,
@@ -91,6 +142,10 @@ export function deriveLpgTankEntries(devices: SafetyNodeDevice[]): LpgTankEntry[
       weightKg,
       stateLabel,
       tone,
+      gasPpm,
+      gasPpmText,
+      gasStatusLabel,
+      gasTone,
     };
   });
 }
@@ -292,18 +347,39 @@ export function LpgTankLevelsChart({
       </div>
 
       {entries.length > 0 && (
-        <ul className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
           {entries.map((entry) => (
             <li
               key={entry.source_id}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-rule bg-raised px-3 py-2"
+              className="min-w-0 rounded-lg border border-rule bg-raised p-3.5"
             >
-              <span className="truncate font-medium text-ink">{entry.label}</span>
-              <span className={`shrink-0 font-semibold tabular-nums ${toneTextClass(entry.tone)}`}>
-                {entry.weightKg !== null
-                  ? `${entry.stateLabel} (${entry.weightKg.toFixed(2)} kg)`
-                  : entry.stateLabel}
-              </span>
+              <p className="truncate text-sm font-semibold text-ink">{entry.label}</p>
+              <dl className="mt-2.5 grid grid-cols-2 gap-3 border-t border-rule/60 pt-2.5">
+                <div className="min-w-0">
+                  <dt className="text-faint">Tank level</dt>
+                  <dd className={`mt-0.5 font-semibold tabular-nums ${toneTextClass(entry.tone)}`}>
+                    {entry.stateLabel}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-faint">Fuel mass</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-ink">
+                    {entry.weightKg !== null ? `${entry.weightKg.toFixed(2)} kg` : "—"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-faint">Live gas</dt>
+                  <dd className={`mt-0.5 font-semibold tabular-nums ${toneTextClass(entry.gasTone)}`}>
+                    {entry.gasPpmText}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-faint">Gas status</dt>
+                  <dd className={`mt-0.5 font-semibold ${toneTextClass(entry.gasTone)}`}>
+                    {entry.gasStatusLabel}
+                  </dd>
+                </div>
+              </dl>
             </li>
           ))}
         </ul>

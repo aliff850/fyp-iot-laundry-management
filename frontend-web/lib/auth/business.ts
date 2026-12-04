@@ -1436,6 +1436,15 @@ export interface OverviewBranchBreakdown {
   revenue_share_pct: number | null;
 }
 
+export interface OverviewBranchReliabilityRow {
+  branch_id: string;
+  branch_name: string;
+  machine_incidents: number;
+  lpg_incidents: number;
+  total_incidents: number;
+  unresolved_incidents?: number;
+}
+
 export interface OverviewProgramBreakdown {
   program_id: string;
   label: string;
@@ -1489,6 +1498,7 @@ export interface OverviewIncidentMetrics {
 export interface BranchOverviewAnalytics {
   branch_count?: number;
   branch_breakdown?: OverviewBranchBreakdown[];
+  branch_reliability?: OverviewBranchReliabilityRow[];
   program_breakdown?: OverviewProgramBreakdown[];
   cycle_outcomes?: OverviewCycleOutcomes;
   hourly_demand?: OverviewHourlyDemandPoint[];

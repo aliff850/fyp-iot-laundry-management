@@ -136,63 +136,6 @@ export function selectRevenueSeriesValues(analytics: Pick<BranchOverviewAnalytic
   };
 }
 
-export function buildGasChartDatasets(
-  gasSeries: BranchOverviewAnalytics["gas_series"],
-  viewingAllBranches: boolean,
-  theme: Pick<
-    ResolvedTheme,
-    "positive" | "accent" | "warning" | "idle" | "negative" | "control"
-  >,
-) {
-  const pointRadius = gasSeries.series.length > 24 ? 2 : 3;
-  const nodeSeries = (gasSeries.node_series ?? []).filter((n) => n.calibrated);
-  const lineColors = [
-    theme.positive,
-    theme.accent,
-    theme.warning,
-    theme.idle,
-    theme.negative,
-    theme.control,
-  ];
-
-  if (nodeSeries.length > 0) {
-    const isSingle = nodeSeries.length === 1;
-    return nodeSeries.map((node, idx) => {
-      const color = lineColors[idx % lineColors.length];
-      const baseLabel = node.label || node.source_id;
-      const label =
-        viewingAllBranches && node.branch_name
-          ? `${baseLabel} (${node.branch_name})`
-          : baseLabel;
-      return {
-        label,
-        data: node.values,
-        borderColor: color,
-        backgroundColor: isSingle ? withHexAlpha(color, "22") : color,
-        fill: isSingle,
-        spanGaps: false,
-        tension: 0.2,
-        pointRadius,
-        pointHoverRadius: 5,
-      };
-    });
-  }
-
-  return [
-    {
-      label: "Average gas (PPM)",
-      data: gasSeries.series.map((pt) => pt.avg_ppm),
-      borderColor: theme.positive,
-      backgroundColor: withHexAlpha(theme.positive, "22"),
-      fill: true,
-      spanGaps: false,
-      tension: 0.2,
-      pointRadius,
-      pointHoverRadius: 5,
-    },
-  ];
-}
-
 const DEFAULT_COMPLAINT_CATEGORY_LABELS: Record<string, string> = {
   payment_qr: "Payment / QR",
   wont_start: "Won't Start",
@@ -372,25 +315,6 @@ export function PerformanceChart({
     setSelectedBranchId(nextBranchId);
     fetchAnalytics(nextBranchId, period);
   }
-
-  const gasLabel = useMemo(() => {
-    const gas = activeData.gas_series;
-    if (gas.aggregation_mode === "uncalibrated") {
-      return "Calibration required";
-    }
-    if (gas.aggregation_mode === "single_node") {
-      const calNode = gas.nodes.find((n) => n.calibrated);
-      if (!calNode) return "Single LPG node";
-      return viewingAllBranches && calNode.branch_name
-        ? `${calNode.label} (${calNode.branch_name})`
-        : calNode.label;
-    }
-    const count =
-      gas.node_series && gas.node_series.length > 0
-        ? gas.node_series.length
-        : gas.node_count;
-    return `${count} nodes (separate lines)`;
-  }, [activeData, viewingAllBranches]);
 
   const machineChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration => {
@@ -591,56 +515,6 @@ export function PerformanceChart({
     };
   }, [activeData.granularity, activeData.revenue_series, revenueView.datasetLabel, revenueView.values]);
 
-  const gasChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => {
-      const series = activeData.gas_series.series;
-      const datasets = buildGasChartDatasets(
-        activeData.gas_series,
-        viewingAllBranches,
-        theme,
-      );
-      return {
-        type: "line",
-        data: {
-          labels: series.map((pt) => pt.label),
-          datasets,
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: theme.reducedMotion ? false : undefined,
-          plugins: {
-            legend: {
-              display: datasets.length > 1,
-              labels: {
-                color: theme.muted,
-                boxWidth: 12,
-                boxHeight: 12,
-              },
-            },
-          },
-          scales: {
-            x: {
-              title: {
-                display: true,
-                text: activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT",
-                color: theme.faint,
-              },
-              ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
-              grid: { color: theme.rule },
-            },
-            y: {
-              beginAtZero: true,
-              title: { display: true, text: "PPM", color: theme.muted },
-              ticks: { color: theme.muted },
-              grid: { color: theme.rule },
-            },
-          },
-        },
-      };
-    };
-  }, [activeData.gas_series, activeData.granularity, viewingAllBranches]);
-
   const complaintsChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration =>
       buildComplaintsChartConfig(
@@ -728,15 +602,6 @@ export function PerformanceChart({
   const summary = activeData.summary;
   const formattedRevenue = `RM ${Number(summary.estimated_revenue_myr || 0).toFixed(2)}`;
   const formattedRuntime = `${Number(summary.running_minutes || 0).toFixed(1)} min`;
-  const calibratedNodeAvgs = activeData.gas_series.nodes
-    .filter((n) => n.calibrated && n.period_avg_ppm !== null && Number.isFinite(n.period_avg_ppm))
-    .map((n) => Number(n.period_avg_ppm));
-  const isMultiNodeGas = calibratedNodeAvgs.length > 1;
-  const formattedGas = isMultiNodeGas
-    ? `${Math.max(...calibratedNodeAvgs).toFixed(1)} ppm`
-    : summary.avg_gas_ppm !== null && summary.avg_gas_ppm !== undefined
-      ? `${Number(summary.avg_gas_ppm).toFixed(1)} ppm`
-      : "—";
 
   const visibleMetricOptions = showRevenue
     ? METRIC_OPTIONS
@@ -915,10 +780,10 @@ export function PerformanceChart({
         </div>
       )}
 
-      {/* 4 Summary KPI Tiles */}
+      {/* 3 Summary KPI Tiles */}
       <dl
         aria-label="Overview performance summary"
-        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
         <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
           <dt className="text-xs font-medium text-muted">Completed cycles</dt>
@@ -936,14 +801,6 @@ export function PerformanceChart({
           <dt className="text-xs font-medium text-muted">Est. revenue</dt>
           <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
             {analytics ? formattedRevenue : "—"}
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">
-            {isMultiNodeGas ? "Peak node avg gas" : "Avg gas PPM"}
-          </dt>
-          <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
-            {analytics ? formattedGas : "—"}
           </dd>
         </div>
       </dl>
@@ -1088,36 +945,7 @@ export function PerformanceChart({
         </div>
       </div>
 
-      {/* Section 3: Average Environmental Gas (PPM) */}
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-ink">
-            Average environmental gas
-          </h3>
-          <span className="text-xs font-medium text-muted">{gasLabel}</span>
-        </div>
-
-        <div className="mt-4 h-64 w-full min-w-0">
-          {activeData.gas_series.series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No gas telemetry recorded for this timeframe.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel="Average environmental gas PPM line chart"
-              buildConfig={gasChartConfig}
-            />
-          )}
-        </div>
-
-        {activeData.gas_series.aggregation_mode === "uncalibrated" && (
-          <p className="mt-3 text-xs text-muted">
-            Gas PPM readings require a calibrated LPG edge node.
-          </p>
-        )}
-      </div>
-
-      {/* Section 4: Incident Metrics */}
+      {/* Section 3: Incident Metrics */}
       <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-ink">Incident metrics</h3>

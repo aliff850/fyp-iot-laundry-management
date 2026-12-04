@@ -486,3 +486,75 @@ def test_all_time_period_aggregates_history_older_than_30_days():
     assert result["summary"]["estimated_revenue_myr"] == "12.00"
     assert result["revenue_series"][0]["bucket"] == "2026-09-15"
     assert result["revenue_series"][-1]["bucket"] == "2026-11-29"
+
+
+def test_branch_reliability_counts_machine_and_lpg_incidents_per_branch():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id="all",
+        period="week",
+        now_utc=now_utc,
+        branches=[
+            {"id": str(BRANCH_A), "name": "MSU Shah Alam"},
+            {"id": str(BRANCH_B), "name": "Subang SS15"},
+        ],
+        machines=[],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        incident_rows=[
+            {
+                "id": "inc-1",
+                "branch_id": str(BRANCH_A),
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-2",
+                "branch_id": str(BRANCH_A),
+                "domain": "lpg",
+                "severity": "critical",
+                "workflow_state": "acknowledged",
+                "opened_at": datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-3",
+                "branch_id": str(BRANCH_A),
+                "domain": "lpg",
+                "condition_key": "lpg_fuel",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 7, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-4",
+                "branch_id": str(BRANCH_A),
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "resolved",
+                "opened_at": datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc),
+            },
+        ],
+    )
+
+    reliability = result["branch_reliability"]
+    assert [row["branch_name"] for row in reliability] == ["MSU Shah Alam", "Subang SS15"]
+    assert reliability[0] == {
+        "branch_id": str(BRANCH_A),
+        "branch_name": "MSU Shah Alam",
+        "machine_incidents": 2,
+        "lpg_incidents": 1,
+        "total_incidents": 3,
+        "unresolved_incidents": 2,
+    }
+    assert reliability[1] == {
+        "branch_id": str(BRANCH_B),
+        "branch_name": "Subang SS15",
+        "machine_incidents": 0,
+        "lpg_incidents": 0,
+        "total_incidents": 0,
+        "unresolved_incidents": 0,
+    }
