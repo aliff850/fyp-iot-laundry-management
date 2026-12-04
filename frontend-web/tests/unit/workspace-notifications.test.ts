@@ -302,4 +302,30 @@ describe("Push-only service worker & Web Push helpers", () => {
     expect(isIosDevice("Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)")).toBe(true);
     expect(isIosDevice("Mozilla/5.0 (Linux; Android 14)")).toBe(false);
   });
+
+  it("preserves active push subscriptions across cold PWA launches while cleaning unauthenticated/revoked states", () => {
+    const sessionCleanupPath = path.resolve(process.cwd(), "components", "auth", "SessionCleanup.tsx");
+    const sessionCleanupSrc = fs.readFileSync(sessionCleanupPath, "utf8");
+    expect(sessionCleanupSrc).toContain('removeItem("msu_auth_token")');
+    expect(sessionCleanupSrc).not.toContain("unsubscribeBrowserPush");
+    expect(sessionCleanupSrc).not.toContain("clearWorkspaceNotificationsStorage");
+
+    const unauthCleanupPath = path.resolve(process.cwd(), "components", "auth", "UnauthPushCleanup.tsx");
+    const unauthCleanupSrc = fs.readFileSync(unauthCleanupPath, "utf8");
+    expect(unauthCleanupSrc).toContain("unsubscribeBrowserPush");
+    expect(unauthCleanupSrc).toContain("clearWorkspaceNotificationsStorage");
+
+    const loginPageSrc = fs.readFileSync(path.resolve(process.cwd(), "app", "login", "page.tsx"), "utf8");
+    expect(loginPageSrc).toContain("UnauthPushCleanup");
+
+    const membershipPageSrc = fs.readFileSync(path.resolve(process.cwd(), "app", "membership-status", "page.tsx"), "utf8");
+    expect(membershipPageSrc).toContain("UnauthPushCleanup");
+
+    const notificationCenterSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "NotificationCenter.tsx"),
+      "utf8",
+    );
+    expect(notificationCenterSrc).toContain("result.status === 401 || result.status === 403");
+    expect(notificationCenterSrc).toContain("unsubscribeBrowserPush");
+  });
 });

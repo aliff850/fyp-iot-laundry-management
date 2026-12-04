@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Notice, RefreshButton } from "@/components/auth/AuthForm";
 import { SignOutButton } from "@/components/auth/SignOutButton";
+import { UnauthPushCleanup } from "@/components/auth/UnauthPushCleanup";
 import { OnboardingButton } from "@/components/auth/OnboardingButton";
 import { createClient } from "@/lib/supabase/server";
 import { getMembership } from "@/lib/auth/business";
@@ -26,6 +27,7 @@ export default async function MembershipStatusPage({ searchParams }: { searchPar
   if (membership?.state === "active") redirect(activeDestination(next, membership.role));
   const title = membership?.state === "pending" ? "Waiting for approval" : membership?.state === "approval_pending" ? "Approval in progress" : membership?.state === "rejected" ? "Request declined" : membership?.state === "approved_unassigned" ? "Waiting for a branch" : membership?.state === "deactivated" ? "Account unavailable" : "Complete workspace setup";
   return <AuthShell title={title} description="Your current organization status is checked with the business service.">
+    {(membership?.state === "deactivated" || membership?.state === "rejected") && <UnauthPushCleanup />}
     <div className="space-y-6">
       <p className="break-words text-sm text-muted">Signed in as <span className="text-ink">{data.user.email}</span></p>
       {!result.ok && <Notice>{result.message} No workspace access has been assumed.</Notice>}
