@@ -1982,3 +1982,45 @@ def get_lpg_device_statistics(
         rows=rows,
         now_utc=now_utc,
     )
+
+
+class LpgLabelUpdate(BaseModel):
+    label: str = Field(..., min_length=1, max_length=120)
+
+
+@router.patch("/branches/{branch_id}/lpg/{source_id}")
+def update_lpg_node_label(
+    branch_id: UUID,
+    source_id: str,
+    body: LpgLabelUpdate,
+    user=Depends(_user),
+):
+    source_id = _validate_source_id(source_id)
+    cleaned_label = " ".join(body.label.strip().split())
+    if not cleaned_label:
+        raise HTTPException(422, "Device name cannot be blank")
+    if len(cleaned_label) > 120:
+        raise HTTPException(422, "Device name must be 120 characters or fewer")
+
+    with _database() as conn:
+        member, _ = _authorize_lpg_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "lpg_maintenance"),
+        )
+        updated = conn.execute(
+            """update public.devices
+               set label = %s, updated_at = now()
+               where branch_id = %s
+                 and organization_id = %s
+                 and source_id = %s
+                 and status in ('active', 'maintenance')
+                 and device_type = 'lpg_edge_node'
+               returning source_id, label""",
+            (cleaned_label, branch_id, member["organization_id"], source_id),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(404, "LPG node not found")
+
+    return {"source_id": updated["source_id"], "label": updated["label"]}

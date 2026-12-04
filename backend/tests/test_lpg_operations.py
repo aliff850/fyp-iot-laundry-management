@@ -576,3 +576,64 @@ def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
     assert all_res["series"][0]["avg_lpg_weight_kg"] == 11.5
     assert all_res["series"][1]["sample_count"] == 0
     assert all_res["series"][2]["avg_gas_ppm"] == 18.0
+
+
+def test_update_lpg_node_label_validates_bounds_and_permissions(monkeypatch):
+    # Role enforcement: machine_maintenance cannot access LPG node rename
+    conn_denied = MagicMock()
+    conn_denied.execute.return_value.fetchone.return_value = _member("machine_maintenance", "active")
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_denied))
+    with pytest.raises(HTTPException) as exc_role:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="Reserve Bank"), {"id": USER})
+    assert exc_role.value.status_code == 403
+
+    # Unassigned lpg_maintenance cannot rename another branch's LPG node
+    conn_unassigned = MagicMock()
+    conn_unassigned.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_unassigned))
+    with pytest.raises(HTTPException) as exc_unassigned:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="Reserve Bank"), {"id": USER})
+    assert exc_unassigned.value.status_code == 403
+
+    # Blank / whitespace-only label and invalid source_id rejected with 422
+    with pytest.raises(HTTPException) as exc_blank:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="   \t "), {"id": USER})
+    assert exc_blank.value.status_code == 422
+    with pytest.raises(HTTPException) as exc_src:
+        lpg.update_lpg_node_label(BRANCH, "bad/id", lpg.LpgLabelUpdate(label="Valid"), {"id": USER})
+    assert exc_src.value.status_code == 422
+
+    # Missing / non-LPG / retired node yields 404
+    conn_missing = MagicMock()
+    conn_missing.execute.return_value.fetchone.side_effect = [
+        _member("owner", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_missing))
+    with pytest.raises(HTTPException) as exc_missing:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-99", lpg.LpgLabelUpdate(label="Bank Z"), {"id": USER})
+    assert exc_missing.value.status_code == 404
+
+    # Happy path normalizes extra whitespace and returns updated source_id + label
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {"source_id": "lpg-node-02", "label": "Reserve Bank B"},
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+    updated = lpg.update_lpg_node_label(
+        BRANCH,
+        "lpg-node-02",
+        lpg.LpgLabelUpdate(label="  Reserve   Bank   B "),
+        {"id": USER},
+    )
+    assert updated == {"source_id": "lpg-node-02", "label": "Reserve Bank B"}
+    update_params = conn_ok.execute.call_args_list[-1].args[1]
+    assert update_params == ("Reserve Bank B", BRANCH, ORG, "lpg-node-02")

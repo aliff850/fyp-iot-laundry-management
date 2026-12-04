@@ -126,6 +126,7 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     );
 
     expect(html).toContain("Main LPG Bank");
+    expect(html).toContain('aria-label="Edit device name"');
     expect(html).toContain("12.4 ppm");
     expect(html).toContain("10.50 kg");
     expect(html).toContain("29.4 °C");
@@ -177,5 +178,7 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     );
     expect(lpgServiceHandler).toContain("setServiceRequest");
     expect(lpgServiceHandler).not.toContain("setSelectedSourceId(null)");
+    expect(lpgViewSrc).toContain("onDeviceRenamed=");
+    expect(modalSrc).toContain("saveLpgNodeLabel(branchId, device.source_id, cleaned)");
   });
 });

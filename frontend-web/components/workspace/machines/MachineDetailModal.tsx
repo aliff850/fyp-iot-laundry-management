@@ -28,6 +28,7 @@ import {
   type RemoteMachine,
   type RemoteMachineCommand,
 } from "@/app/branches/[branchId]/machines/actions";
+import { saveLpgNodeLabel } from "@/app/branches/[branchId]/lpg/actions";
 import {
   formatDateLabel,
   getMachineStatusBadge,
@@ -251,6 +252,175 @@ function generateCustomProgramId(): string {
   return `p_${hex}`;
 }
 
+interface EditableDeviceTitleProps {
+  titleId: string;
+  sourceId: string;
+  label: string;
+  toastPrefix: string;
+  successSubject: string;
+  badge?: React.ReactNode;
+  onSave: (cleanedLabel: string) => Promise<
+    | { ok: true; value: { source_id: string; label: string } }
+    | { ok: false; message: string }
+  >;
+  onSaved?: (savedLabel: string) => void;
+}
+
+function EditableDeviceTitle({
+  titleId,
+  sourceId,
+  label,
+  toastPrefix,
+  successSubject,
+  badge,
+  onSave,
+  onSaved,
+}: EditableDeviceTitleProps) {
+  const { notify } = useActionToast();
+  const [labelOverride, setLabelOverride] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(label);
+  const [savingLabel, setSavingLabel] = useState(false);
+
+  const displayedLabel = labelOverride ?? label;
+
+  const handleStartEditLabel = () => {
+    setDraftLabel(displayedLabel);
+    setEditingLabel(true);
+  };
+
+  const handleCancelEditLabel = () => {
+    if (savingLabel) return;
+    setDraftLabel(displayedLabel);
+    setEditingLabel(false);
+  };
+
+  const handleSaveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (savingLabel) return;
+    const cleaned = draftLabel.trim().replace(/\s+/g, " ");
+    if (!cleaned) {
+      notify({
+        kind: "error",
+        title: "Invalid device name",
+        message: "Device name cannot be blank.",
+      });
+      return;
+    }
+    if (cleaned === displayedLabel) {
+      setEditingLabel(false);
+      return;
+    }
+
+    const toastId = `${toastPrefix}-${sourceId}`;
+    setSavingLabel(true);
+    notify({
+      id: toastId,
+      kind: "info",
+      title: "Saving device name",
+      message: `Updating name to ${cleaned}…`,
+    });
+    try {
+      const res = await onSave(cleaned);
+      if (!res.ok) {
+        notify({
+          id: toastId,
+          kind: "error",
+          title: "Rename failed",
+          message: res.message,
+        });
+        return;
+      }
+      setLabelOverride(res.value.label);
+      setDraftLabel(res.value.label);
+      setEditingLabel(false);
+      notify({
+        id: toastId,
+        kind: "success",
+        title: "Device name updated",
+        message: `Renamed ${successSubject} to ${res.value.label}.`,
+      });
+      onSaved?.(res.value.label);
+    } catch {
+      notify({
+        id: toastId,
+        kind: "error",
+        title: "Rename failed",
+        message: "Could not save the device name.",
+      });
+    } finally {
+      setSavingLabel(false);
+    }
+  };
+
+  if (editingLabel) {
+    return (
+      <form
+        onSubmit={handleSaveLabel}
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+      >
+        <Input
+          value={draftLabel}
+          onChange={(e) => setDraftLabel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              handleCancelEditLabel();
+            }
+          }}
+          maxLength={120}
+          disabled={savingLabel}
+          autoFocus
+          aria-label="Device name"
+          className="min-w-0 w-full flex-1 sm:max-w-md px-2.5 py-1 text-xl font-bold leading-tight tracking-tight text-ink"
+        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={savingLabel}
+          >
+            {savingLabel ? "Saving..." : "Save"}
+          </Button>
+          <Button
+            type="button"
+            variant="subtle"
+            size="sm"
+            disabled={savingLabel}
+            onClick={handleCancelEditLabel}
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2
+        id={titleId}
+        className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
+      >
+        {displayedLabel}
+      </h2>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={handleStartEditLabel}
+        aria-label="Edit device name"
+        title="Edit device name"
+      >
+        <Pencil className="size-4 text-muted" aria-hidden="true" />
+      </Button>
+      {badge}
+    </div>
+  );
+}
+
 export function MachineDetailModal({
   machine,
   branchId,
@@ -269,81 +439,6 @@ export function MachineDetailModal({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const postCommandTimersRef = useRef<number[]>([]);
   const [tab, setTab] = useState<MachineModalTab>(initialTab);
-  const [labelOverride, setLabelOverride] = useState<string | null>(null);
-  const [editingLabel, setEditingLabel] = useState(false);
-  const [draftLabel, setDraftLabel] = useState(machine?.label ?? "");
-  const [savingLabel, setSavingLabel] = useState(false);
-
-  const displayedLabel = labelOverride ?? machine?.label ?? "";
-
-  const handleStartEditLabel = () => {
-    setDraftLabel(displayedLabel);
-    setEditingLabel(true);
-  };
-
-  const handleCancelEditLabel = () => {
-    if (savingLabel) return;
-    setDraftLabel(displayedLabel);
-    setEditingLabel(false);
-  };
-
-  const handleSaveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (savingLabel || !machine) return;
-    const cleaned = draftLabel.trim().replace(/\s+/g, " ");
-    if (!cleaned) {
-      notify({
-        kind: "error",
-        title: "Invalid device name",
-        message: "Device name cannot be blank.",
-      });
-      return;
-    }
-    if (cleaned === displayedLabel) {
-      setEditingLabel(false);
-      return;
-    }
-
-    const toastId = `machine-rename-${machine.source_id}`;
-    setSavingLabel(true);
-    notify({
-      id: toastId,
-      kind: "info",
-      title: "Saving device name",
-      message: `Updating name to ${cleaned}…`,
-    });
-    try {
-      const res = await saveMachineLabel(branchId, machine.source_id, cleaned);
-      if (!res.ok) {
-        notify({
-          id: toastId,
-          kind: "error",
-          title: "Rename failed",
-          message: res.message,
-        });
-        return;
-      }
-      setLabelOverride(res.value.label);
-      setDraftLabel(res.value.label);
-      setEditingLabel(false);
-      notify({
-        id: toastId,
-        kind: "success",
-        title: "Device name updated",
-        message: `Renamed machine to ${res.value.label}.`,
-      });
-      onCommandSent?.();
-    } catch {
-      notify({
-        id: toastId,
-        kind: "error",
-        title: "Rename failed",
-        message: "Could not save the device name.",
-      });
-    } finally {
-      setSavingLabel(false);
-    }
-  };
   const [imageOverride, setImageOverride] = useState<string | null | undefined>(undefined);
   const [imageBusy, setImageBusy] = useState(false);
   const [selectedStartProgram, setSelectedStartProgram] = useState("");
@@ -931,67 +1026,15 @@ export function MachineDetailModal({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            {editingLabel ? (
-              <form
-                onSubmit={handleSaveLabel}
-                className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
-              >
-                <Input
-                  value={draftLabel}
-                  onChange={(e) => setDraftLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleCancelEditLabel();
-                    }
-                  }}
-                  maxLength={120}
-                  disabled={savingLabel}
-                  autoFocus
-                  aria-label="Device name"
-                  className="min-w-0 flex-1 max-w-md px-2.5 py-1 text-xl font-bold leading-tight tracking-tight text-ink"
-                />
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={savingLabel}
-                  >
-                    {savingLabel ? "Saving..." : "Save"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    size="sm"
-                    disabled={savingLabel}
-                    onClick={handleCancelEditLabel}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2
-                  id={`parameters-title-${machine.source_id}`}
-                  className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
-                >
-                  {displayedLabel}
-                </h2>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleStartEditLabel}
-                  aria-label="Edit device name"
-                  title="Edit device name"
-                >
-                  <Pencil className="size-4 text-muted" aria-hidden="true" />
-                </Button>
-              </div>
-            )}
+            <EditableDeviceTitle
+              titleId={`parameters-title-${machine.source_id}`}
+              sourceId={machine.source_id}
+              label={machine.label}
+              toastPrefix="machine-rename"
+              successSubject="machine"
+              onSave={(cleaned) => saveMachineLabel(branchId, machine.source_id, cleaned)}
+              onSaved={() => onCommandSent?.()}
+            />
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted">
               <span>{machine.type.replaceAll("_", " ")}</span>
               <span className="font-semibold tabular-nums text-ink">
@@ -2113,6 +2156,7 @@ export interface LpgDetailModalProps {
     device: SafetyNodeDevice,
     initialOption?: LpgMaintenanceOption,
   ) => void;
+  onDeviceRenamed?: (sourceId: string, label: string) => void;
   onClose: () => void;
 }
 
@@ -2142,6 +2186,7 @@ export function LpgDetailModal({
   branchId,
   onFetchStatistics,
   onOpenServiceModal,
+  onDeviceRenamed,
   onClose,
 }: LpgDetailModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -2401,19 +2446,22 @@ export function LpgDetailModal({
             <Flame className="size-6 text-warning" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id={`lpg-detail-title-${device.source_id}`}
-                className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
-              >
-                {device.label}
-              </h2>
-              <span
-                className={`inline-flex shrink-0 items-center rounded-lg border px-2.5 py-0.5 text-xs font-medium ${statusMeta.className}`}
-              >
-                {statusMeta.label}
-              </span>
-            </div>
+            <EditableDeviceTitle
+              titleId={`lpg-detail-title-${device.source_id}`}
+              sourceId={device.source_id}
+              label={device.label}
+              toastPrefix="lpg-rename"
+              successSubject="LPG node"
+              badge={
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-lg border px-2.5 py-0.5 text-xs font-medium ${statusMeta.className}`}
+                >
+                  {statusMeta.label}
+                </span>
+              }
+              onSave={(cleaned) => saveLpgNodeLabel(branchId, device.source_id, cleaned)}
+              onSaved={(savedLabel) => onDeviceRenamed?.(device.source_id, savedLabel)}
+            />
             <dl className="mt-1.5 grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-muted sm:grid-cols-2">
               <div className="min-w-0">
                 <dt className="sr-only">Device type</dt>

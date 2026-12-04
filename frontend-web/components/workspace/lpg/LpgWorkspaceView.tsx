@@ -133,6 +133,15 @@ export function LpgWorkspaceView({
         onOpenServiceModal={(device, initialOption) => {
           setServiceRequest({ sourceId: device.source_id, initialOption });
         }}
+        onDeviceRenamed={(sourceId, nextLabel) => {
+          setSnapshot((prev) => ({
+            ...prev,
+            devices: prev.devices.map((item) =>
+              item.source_id === sourceId ? { ...item, label: nextLabel } : item,
+            ),
+          }));
+          void refreshNow();
+        }}
         onClose={() => setSelectedSourceId(null)}
       />
 

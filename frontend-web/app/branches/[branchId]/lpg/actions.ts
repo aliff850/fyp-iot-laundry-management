@@ -10,6 +10,7 @@ import {
   getLpgMaintenanceStatus,
   setLpgTareWeight,
   startLpgServiceMaintenance,
+  updateLpgNodeLabel,
   type LpgCompleteServiceMaintenancePayload,
   type LpgGasBaselinePayload,
   type LpgStartServiceMaintenancePayload,
@@ -127,4 +128,20 @@ export async function fetchLpgCommandStatus(
     return { ok: false as const, status: 400, message: "Invalid command lookup identity." };
   }
   return getLpgCommandStatus(branchId, sourceId, commandId);
+}
+
+export async function saveLpgNodeLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+) {
+  if (!validBranch(branchId) || !validSource(sourceId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  }
+  const result = await updateLpgNodeLabel(branchId, sourceId, label);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/lpg`);
+    revalidatePath(`/branches/${branchId}/overview`);
+  }
+  return result;
 }

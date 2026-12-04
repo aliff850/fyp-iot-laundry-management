@@ -618,19 +618,29 @@ export async function deleteMachineImage(
   return { ok: true, value: { source_id: sourceId, image_url: null } };
 }
 
-export async function updateMachineLabel(
-  branchId: string,
-  sourceId: string,
+async function updateDeviceLabel(
+  path: string,
   label: string,
 ): Promise<Result<{ source_id: string; label: string }>> {
   const result = await businessRequest<{ source_id: string; label: string }>(
-    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}`,
+    path,
     "PATCH",
     { label },
   );
   if (!result.ok) return result;
   if (!result.value || typeof result.value.label !== "string") return invalid();
   return { ok: true, value: result.value };
+}
+
+export async function updateMachineLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+): Promise<Result<{ source_id: string; label: string }>> {
+  return updateDeviceLabel(
+    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}`,
+    label,
+  );
 }
 
 export async function getBranchMaintenanceSchedules(
@@ -1100,6 +1110,17 @@ export async function setLpgTareWeight(
   if (!result.ok) return result;
   if (!result.value || typeof result.value.command_id !== "string") return invalid();
   return { ok: true, value: result.value };
+}
+
+export async function updateLpgNodeLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+): Promise<Result<{ source_id: string; label: string }>> {
+  return updateDeviceLabel(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}`,
+    label,
+  );
 }
 
 export async function getLpgCommandStatus(
