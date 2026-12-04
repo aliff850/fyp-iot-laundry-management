@@ -156,27 +156,62 @@ def upload_machine_cycles(body: EdgeCycleBatch, gateway=Depends(_gateway)):
 
 
 @router.get("/branches/{branch_id}/machines/{source_id}/statistics")
-def machine_statistics(branch_id: UUID, source_id: str,
-                       period: Literal["day", "week", "month"] = "week", user=Depends(_user)):
+def machine_statistics(
+    branch_id: UUID,
+    source_id: str,
+    period: Literal["day", "week", "month", "all"] = "week",
+    user=Depends(_user),
+):
     zone = ZoneInfo("Asia/Kuala_Lumpur")
     today = datetime.now(zone).date()
-    first = today - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
-    start = datetime.combine(first, datetime.min.time(), tzinfo=zone).astimezone(timezone.utc)
+    first = (
+        None
+        if period == "all"
+        else today - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+    )
+    start = (
+        None
+        if first is None
+        else datetime.combine(first, datetime.min.time(), tzinfo=zone).astimezone(timezone.utc)
+    )
     with _database(read_only=True) as conn:
         member, _ = _authorize_branch_access(conn, user["id"], branch_id, ("owner", "branch_manager"))
-        device = conn.execute("""select id from public.devices where branch_id=%s and organization_id=%s
-            and source_id=%s and status='active' and source_kind='simulated'
-            and device_type in ('washer','dryer','washer_dryer')""",
-            (branch_id, member["organization_id"], source_id)).fetchone()
+        device = conn.execute(
+            """select id from public.devices where branch_id=%s and organization_id=%s
+               and source_id=%s and status in ('active', 'maintenance') and source_kind='simulated'
+               and device_type in ('washer','dryer','washer_dryer')""",
+            (branch_id, member["organization_id"], source_id),
+        ).fetchone()
         if not device:
             raise HTTPException(404, "Approved simulator not found")
-        rows = conn.execute("""select cycle_id,program_id,price_myr,running_seconds,outcome,finished_at
-            from public.machine_cycles where device_id=%s and finished_at >= %s
-            order by finished_at,cycle_id""", (device["id"], start)).fetchall()
-        daily = conn.execute("""select r.cycle_id,r.local_date,r.running_seconds
-            from public.machine_cycle_daily_runtime r join public.machine_cycles c
-            on c.gateway_id=r.gateway_id and c.cycle_id=r.cycle_id
-            where c.device_id=%s and r.local_date >= %s""", (device["id"], first)).fetchall()
+        if start is None or first is None:
+            rows = conn.execute(
+                """select cycle_id,program_id,price_myr,running_seconds,outcome,finished_at
+                   from public.machine_cycles where device_id=%s
+                   order by finished_at,cycle_id""",
+                (device["id"],),
+            ).fetchall()
+            daily = conn.execute(
+                """select r.cycle_id,r.local_date,r.running_seconds
+                   from public.machine_cycle_daily_runtime r join public.machine_cycles c
+                   on c.gateway_id=r.gateway_id and c.cycle_id=r.cycle_id
+                   where c.device_id=%s""",
+                (device["id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """select cycle_id,program_id,price_myr,running_seconds,outcome,finished_at
+                   from public.machine_cycles where device_id=%s and finished_at >= %s
+                   order by finished_at,cycle_id""",
+                (device["id"], start),
+            ).fetchall()
+            daily = conn.execute(
+                """select r.cycle_id,r.local_date,r.running_seconds
+                   from public.machine_cycle_daily_runtime r join public.machine_cycles c
+                   on c.gateway_id=r.gateway_id and c.cycle_id=r.cycle_id
+                   where c.device_id=%s and r.local_date >= %s""",
+                (device["id"], first),
+            ).fetchall()
     buckets = {}
     def bucket(day):
         return buckets.setdefault(str(day), {"timestamp": str(day), "cycles": 0,
@@ -184,7 +219,7 @@ def machine_statistics(branch_id: UUID, source_id: str,
     events = []
     for row in rows:
         day = row["finished_at"].astimezone(zone).date()
-        if day < first:
+        if first is not None and day < first:
             continue
         entry = bucket(day)
         if row["outcome"] == "completed":

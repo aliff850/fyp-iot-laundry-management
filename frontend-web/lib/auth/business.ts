@@ -568,8 +568,11 @@ export async function getRemoteMachines(branchId: string): Promise<Result<Remote
   return { ok: true, value: result.value.machines };
 }
 
-export async function getRemoteMachineStatistics<T>(branchId: string, sourceId: string,
-  period: "day" | "week" | "month"): Promise<Result<T>> {
+export async function getRemoteMachineStatistics<T>(
+  branchId: string,
+  sourceId: string,
+  period: "day" | "week" | "month" | "all",
+): Promise<Result<T>> {
   return businessRequest<T>(`/branches/${branchId}/machines/${encodeURIComponent(sourceId)}/statistics?period=${period}`);
 }
 
@@ -888,6 +891,61 @@ export interface LpgSafetySnapshot {
   checked_at: string;
   devices: SafetyNodeDevice[];
   summary: LpgSafetySummary;
+}
+
+export type LpgStatisticsPeriod = "day" | "week" | "month" | "all";
+
+export interface LpgStatisticsSeriesRow {
+  bucket: string;
+  label: string;
+  sample_count: number;
+  avg_gas_ppm: number | null;
+  avg_lpg_weight_kg: number | null;
+  avg_lpg_percent: number | null;
+  avg_temperature: number | null;
+  avg_humidity: number | null;
+}
+
+export interface LpgStatisticsSummary {
+  sample_count: number;
+  latest_gas_ppm: number | null;
+  latest_lpg_weight_kg: number | null;
+  latest_lpg_percent: number | null;
+  latest_temperature: number | null;
+  latest_humidity: number | null;
+  avg_gas_ppm: number | null;
+  peak_gas_ppm: number | null;
+  avg_lpg_weight_kg: number | null;
+  avg_temperature: number | null;
+  avg_humidity: number | null;
+}
+
+export interface LpgStatisticsPayload {
+  source_id: string;
+  period: LpgStatisticsPeriod;
+  granularity: string;
+  timezone: string;
+  summary: LpgStatisticsSummary;
+  series: LpgStatisticsSeriesRow[];
+}
+
+export async function getBranchLpgDeviceStatistics(
+  branchId: string,
+  sourceId: string,
+  period: LpgStatisticsPeriod = "day",
+): Promise<Result<LpgStatisticsPayload>> {
+  const safePeriod: LpgStatisticsPeriod =
+    period === "day" || period === "week" || period === "month" || period === "all"
+      ? period
+      : "day";
+  const result = await businessRequest<LpgStatisticsPayload>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/statistics?period=${encodeURIComponent(safePeriod)}`,
+  );
+  if (!result.ok) return result;
+  if (!result.value || !result.value.summary || !Array.isArray(result.value.series)) {
+    return invalid();
+  }
+  return { ok: true, value: result.value };
 }
 
 export async function getBranchLpgSafety(branchId: string): Promise<Result<LpgSafetySnapshot>> {

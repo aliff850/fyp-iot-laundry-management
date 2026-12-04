@@ -374,7 +374,6 @@ export function RemoteMachineFleet({
           return result.value;
         }}
         onOpenServiceModal={(machine) => {
-          setSelectedId(null);
           setServiceSourceId(machine.source_id);
         }}
         onClose={() => setSelectedId(null)}

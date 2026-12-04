@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
@@ -353,3 +354,51 @@ def test_machine_maintenance_can_test_cycles_and_service_but_cannot_edit_setting
         ("owner", "branch_manager", "machine_maintenance"),
         ("owner", "branch_manager", "machine_maintenance"),
     ]
+
+
+def test_machine_statistics_supports_all_time_range(monkeypatch):
+    conn = MagicMock()
+    monkeypatch.setattr(machines, "_database", mock_db(conn))
+    monkeypatch.setattr(
+        machines,
+        "_authorize_branch_access",
+        lambda *_args, **_kwargs: ({"organization_id": ORG, "role": "owner"}, {}),
+    )
+    cycle_a = uuid4()
+    cycle_b = uuid4()
+    conn.execute.return_value.fetchone.return_value = {"id": DEVICE}
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "cycle_id": cycle_a,
+                "program_id": "quick",
+                "price_myr": Decimal("4.00"),
+                "running_seconds": 600,
+                "outcome": "completed",
+                "finished_at": datetime(2025, 1, 15, 2, 0, tzinfo=timezone.utc),
+            },
+            {
+                "cycle_id": cycle_b,
+                "program_id": "standard",
+                "price_myr": Decimal("6.00"),
+                "running_seconds": 1200,
+                "outcome": "completed",
+                "finished_at": datetime(2026, 12, 4, 2, 0, tzinfo=timezone.utc),
+            },
+        ],
+        [
+            {"cycle_id": cycle_a, "local_date": datetime(2025, 1, 15).date(), "running_seconds": 600},
+            {"cycle_id": cycle_b, "local_date": datetime(2026, 12, 4).date(), "running_seconds": 1200},
+        ],
+    ]
+
+    result = machines.machine_statistics(BRANCH, "washer-sim-02", "all", {"id": uuid4()})
+    assert result["period"] == "all"
+    assert result["source_id"] == "washer-sim-02"
+    assert result["summary"]["completed_cycles"] == 2
+    assert result["summary"]["running_seconds"] == 1800
+    assert result["summary"]["estimated_revenue_myr"] == "10.00"
+    assert [row["timestamp"] for row in result["series"]] == ["2025-01-15", "2026-12-04"]
+
+    cycle_sql = conn.execute.call_args_list[1].args[0]
+    assert "finished_at >=" not in cycle_sql

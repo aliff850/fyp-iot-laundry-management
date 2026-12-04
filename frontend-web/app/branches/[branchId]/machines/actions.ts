@@ -35,8 +35,11 @@ export async function refreshRemoteMachines(branchId: string) {
   return getRemoteMachines(branchId);
 }
 
-export async function refreshRemoteMachineStatistics(branchId: string, sourceId: string,
-  period: "day" | "week" | "month") {
+export async function refreshRemoteMachineStatistics(
+  branchId: string,
+  sourceId: string,
+  period: "day" | "week" | "month" | "all",
+) {
   return getRemoteMachineStatistics<MachineStatisticsPayload>(branchId, sourceId, period);
 }
 

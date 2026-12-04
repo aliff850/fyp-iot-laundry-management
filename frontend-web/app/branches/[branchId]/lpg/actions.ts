@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   calibrateLpgGasBaseline,
   completeLpgServiceMaintenance,
+  getBranchLpgDeviceStatistics,
   getBranchLpgSafety,
   getLpgCommandStatus,
   getLpgMaintenanceStatus,
@@ -12,6 +13,7 @@ import {
   type LpgCompleteServiceMaintenancePayload,
   type LpgGasBaselinePayload,
   type LpgStartServiceMaintenancePayload,
+  type LpgStatisticsPeriod,
   type LpgTareWeightPayload,
 } from "@/lib/auth/business";
 
@@ -31,6 +33,17 @@ export async function refreshBranchLpgSafety(branchId: string) {
     return { ok: false as const, status: 400, message: "Invalid branch identity." };
   }
   return getBranchLpgSafety(branchId);
+}
+
+export async function refreshBranchLpgDeviceStatistics(
+  branchId: string,
+  sourceId: string,
+  period: LpgStatisticsPeriod = "day",
+) {
+  if (!validBranch(branchId) || !validSource(sourceId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  }
+  return getBranchLpgDeviceStatistics(branchId, sourceId, period);
 }
 
 export async function fetchLpgMaintenanceStatus(branchId: string, sourceId: string) {

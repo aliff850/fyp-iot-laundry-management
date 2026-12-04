@@ -469,3 +469,103 @@ def test_latest_sql_migrations_permit_all_runtime_lpg_actions_and_log_kinds():
     allowed_log_kinds = set(re.findall(r"'([^']+)'", latest_log_kind_check))
     expected_log_kinds = set(get_args(maintenance_logs.MaintenanceLogCreateRequest.model_fields["log_kind"].annotation))
     assert expected_log_kinds.issubset(allowed_log_kinds)
+
+
+def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
+    # Role guard: machine_maintenance denied
+    conn_denied = MagicMock()
+    conn_denied.execute.return_value.fetchone.return_value = _member("machine_maintenance", "active")
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_denied))
+    with pytest.raises(HTTPException) as denied_exc:
+        lpg.get_lpg_device_statistics(BRANCH, "lpg-node-02", "day", {"id": USER})
+    assert denied_exc.value.status_code == 403
+
+    # Allowed specialist (lpg_maintenance) on arbitrary LPG node source_id
+    fixed_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)  # 22:00 MYT
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {"id": DEVICE, "gateway_id": UUID("77777777-7777-7777-7777-777777777777"), "source_id": "lpg-node-02", "label": "Reserve Tank", "capacity_kg": 14.0, "status": "active", "gateway_status": "active"},
+    ]
+    conn_ok.execute.return_value.fetchall.return_value = [
+        {
+            "gateway_receipt_at": fixed_now - timedelta(minutes=2),
+            "source_recorded_at": None,
+            "payload": {
+                "estimated_ppm": 12.0,
+                "lpg_weight_kg": 10.0,
+                "lpg_percent": 71.4,
+                "temperature": 29.0,
+                "humidity": 65.0,
+            },
+            "quality": {
+                "source_time_quality": "gateway_receipt_only",
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+                "weight_valid": True,
+                "temperature_valid": True,
+                "humidity_valid": True,
+            },
+        },
+        {
+            "gateway_receipt_at": fixed_now - timedelta(minutes=2) + timedelta(seconds=20),
+            "source_recorded_at": None,
+            "payload": {
+                "estimated_ppm": 16.0,
+                "lpg_weight_kg": 99.0,  # Ignored when maintenance_mode=True
+                "lpg_percent": 99.0,
+                "temperature": 31.0,
+                "humidity": 120.0,  # Invalid > 100
+            },
+            "quality": {
+                "source_time_quality": "gateway_receipt_only",
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+                "maintenance_mode": True,
+                "temperature_valid": True,
+                "humidity_valid": True,
+            },
+        },
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+
+    res = lpg.get_lpg_device_statistics(BRANCH, "lpg-node-02", "day", {"id": USER})
+    assert res["source_id"] == "lpg-node-02"
+    assert res["period"] == "day"
+    assert res["granularity"] == "minute"
+    assert res["summary"]["sample_count"] == 2
+    assert len(res["series"]) == 1
+    assert res["series"][0]["avg_gas_ppm"] == 14.0
+    assert res["series"][0]["avg_lpg_weight_kg"] == 10.0
+    assert res["series"][0]["avg_temperature"] == 30.0
+    assert res["series"][0]["avg_humidity"] == 65.0
+
+    # All-time daily bucketing with uncalibrated gas exclusion
+    all_res = lpg.aggregate_lpg_device_statistics(
+        source_id="lpg-node-02",
+        period="all",
+        now_utc=fixed_now,
+        rows=[
+            {
+                "gateway_receipt_at": datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc),
+                "source_recorded_at": None,
+                "payload": {"estimated_ppm": 25.0, "lpg_weight_kg": 11.5, "temperature": 28.0, "humidity": 60.0},
+                "quality": {"ppm_calibrated": False, "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
+            },
+            {
+                "gateway_receipt_at": fixed_now,
+                "source_recorded_at": None,
+                "payload": {"estimated_ppm": 18.0, "lpg_weight_kg": 10.5, "temperature": 29.0, "humidity": 70.0},
+                "quality": {"ppm_calibrated": True, "gas_condition": "warning", "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
+            },
+        ],
+    )
+    assert all_res["period"] == "all"
+    assert all_res["granularity"] == "day"
+    assert [pt["bucket"] for pt in all_res["series"]] == ["2026-12-02", "2026-12-03", "2026-12-04"]
+    assert all_res["series"][0]["avg_gas_ppm"] is None
+    assert all_res["series"][0]["avg_lpg_weight_kg"] == 11.5
+    assert all_res["series"][1]["sample_count"] == 0
+    assert all_res["series"][2]["avg_gas_ppm"] == 18.0

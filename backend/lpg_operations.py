@@ -6,6 +6,7 @@ import math
 import re
 from typing import Any, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.types.json import Jsonb
@@ -21,6 +22,8 @@ FRESH_WINDOW_SECONDS = 30
 STALE_WINDOW_SECONDS = 90
 LPG_COMMAND_TTL_SECONDS = 45
 DEFAULT_STABILITY_TOLERANCE_KG = 0.25
+MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
+LpgStatsPeriod = Literal["day", "week", "month", "all"]
 SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 TELEMETRY_KEYS = (
     "lpg_weight_kg",
@@ -1679,3 +1682,303 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                 pass
     dispatch_post_commit_async(push_plan)
     return {"accepted": True}
+
+
+def _avg_rounded(acc: list[float] | None, digits: int) -> float | None:
+    if not acc or acc[1] <= 0:
+        return None
+    return round(acc[0] / acc[1], digits)
+
+
+def _extract_lpg_stat_metrics(payload: Any, quality: Any) -> dict[str, float | None]:
+    p = payload if isinstance(payload, dict) else {}
+    q = quality if isinstance(quality, dict) else {}
+
+    gas_ppm: float | None = None
+    if q.get("ppm_calibrated") is True and q.get("gas_condition") not in (
+        "unconfigured",
+        "out_of_range",
+        "unavailable",
+    ):
+        cand_ppm = _finite_number(p.get("estimated_ppm"))
+        if cand_ppm is not None and cand_ppm >= 0.0:
+            gas_ppm = cand_ppm
+
+    weight_paused = bool(q.get("maintenance_mode") is True or q.get("weight_evaluation_paused") is True)
+    lpg_weight_kg: float | None = None
+    lpg_percent: float | None = None
+    if q.get("weight_valid") is not False and not weight_paused:
+        cand_kg = _finite_number(p.get("lpg_weight_kg"))
+        if cand_kg is not None and cand_kg >= 0.0:
+            lpg_weight_kg = cand_kg
+        cand_pct = _finite_number(p.get("lpg_percent"))
+        if cand_pct is not None and 0.0 <= cand_pct <= 100.0:
+            lpg_percent = cand_pct
+
+    temperature: float | None = None
+    if q.get("temperature_valid") is not False:
+        temperature = _finite_number(p.get("temperature"))
+
+    humidity: float | None = None
+    if q.get("humidity_valid") is not False:
+        cand_hum = _finite_number(p.get("humidity"))
+        if cand_hum is not None and 0.0 <= cand_hum <= 100.0:
+            humidity = cand_hum
+
+    return {
+        "gas_ppm": gas_ppm,
+        "lpg_weight_kg": lpg_weight_kg,
+        "lpg_percent": lpg_percent,
+        "temperature": temperature,
+        "humidity": humidity,
+    }
+
+
+def _new_lpg_bucket_acc() -> dict[str, Any]:
+    return {
+        "sample_count": 0,
+        "gas_ppm": [0.0, 0],
+        "lpg_weight_kg": [0.0, 0],
+        "lpg_percent": [0.0, 0],
+        "temperature": [0.0, 0],
+        "humidity": [0.0, 0],
+    }
+
+
+def _add_lpg_sample_to_acc(acc: dict[str, Any], metrics: dict[str, float | None]) -> None:
+    acc["sample_count"] += 1
+    for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+        val = metrics.get(key)
+        if val is not None:
+            acc[key][0] += val
+            acc[key][1] += 1
+
+
+def aggregate_lpg_device_statistics(
+    *,
+    source_id: str,
+    period: LpgStatsPeriod,
+    rows: list[dict[str, Any]],
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Aggregate recorded LPG, weight, temperature, and humidity readings in Asia/Kuala_Lumpur."""
+    current_utc = _utc_dt(now_utc) or datetime.now(timezone.utc)
+    now_local = current_utc.astimezone(MYT_ZONE)
+    today_myt = now_local.date()
+
+    first_day = (
+        None
+        if period == "all"
+        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+    )
+    start_utc = (
+        None
+        if first_day is None
+        else datetime.combine(first_day, datetime.min.time(), MYT_ZONE).astimezone(timezone.utc)
+    )
+
+    totals = _new_lpg_bucket_acc()
+    peak_gas_ppm: float | None = None
+    latest_ts: datetime | None = None
+    latest_metrics: dict[str, float | None] = {
+        "gas_ppm": None,
+        "lpg_weight_kg": None,
+        "lpg_percent": None,
+        "temperature": None,
+        "humidity": None,
+    }
+    valid_samples: list[tuple[datetime, dict[str, float | None]]] = []
+
+    for row in rows:
+        quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+        receipt = _utc_dt(row.get("gateway_receipt_at"))
+        source_rec = _utc_dt(row.get("source_recorded_at"))
+        source_time_quality = str(quality.get("source_time_quality") or "unknown")
+        trusted = source_time_quality in ("device_reported", "assumed_utc")
+        if trusted and source_rec is not None and receipt is not None and source_rec <= receipt + timedelta(seconds=60):
+            sample_at = min(source_rec, receipt)
+        else:
+            sample_at = receipt if receipt is not None else source_rec
+        if sample_at is None:
+            continue
+        if start_utc is not None and sample_at < start_utc:
+            continue
+        if first_day is not None and sample_at.astimezone(MYT_ZONE).date() < first_day:
+            continue
+
+        metrics = _extract_lpg_stat_metrics(payload, quality)
+        valid_samples.append((sample_at, metrics))
+        _add_lpg_sample_to_acc(totals, metrics)
+
+        if metrics["gas_ppm"] is not None:
+            if peak_gas_ppm is None or metrics["gas_ppm"] > peak_gas_ppm:
+                peak_gas_ppm = round(metrics["gas_ppm"], 1)
+
+        if latest_ts is None or sample_at >= latest_ts:
+            latest_ts = sample_at
+            for key, val in metrics.items():
+                if val is not None:
+                    latest_metrics[key] = val
+
+    series: list[dict[str, Any]] = []
+    granularity: str = "day"
+
+    if period == "day":
+        minute_buckets: dict[datetime, dict[str, Any]] = {}
+        for sample_at, metrics in valid_samples:
+            local_min = sample_at.astimezone(MYT_ZONE).replace(second=0, microsecond=0)
+            acc = minute_buckets.setdefault(local_min, _new_lpg_bucket_acc())
+            _add_lpg_sample_to_acc(acc, metrics)
+
+        active_count = len(minute_buckets)
+        if active_count <= 180:
+            step_minutes = 1
+            granularity = "minute"
+        elif active_count <= 720:
+            step_minutes = 5
+            granularity = "5min"
+        else:
+            step_minutes = 15
+            granularity = "15min"
+
+        if step_minutes == 1:
+            grouped = minute_buckets
+        else:
+            grouped = {}
+            for local_min, metrics_acc in minute_buckets.items():
+                floored_minute = (local_min.minute // step_minutes) * step_minutes
+                slot = local_min.replace(minute=floored_minute)
+                target = grouped.setdefault(slot, _new_lpg_bucket_acc())
+                target["sample_count"] += metrics_acc["sample_count"]
+                for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+                    target[key][0] += metrics_acc[key][0]
+                    target[key][1] += metrics_acc[key][1]
+
+        for slot_dt in sorted(grouped):
+            acc = grouped[slot_dt]
+            series.append({
+                "bucket": slot_dt.strftime("%Y-%m-%dT%H:%M"),
+                "label": slot_dt.strftime("%H:%M"),
+                "sample_count": acc["sample_count"],
+                "avg_gas_ppm": _avg_rounded(acc["gas_ppm"], 1),
+                "avg_lpg_weight_kg": _avg_rounded(acc["lpg_weight_kg"], 2),
+                "avg_lpg_percent": _avg_rounded(acc["lpg_percent"], 1),
+                "avg_temperature": _avg_rounded(acc["temperature"], 1),
+                "avg_humidity": _avg_rounded(acc["humidity"], 1),
+            })
+    elif valid_samples:
+        day_buckets: dict[Any, dict[str, Any]] = {}
+        earliest_observed_day = today_myt
+        for sample_at, metrics in valid_samples:
+            local_day = sample_at.astimezone(MYT_ZONE).date()
+            if local_day < earliest_observed_day:
+                earliest_observed_day = local_day
+            acc = day_buckets.setdefault(local_day, _new_lpg_bucket_acc())
+            _add_lpg_sample_to_acc(acc, metrics)
+
+        if first_day is not None:
+            axis_start = first_day
+        else:
+            total_span = min((today_myt - earliest_observed_day).days + 1, 3650)
+            axis_start = today_myt - timedelta(days=total_span - 1)
+
+        axis_days = (today_myt - axis_start).days + 1
+        for offset in range(axis_days):
+            day = axis_start + timedelta(days=offset)
+            acc = day_buckets.get(day)
+            series.append({
+                "bucket": day.isoformat(),
+                "label": day.strftime("%d %b"),
+                "sample_count": acc["sample_count"] if acc else 0,
+                "avg_gas_ppm": _avg_rounded(acc["gas_ppm"], 1) if acc else None,
+                "avg_lpg_weight_kg": _avg_rounded(acc["lpg_weight_kg"], 2) if acc else None,
+                "avg_lpg_percent": _avg_rounded(acc["lpg_percent"], 1) if acc else None,
+                "avg_temperature": _avg_rounded(acc["temperature"], 1) if acc else None,
+                "avg_humidity": _avg_rounded(acc["humidity"], 1) if acc else None,
+            })
+
+    return {
+        "source_id": source_id,
+        "period": period,
+        "granularity": granularity,
+        "timezone": "Asia/Kuala_Lumpur",
+        "summary": {
+            "sample_count": totals["sample_count"],
+            "latest_gas_ppm": round(latest_metrics["gas_ppm"], 1) if latest_metrics["gas_ppm"] is not None else None,
+            "latest_lpg_weight_kg": round(latest_metrics["lpg_weight_kg"], 2) if latest_metrics["lpg_weight_kg"] is not None else None,
+            "latest_lpg_percent": round(latest_metrics["lpg_percent"], 1) if latest_metrics["lpg_percent"] is not None else None,
+            "latest_temperature": round(latest_metrics["temperature"], 1) if latest_metrics["temperature"] is not None else None,
+            "latest_humidity": round(latest_metrics["humidity"], 1) if latest_metrics["humidity"] is not None else None,
+            "avg_gas_ppm": _avg_rounded(totals["gas_ppm"], 1),
+            "peak_gas_ppm": peak_gas_ppm,
+            "avg_lpg_weight_kg": _avg_rounded(totals["lpg_weight_kg"], 2),
+            "avg_temperature": _avg_rounded(totals["temperature"], 1),
+            "avg_humidity": _avg_rounded(totals["humidity"], 1),
+        },
+        "series": series,
+    }
+
+
+@router.get("/branches/{branch_id}/lpg/{source_id}/statistics")
+def get_lpg_device_statistics(
+    branch_id: UUID,
+    source_id: str,
+    period: LpgStatsPeriod = "day",
+    user=Depends(_user),
+):
+    source_id = _validate_source_id(source_id)
+    now_utc = datetime.now(timezone.utc)
+    today_myt = now_utc.astimezone(MYT_ZONE).date()
+    first_day = (
+        None
+        if period == "all"
+        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+    )
+    start_utc = (
+        None
+        if first_day is None
+        else datetime.combine(first_day, datetime.min.time(), MYT_ZONE).astimezone(timezone.utc)
+    )
+
+    with _database(read_only=True) as conn:
+        member, _ = _authorize_lpg_access(
+            conn,
+            user["id"],
+            branch_id,
+            ("owner", "branch_manager", "lpg_maintenance"),
+        )
+        device = _load_lpg_device_for_branch(
+            conn,
+            member["organization_id"],
+            branch_id,
+            source_id,
+        )
+        if start_utc is None:
+            rows = conn.execute(
+                """select o.gateway_receipt_at, o.source_recorded_at, o.payload, o.quality
+                   from public.telemetry_observations o
+                   where o.branch_id = %s
+                     and o.organization_id = %s
+                     and o.device_id = %s
+                   order by o.gateway_receipt_at, o.id""",
+                (branch_id, member["organization_id"], device["id"]),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """select o.gateway_receipt_at, o.source_recorded_at, o.payload, o.quality
+                   from public.telemetry_observations o
+                   where o.branch_id = %s
+                     and o.organization_id = %s
+                     and o.device_id = %s
+                     and o.gateway_receipt_at >= %s
+                   order by o.gateway_receipt_at, o.id""",
+                (branch_id, member["organization_id"], device["id"], start_utc - timedelta(minutes=2)),
+            ).fetchall()
+
+    return aggregate_lpg_device_statistics(
+        source_id=source_id,
+        period=period,
+        rows=rows,
+        now_utc=now_utc,
+    )

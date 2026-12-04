@@ -1,20 +1,18 @@
 "use client";
 
-import React, { useState } from "react";
-import { AlertTriangle, ArrowRight, Wrench } from "lucide-react";
+import React from "react";
+import { AlertTriangle, ArrowRight, SlidersHorizontal, Wrench } from "lucide-react";
 import type {
   SafetyNodeDevice,
   SafetyNodeObservation,
   SafetyNodeValues,
 } from "@/lib/auth/business";
-import { ServiceAndIncidentModal } from "@/components/workspace/common/ServiceAndIncidentModal";
 import { Button, LinkButton } from "@/components/ui";
 
 export interface LpgCylinderCardProps {
   device: SafetyNodeDevice;
   branchId?: string;
-  defaultActorName?: string | null;
-  onRefresh?: () => Promise<void> | void;
+  onOpenDetails?: (device: SafetyNodeDevice) => void;
 }
 
 function formatNumber(value: number | null | undefined, digits = 0): string {
@@ -41,82 +39,6 @@ function formatLastSample(observation: SafetyNodeObservation | null): string {
   });
 }
 
-function getFreshnessInfo(observation: SafetyNodeObservation | null): {
-  label: string;
-  badgeClass: string;
-  isFresh: boolean;
-} {
-  if (!observation) {
-    return {
-      label: "No approved observation",
-      badgeClass: "border-line bg-raised text-muted",
-      isFresh: false,
-    };
-  }
-  switch (observation.freshness) {
-    case "fresh":
-      return {
-        label: "Fresh",
-        badgeClass: "border-positive/30 bg-raised text-positive",
-        isFresh: true,
-      };
-    case "stale":
-      return {
-        label: "Stale",
-        badgeClass: "border-warning/30 bg-raised text-warning",
-        isFresh: false,
-      };
-    case "offline":
-      return {
-        label: "Offline",
-        badgeClass: "border-line bg-raised text-muted",
-        isFresh: false,
-      };
-    default:
-      return {
-        label: "Time unknown",
-        badgeClass: "border-line bg-raised text-muted",
-        isFresh: false,
-      };
-  }
-}
-
-function CylinderSvg({ fillPercent }: { fillPercent: number | null }) {
-  const validPct = typeof fillPercent === "number" && Number.isFinite(fillPercent);
-  const clamped = validPct ? Math.max(0, Math.min(100, fillPercent)) : 0;
-
-  return (
-    <svg
-      viewBox="0 0 100 110"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      role="img"
-      aria-label={
-        validPct
-          ? `LPG Cylinder level: ${clamped.toFixed(1)}%`
-          : "LPG Cylinder level unavailable"
-      }
-      className="size-14 select-none text-muted transition-colors group-hover:text-ink"
-    >
-      <rect x="44" y="6" width="12" height="6" rx="1.5" strokeWidth="2" />
-      <line x1="50" y1="12" x2="50" y2="18" strokeWidth="2" />
-      <path
-        d="M 32 24 L 32 15 C 32 13 36 12 50 12 C 64 12 68 13 68 15 L 68 24"
-        strokeWidth="2"
-      />
-      <line x1="38" y1="18" x2="62" y2="18" strokeWidth="1.5" />
-      <rect x="20" y="24" width="60" height="68" rx="8" strokeWidth="2.5" />
-      <path
-        d="M 28 92 L 28 99 C 28 101 34 102 50 102 C 66 102 72 101 72 99 L 72 92"
-        strokeWidth="2"
-      />
-    </svg>
-  );
-}
-
 function ProgressBarSvg({ percent }: { percent: number }) {
   const clamped = Math.round(Math.max(2, Math.min(100, Number.isFinite(percent) ? percent : 0)));
 
@@ -139,12 +61,10 @@ function ProgressBarSvg({ percent }: { percent: number }) {
 export function LpgCylinderCard({
   device,
   branchId,
-  defaultActorName,
-  onRefresh,
+  onOpenDetails,
 }: LpgCylinderCardProps) {
-  const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const observation = device.observation;
-  const freshness = getFreshnessInfo(observation);
+  const isFresh = observation?.freshness === "fresh";
   const isMaintenance = Boolean(
     device.operating_mode === "maintenance" ||
       device.maintenance_mode ||
@@ -155,7 +75,7 @@ export function LpgCylinderCard({
     !maintSession?.session_kind || maintSession.session_kind === "tank_swap";
 
   const readMetric = (key: keyof SafetyNodeValues): number | null => {
-    if (!freshness.isFresh || !observation) return null;
+    if (!isFresh || !observation) return null;
     const raw = observation.values[key];
     return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
   };
@@ -166,7 +86,7 @@ export function LpgCylinderCard({
   const gasInfo = device.gas_interpretation;
   const estPpm =
     readMetric("estimated_ppm") ??
-    (freshness.isFresh &&
+    (isFresh &&
     typeof gasInfo?.estimated_ppm === "number" &&
     Number.isFinite(gasInfo.estimated_ppm)
       ? gasInfo.estimated_ppm
@@ -179,7 +99,7 @@ export function LpgCylinderCard({
   let gasStatusClass = "text-muted";
 
   if (gasInfo?.ppm_calibrated) {
-    if (freshness.isFresh && validEstPpm) {
+    if (isFresh && validEstPpm) {
       ppmText = `${formatNumber(estPpm, estPpm < 100 ? 1 : 0)} ppm`;
       ppmValueClass =
         gasInfo.gas_condition === "critical"
@@ -206,13 +126,13 @@ export function LpgCylinderCard({
     } else {
       ppmText = "—";
       ppmValueClass = "text-muted";
-      const outOfRange = freshness.isFresh && gasInfo.gas_condition === "out_of_range";
+      const outOfRange = isFresh && gasInfo.gas_condition === "out_of_range";
       gasStatusText = outOfRange ? "Out of range" : "—";
       if (outOfRange) {
         gasStatusClass = "text-warning";
       }
     }
-  } else if (freshness.isFresh && gasInfo?.gas_condition === "out_of_range") {
+  } else if (isFresh && gasInfo?.gas_condition === "out_of_range") {
     ppmText = "—";
     ppmValueClass = "text-muted";
     gasStatusText = "Out of range";
@@ -221,21 +141,16 @@ export function LpgCylinderCard({
 
   const tempVal = readMetric("temperature");
   const humVal = readMetric("humidity");
-  const cloudStateText = observation?.sync_state
-    ? `Cloud delivery ${observation.sync_state}`
-    : "Cloud delivery unknown";
 
   const operatingMode =
     device.operating_mode ??
     (isMaintenance
       ? "maintenance"
-      : freshness.isFresh && validPercent && percent < 15
+      : isFresh && validPercent && percent < 15
         ? "low"
-        : freshness.isFresh
+        : isFresh
           ? "online"
-          : observation?.freshness === "stale"
-            ? "stale"
-            : "offline");
+          : "offline");
 
   const activeIncidentsCount =
     typeof device.active_incidents_count === "number"
@@ -245,7 +160,7 @@ export function LpgCylinderCard({
     ? `/branches/${encodeURIComponent(branchId)}/incidents`
     : null;
 
-  const modeBadge =
+  const statusBadge =
     operatingMode === "maintenance"
       ? {
           label: "Maintenance",
@@ -264,7 +179,11 @@ export function LpgCylinderCard({
               className: "border-positive/30 bg-positive/10 text-positive",
               showWrench: false,
             }
-          : null;
+          : {
+              label: "Offline",
+              className: "border-line bg-raised text-muted",
+              showWrench: false,
+            };
 
   const renderMetricPair = (
     label: string,
@@ -286,56 +205,32 @@ export function LpgCylinderCard({
 
   return (
     <article
-      aria-label={`${device.label} (${freshness.label})`}
+      aria-label={`${device.label} (${statusBadge.label})`}
       className="group flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:p-5 md:p-6"
     >
-      {/* Tier 1: Node Identity (Device ID only) & Freshness / Cloud Delivery Column */}
-      <div className="flex min-w-0 items-center gap-3.5">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/40 p-1.5">
-          <CylinderSvg fillPercent={validPercent ? percent : null} />
+      {/* Tier 1: Node Identity & Status Badge */}
+      <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <h3 className="min-w-0 truncate text-base font-semibold leading-normal text-ink">
+            {device.label}
+          </h3>
+          <dl className="mt-2 grid grid-cols-1 gap-y-1 text-xs">
+            <div className="min-w-0">
+              <dt className="text-faint">Device ID</dt>
+              <dd className="mt-0.5 break-all text-muted">{device.source_id}</dd>
+            </div>
+          </dl>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <div className="min-w-0">
-            <h3 className="min-w-0 truncate text-base font-semibold leading-normal text-ink">
-              {device.label}
-            </h3>
-            <dl className="mt-2 grid grid-cols-1 gap-y-1 text-xs">
-              <div className="min-w-0">
-                <dt className="text-faint">Device ID</dt>
-                <dd className="mt-0.5 break-all text-muted">{device.source_id}</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
-            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-              {activeIncidentsCount > 0 && (
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
-                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Attention!</span>
-                </span>
-              )}
-              {modeBadge && (
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${modeBadge.className}`}
-                >
-                  {modeBadge.showWrench && (
-                    <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{modeBadge.label}</span>
-                </span>
-              )}
-              <span
-                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${freshness.badgeClass}`}
-              >
-                {freshness.label}
-              </span>
-            </div>
-            <p className="text-left text-xs leading-normal text-muted sm:text-right">
-              {cloudStateText}
-            </p>
-          </div>
+        <div className="flex shrink-0 items-center sm:justify-end">
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${statusBadge.className}`}
+          >
+            {statusBadge.showWrench && (
+              <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{statusBadge.label}</span>
+          </span>
         </div>
       </div>
 
@@ -468,7 +363,7 @@ export function LpgCylinderCard({
         </dl>
       </div>
 
-      {/* Tier 3: Last Sample Provenance & Service Actions Footer */}
+      {/* Tier 3: Last Sample Provenance & Detail Modal Trigger */}
       <div className="flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:items-center sm:justify-between">
         <dl className="grid grid-cols-1 gap-y-1 text-xs">
           <div className="min-w-0">
@@ -479,55 +374,20 @@ export function LpgCylinderCard({
           </div>
         </dl>
 
-        {branchId && (
+        {branchId && onOpenDetails && (
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            {isMaintenance ? (
-              <Button
-                variant="primary"
-                fullWidthOnMobile
-                onClick={() => setServiceModalOpen(true)}
-              >
-                <Wrench className="size-4 shrink-0" aria-hidden="true" />
-                <span>Complete maintenance &amp; log</span>
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                fullWidthOnMobile
-                onClick={() => setServiceModalOpen(true)}
-              >
-                <Wrench className="size-4 shrink-0 text-warning" aria-hidden="true" />
-                <span>Maintenance / Log service</span>
-              </Button>
-            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidthOnMobile
+              onClick={() => onOpenDetails(device)}
+            >
+              <SlidersHorizontal className="size-4 shrink-0 text-muted" aria-hidden="true" />
+              <span>Details &amp; readings</span>
+            </Button>
           </div>
         )}
       </div>
-
-      {serviceModalOpen && branchId && (
-        <ServiceAndIncidentModal
-          open
-          branchId={branchId}
-          domain="lpg"
-          sourceId={device.source_id}
-          assetLabel={device.label}
-          assetStatus={operatingMode.toUpperCase()}
-          isMaintenanceMode={isMaintenance}
-          lpgDevice={device}
-          defaultTechnicianName={defaultActorName ?? ""}
-          defaultErrorCode={
-            gasInfo?.gas_condition === "critical"
-              ? "GAS_CRITICAL"
-              : gasInfo?.gas_condition === "warning"
-                ? "GAS_WARNING"
-                : null
-          }
-          onClose={() => setServiceModalOpen(false)}
-          onCompleted={async () => {
-            if (onRefresh) await onRefresh();
-          }}
-        />
-      )}
     </article>
   );
 }
