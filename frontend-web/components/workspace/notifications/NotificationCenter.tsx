@@ -20,11 +20,16 @@ import {
   X,
 } from "lucide-react";
 import type { FetchWorkspaceNotificationsResult } from "@/app/notifications/actions";
+import {
+  fetchPushPublicKey,
+  registerPushSubscription,
+} from "@/app/notifications/actions";
 import type {
   NotificationBranchOption,
   WorkspaceNotificationEvent,
 } from "@/lib/auth/business";
 import { PushNotificationToggle } from "@/components/workspace/notifications/PushNotificationToggle";
+import { syncGrantedPushSubscriptionOnce } from "@/components/workspace/notifications/pushClient";
 import {
   computeUnreadNotifications,
   detectNotificationTransitions,
@@ -68,7 +73,7 @@ function NotificationKindIcon({
   if (kind === "machine_fault") {
     return <AlertTriangle className={`${className} text-negative`} aria-hidden="true" />;
   }
-  if (kind === "machine_completed") {
+  if (kind === "machine_completed" || kind === "machine_online" || kind === "lpg_online") {
     return <CheckCircle2 className={`${className} text-positive`} aria-hidden="true" />;
   }
   if (kind === "machine_maintenance_logged" || kind === "lpg_maintenance_completed") {
@@ -242,6 +247,8 @@ export function NotificationCenter({
 
   useEffect(() => {
     if (!enabled) return;
+
+    void syncGrantedPushSubscriptionOnce(registerPushSubscription, fetchPushPublicKey);
 
     let cancelled = false;
     let authStopped = false;

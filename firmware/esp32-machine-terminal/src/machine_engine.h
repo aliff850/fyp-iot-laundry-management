@@ -10,6 +10,8 @@
 // neither the QR screen nor the broker declares a command successful.
 class MachineEngine {
  public:
+  static constexpr size_t kMaxPendingSamples = 12;
+  static constexpr size_t kMaxPendingEvents = 8;
   DynamicJsonDocument data{49152};
   String bootId;
   bool ready = false;
@@ -108,17 +110,26 @@ class MachineEngine {
 
   void save() {
     if (!ready) return;
+    if (data.overflowed()) {
+      Serial.println("[MachineEngine] JSON pool overflowed; refusing to save corrupt state");
+      ready = false;
+      return;
+    }
     String encoded;
     serializeJson(data, encoded);
     File output = LittleFS.open("/washer.tmp", "w");
     if (!output || output.print(encoded) != encoded.length()) {
       if (output) output.close();
+      Serial.println("[MachineEngine] Failed writing /washer.tmp");
       ready = false;
       return;
     }
     output.flush();
     output.close();
-    if (!LittleFS.rename("/washer.tmp", "/washer.json")) ready = false;
+    if (!LittleFS.rename("/washer.tmp", "/washer.json")) {
+      Serial.println("[MachineEngine] Failed renaming /washer.tmp -> /washer.json");
+      ready = false;
+    }
   }
 
   void syncTime(uint64_t serverEpochMs) {
@@ -199,8 +210,21 @@ class MachineEngine {
     quality["state_valid"] = true;
     stateData(message.createNestedObject("data"));
     JsonArray samples = data["samples"].as<JsonArray>();
-    if (samples.size() >= 16) { ready = false; return; }
-    samples.add(message.as<JsonObject>());
+    bool trimmed = false;
+    while (samples.size() >= kMaxPendingSamples ||
+           (samples.size() > 0 && data.memoryUsage() + 2048 > data.capacity())) {
+      samples.remove(0);
+      trimmed = true;
+    }
+    if (trimmed) data.garbageCollect();
+    if (!samples.add(message.as<JsonObject>())) {
+      if (samples.size() > 0) {
+        samples.remove(0);
+        data.garbageCollect();
+      }
+      Serial.println("[MachineEngine] Telemetry outbox full; dropped oldest sample");
+      return;
+    }
     save();
   }
 
@@ -208,7 +232,12 @@ class MachineEngine {
     JsonVariantConst cycle = data["active_cycle"];
     if (!cycle.is<JsonObjectConst>()) return;
     JsonArray events = data["events"].as<JsonArray>();
-    if (events.size() >= 8) { ready = false; return; }
+    if (events.size() >= kMaxPendingEvents) {
+      Serial.println("[MachineEngine] Cycle event queue full; event dropped");
+      data["active_cycle"] = nullptr;
+      save();
+      return;
+    }
     JsonObject event = events.createNestedObject();
     event["cycle_id"] = cycle["cycle_id"];
     event["source_id"] = "washer-sim-01";
@@ -311,7 +340,8 @@ class MachineEngine {
       if (action == "start" && state == "idle") {
         String id = args["program_id"] | "standard";
         JsonVariantConst selected = data["programs"][id];
-        if (!selected.is<JsonObjectConst>() || (args["settings_hash"].is<const char *>() &&
+        if (data["events"].as<JsonArray>().size() >= kMaxPendingEvents) reason = "event_queue_full";
+        else if (!selected.is<JsonObjectConst>() || (args["settings_hash"].is<const char *>() &&
             programHash(selected) != args["settings_hash"].as<String>())) reason = "program_changed";
         else {
           data["settings"] = selected;
@@ -412,11 +442,15 @@ class MachineEngine {
     result["state"] = data["state"];
     result["applied_at"] = iso(epochMs());
     result["delivered"] = false;
-    if (results.size() > 16) results.remove(0);
-    String encoded;
-    serializeJson(result, encoded);
+    if (results.size() > 16) {
+      results.remove(0);
+      data.garbageCollect();
+    }
     if (!reason.length()) queueSample();
     save();
+    if (!ready) return "";
+    String encoded;
+    serializeJson(result, encoded);
     return encoded;
   }
 
@@ -430,7 +464,10 @@ class MachineEngine {
         item["command_id"] == ack["command_id"];
       if (match) {
         if (String(kind) == "results") queue[i]["delivered"] = true;
-        else queue.remove(i);
+        else {
+          queue.remove(i);
+          data.garbageCollect();
+        }
         save();
         break;
       }

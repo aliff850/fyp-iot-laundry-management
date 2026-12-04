@@ -68,7 +68,8 @@ app.include_router(geocoding_router)
 async def retire_unsecured_prototype(request, call_next):
     path = request.url.path
     allowed = (
-        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/logo", "/personnel", "/notifications", "/push/public-key", "/push/subscriptions", "/incidents", "/maintenance-tasks", "/maps/geocode"}
+        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode"}
+        or path.startswith("/push/")
         or path.startswith("/public/branches/")
         or path.startswith("/join-requests/")
         or path.startswith("/branches/")

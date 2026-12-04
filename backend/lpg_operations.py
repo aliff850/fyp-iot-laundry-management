@@ -1230,157 +1230,174 @@ def poll_edge_lpg_commands(gateway=Depends(_gateway)):
 def report_edge_lpg_command_result(body: EdgeLpgCommandResult, gateway=Depends(_gateway)):
     if gateway["status"] != "active":
         raise HTTPException(403, "Gateway is not active")
-    with _database() as conn:
-        cmd = conn.execute(
-            """select c.id, c.device_id, c.gateway_id, c.branch_id, c.organization_id,
-                      c.action, c.arguments, c.status, c.actor_user_id, c.actor_label,
-                      d.source_id, d.label
-               from public.lpg_commands c
-               join public.devices d on d.id = c.device_id
-               where c.id=%s and c.gateway_id=%s
-               for update of c""",
-            (body.command_id, gateway["id"]),
-        ).fetchone()
-        if not cmd:
-            raise HTTPException(404, "LPG command not found for gateway")
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_lpg_maintenance_state,
+    )
 
-        if cmd["status"] not in {"queued", "dispatched", "unknown"}:
-            if cmd["status"] != body.status:
-                raise HTTPException(409, "Conflicting LPG command result")
-            return {"accepted": True}
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            cmd = conn.execute(
+                """select c.id, c.device_id, c.gateway_id, c.branch_id, c.organization_id,
+                          c.action, c.arguments, c.status, c.actor_user_id, c.actor_label,
+                          d.source_id, d.label
+                   from public.lpg_commands c
+                   join public.devices d on d.id = c.device_id
+                   where c.id=%s and c.gateway_id=%s
+                   for update of c""",
+                (body.command_id, gateway["id"]),
+            ).fetchone()
+            if not cmd:
+                raise HTTPException(404, "LPG command not found for gateway")
 
-        result_payload = body.result_payload if isinstance(body.result_payload, dict) else {}
-        if body.status == "succeeded":
-            action = cmd["action"]
-            args = cmd.get("arguments") if isinstance(cmd.get("arguments"), dict) else {}
-            if action in ("start_tank_swap", "start_maintenance"):
-                session_raw = result_payload.get("session_id")
-                try:
-                    session_uuid = UUID(str(session_raw)) if session_raw else uuid4()
-                except ValueError:
-                    session_uuid = uuid4()
-                started_at = _utc_dt(result_payload.get("started_at")) or datetime.now(timezone.utc)
-                started_by = _clean_label(result_payload.get("started_by") or cmd.get("actor_label"), "Operator")
-                service_note = (result_payload.get("service_note") or args.get("service_note") or "")[:240] or None
-                raw_kind = str(
-                    result_payload.get("session_kind")
-                    or args.get("session_kind")
-                    or ("tank_swap" if action == "start_tank_swap" else "maintenance")
-                ).strip()
-                session_kind = (
-                    raw_kind
-                    if raw_kind in ("tank_swap", "maintenance", "incident_inspection")
-                    else "maintenance"
-                )
-                raw_inc = result_payload.get("incident_id") or args.get("incident_id")
-                try:
-                    session_incident_id = UUID(str(raw_inc)) if raw_inc else None
-                except ValueError:
-                    session_incident_id = None
-                conn.execute(
-                    """update public.lpg_maintenance_sessions
-                       set status='cancelled'
-                       where device_id=%s and status='active'""",
-                    (cmd["device_id"],),
-                )
-                conn.execute(
-                    """insert into public.lpg_maintenance_sessions
-                       (id, device_id, gateway_id, branch_id, organization_id, source_id,
-                        status, origin, session_kind, incident_id, started_by_label, started_by_user_id, service_note, started_at)
-                       values (%s, %s, %s, %s, %s, %s, 'active', 'cloud', %s, %s, %s, %s, %s, %s)
-                       on conflict (id) do update set
-                           status='active',
-                           session_kind=excluded.session_kind,
-                           incident_id=coalesce(excluded.incident_id, public.lpg_maintenance_sessions.incident_id),
-                           started_by_label=excluded.started_by_label,
-                           service_note=excluded.service_note,
-                           started_at=excluded.started_at""",
-                    (
-                        session_uuid,
-                        cmd["device_id"],
-                        cmd["gateway_id"],
-                        cmd["branch_id"],
-                        cmd["organization_id"],
-                        cmd["source_id"],
-                        session_kind,
-                        session_incident_id,
-                        started_by,
-                        cmd["actor_user_id"],
-                        service_note,
-                        started_at,
-                    ),
-                )
-            elif action == "complete_maintenance":
-                completed_at = _utc_dt(result_payload.get("completed_at")) or datetime.now(timezone.utc)
-                completed_by = _clean_label(result_payload.get("completed_by") or cmd.get("actor_label"), "Operator")
-                conn.execute(
-                    """update public.lpg_maintenance_sessions
-                       set status='completed',
-                           completed_at=%s,
-                           completed_by_label=%s,
-                           completed_by_user_id=%s
-                       where device_id=%s and status='active'""",
-                    (
-                        completed_at,
-                        completed_by,
-                        cmd["actor_user_id"],
-                        cmd["device_id"],
-                    ),
-                )
-            elif action == "complete_tank_swap":
-                completed_at = _utc_dt(result_payload.get("completed_at")) or datetime.now(timezone.utc)
-                completed_by = _clean_label(result_payload.get("completed_by") or cmd.get("actor_label"), "Operator")
-                tare_kg = _finite_number(result_payload.get("tare_kg") if "tare_kg" in result_payload else args.get("tare_kg"))
-                cap_kg = _finite_number(result_payload.get("rated_capacity_kg") if "rated_capacity_kg" in result_payload else args.get("rated_capacity_kg"))
-                verified_samples = result_payload.get("verified_samples")
-                conn.execute(
-                    """update public.lpg_maintenance_sessions
-                       set status='completed',
-                           completed_at=%s,
-                           completed_by_label=%s,
-                           completed_by_user_id=%s,
-                           new_tare_kg=%s,
-                           new_capacity_kg=%s,
-                           verified_samples=%s
-                       where device_id=%s and status='active'""",
-                    (
-                        completed_at,
-                        completed_by,
-                        cmd["actor_user_id"],
-                        tare_kg,
-                        cap_kg,
-                        Jsonb(verified_samples) if verified_samples is not None else None,
-                        cmd["device_id"],
-                    ),
-                )
-                conn.execute(
-                    """insert into public.lpg_node_config
-                       (device_id, organization_id, branch_id, gateway_id, source_id,
-                        cylinder_tare_kg, rated_capacity_kg, updated_by_label, updated_by_user_id, updated_at)
-                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
-                       on conflict (device_id) do update set
-                           cylinder_tare_kg=coalesce(excluded.cylinder_tare_kg, public.lpg_node_config.cylinder_tare_kg),
-                           rated_capacity_kg=coalesce(excluded.rated_capacity_kg, public.lpg_node_config.rated_capacity_kg),
-                           updated_by_label=excluded.updated_by_label,
-                           updated_by_user_id=excluded.updated_by_user_id,
-                           updated_at=now()""",
-                    (
-                        cmd["device_id"],
-                        cmd["organization_id"],
-                        cmd["branch_id"],
-                        cmd["gateway_id"],
-                        cmd["source_id"],
-                        tare_kg,
-                        cap_kg,
-                        completed_by,
-                        cmd["actor_user_id"],
-                    ),
-                )
-                if cap_kg is not None and cap_kg > 0:
-                    conn.execute(
-                        "update public.devices set capacity_kg=%s, updated_at=now() where id=%s",
-                        (cap_kg, cmd["device_id"]),
+            if cmd["status"] not in {"queued", "dispatched", "unknown"}:
+                if cmd["status"] != body.status:
+                    raise HTTPException(409, "Conflicting LPG command result")
+                return {"accepted": True}
+
+            result_payload = body.result_payload if isinstance(body.result_payload, dict) else {}
+            maint_transition: dict[str, Any] | None = None
+            if body.status == "succeeded":
+                action = cmd["action"]
+                args = cmd.get("arguments") if isinstance(cmd.get("arguments"), dict) else {}
+                if action in ("start_tank_swap", "start_maintenance"):
+                    session_raw = result_payload.get("session_id")
+                    try:
+                        session_uuid = UUID(str(session_raw)) if session_raw else uuid4()
+                    except ValueError:
+                        session_uuid = uuid4()
+                    started_at = _utc_dt(result_payload.get("started_at")) or datetime.now(timezone.utc)
+                    started_by = _clean_label(result_payload.get("started_by") or cmd.get("actor_label"), "Operator")
+                    service_note = (result_payload.get("service_note") or args.get("service_note") or "")[:240] or None
+                    raw_kind = str(
+                        result_payload.get("session_kind")
+                        or args.get("session_kind")
+                        or ("tank_swap" if action == "start_tank_swap" else "maintenance")
+                    ).strip()
+                    session_kind = (
+                        raw_kind
+                        if raw_kind in ("tank_swap", "maintenance", "incident_inspection")
+                        else "maintenance"
                     )
+                    raw_inc = result_payload.get("incident_id") or args.get("incident_id")
+                    try:
+                        session_incident_id = UUID(str(raw_inc)) if raw_inc else None
+                    except ValueError:
+                        session_incident_id = None
+                    conn.execute(
+                        """update public.lpg_maintenance_sessions
+                           set status='cancelled'
+                           where device_id=%s and status='active'""",
+                        (cmd["device_id"],),
+                    )
+                    conn.execute(
+                        """insert into public.lpg_maintenance_sessions
+                           (id, device_id, gateway_id, branch_id, organization_id, source_id,
+                            status, origin, session_kind, incident_id, started_by_label, started_by_user_id, service_note, started_at)
+                           values (%s, %s, %s, %s, %s, %s, 'active', 'cloud', %s, %s, %s, %s, %s, %s)
+                           on conflict (id) do update set
+                               status='active',
+                               session_kind=excluded.session_kind,
+                               incident_id=coalesce(excluded.incident_id, public.lpg_maintenance_sessions.incident_id),
+                               started_by_label=excluded.started_by_label,
+                               service_note=excluded.service_note,
+                               started_at=excluded.started_at""",
+                        (
+                            session_uuid,
+                            cmd["device_id"],
+                            cmd["gateway_id"],
+                            cmd["branch_id"],
+                            cmd["organization_id"],
+                            cmd["source_id"],
+                            session_kind,
+                            session_incident_id,
+                            started_by,
+                            cmd["actor_user_id"],
+                            service_note,
+                            started_at,
+                        ),
+                    )
+                    maint_transition = {
+                        "is_maint": True,
+                        "occurred_at": started_at,
+                        "session_kind": session_kind,
+                        "started_by": started_by,
+                        "service_note": service_note,
+                    }
+                elif action == "complete_maintenance":
+                    completed_at = _utc_dt(result_payload.get("completed_at")) or datetime.now(timezone.utc)
+                    completed_by = _clean_label(result_payload.get("completed_by") or cmd.get("actor_label"), "Operator")
+                    conn.execute(
+                        """update public.lpg_maintenance_sessions
+                           set status='completed',
+                               completed_at=%s,
+                               completed_by_label=%s,
+                               completed_by_user_id=%s
+                           where device_id=%s and status='active'""",
+                        (
+                            completed_at,
+                            completed_by,
+                            cmd["actor_user_id"],
+                            cmd["device_id"],
+                        ),
+                    )
+                    maint_transition = {"is_maint": False, "occurred_at": completed_at}
+                elif action == "complete_tank_swap":
+                    completed_at = _utc_dt(result_payload.get("completed_at")) or datetime.now(timezone.utc)
+                    completed_by = _clean_label(result_payload.get("completed_by") or cmd.get("actor_label"), "Operator")
+                    tare_kg = _finite_number(result_payload.get("tare_kg") if "tare_kg" in result_payload else args.get("tare_kg"))
+                    cap_kg = _finite_number(result_payload.get("rated_capacity_kg") if "rated_capacity_kg" in result_payload else args.get("rated_capacity_kg"))
+                    verified_samples = result_payload.get("verified_samples")
+                    conn.execute(
+                        """update public.lpg_maintenance_sessions
+                           set status='completed',
+                               completed_at=%s,
+                               completed_by_label=%s,
+                               completed_by_user_id=%s,
+                               new_tare_kg=%s,
+                               new_capacity_kg=%s,
+                               verified_samples=%s
+                           where device_id=%s and status='active'""",
+                        (
+                            completed_at,
+                            completed_by,
+                            cmd["actor_user_id"],
+                            tare_kg,
+                            cap_kg,
+                            Jsonb(verified_samples) if verified_samples is not None else None,
+                            cmd["device_id"],
+                        ),
+                    )
+                    conn.execute(
+                        """insert into public.lpg_node_config
+                           (device_id, organization_id, branch_id, gateway_id, source_id,
+                            cylinder_tare_kg, rated_capacity_kg, updated_by_label, updated_by_user_id, updated_at)
+                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                           on conflict (device_id) do update set
+                               cylinder_tare_kg=coalesce(excluded.cylinder_tare_kg, public.lpg_node_config.cylinder_tare_kg),
+                               rated_capacity_kg=coalesce(excluded.rated_capacity_kg, public.lpg_node_config.rated_capacity_kg),
+                               updated_by_label=excluded.updated_by_label,
+                               updated_by_user_id=excluded.updated_by_user_id,
+                               updated_at=now()""",
+                        (
+                            cmd["device_id"],
+                            cmd["organization_id"],
+                            cmd["branch_id"],
+                            cmd["gateway_id"],
+                            cmd["source_id"],
+                            tare_kg,
+                            cap_kg,
+                            completed_by,
+                            cmd["actor_user_id"],
+                        ),
+                    )
+                    if cap_kg is not None and cap_kg > 0:
+                        conn.execute(
+                            "update public.devices set capacity_kg=%s, updated_at=now() where id=%s",
+                            (cap_kg, cmd["device_id"]),
+                        )
+                    maint_transition = {"is_maint": False, "occurred_at": completed_at}
             elif action == "set_tare_weight":
                 tare_kg = _finite_number(result_payload.get("tare_kg") if "tare_kg" in result_payload else args.get("tare_kg"))
                 cap_kg = _finite_number(result_payload.get("rated_capacity_kg") if "rated_capacity_kg" in result_payload else args.get("rated_capacity_kg"))
@@ -1457,12 +1474,29 @@ def report_edge_lpg_command_result(body: EdgeLpgCommandResult, gateway=Depends(_
                     ),
                 )
 
-        conn.execute(
-            """update public.lpg_commands
-               set status=%s, reason=%s, result_payload=%s, result_at=now()
-               where id=%s""",
-            (body.status, body.reason, Jsonb(result_payload), body.command_id),
-        )
+            conn.execute(
+                """update public.lpg_commands
+                   set status=%s, reason=%s, result_payload=%s, result_at=now()
+                   where id=%s""",
+                (body.status, body.reason, Jsonb(result_payload), body.command_id),
+            )
+            if maint_transition is not None:
+                try:
+                    with conn.transaction():
+                        evaluate_and_dispatch_lpg_maintenance_state(
+                            conn,
+                            device={
+                                "id": cmd["device_id"],
+                                "organization_id": cmd["organization_id"],
+                                "branch_id": cmd["branch_id"],
+                                "source_id": cmd["source_id"],
+                                "label": cmd.get("label") or cmd["source_id"],
+                            },
+                            **maint_transition,
+                        )
+                except Exception:
+                    pass
+    dispatch_post_commit_async(push_plan)
     return {"accepted": True}
 
 
@@ -1470,16 +1504,34 @@ def report_edge_lpg_command_result(body: EdgeLpgCommandResult, gateway=Depends(_
 def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)):
     if gateway["status"] != "active":
         raise HTTPException(403, "Gateway is not active")
-    with _database() as conn:
-        device_rows = conn.execute(
-            """select id, source_id
-               from public.devices
-               where gateway_id=%s
-                 and device_type='lpg_edge_node'
-                 and status in ('active', 'maintenance')""",
-            (gateway["id"],),
-        ).fetchall()
-        devices_by_source = {row["source_id"]: row["id"] for row in device_rows}
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_lpg_maintenance_state,
+    )
+
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            device_rows = conn.execute(
+                """select id, source_id, label, status
+                   from public.devices
+                   where gateway_id=%s
+                     and device_type='lpg_edge_node'
+                     and status in ('active', 'maintenance')""",
+                (gateway["id"],),
+            ).fetchall()
+            devices_by_source = {row["source_id"]: row["id"] for row in device_rows}
+            device_info_by_source = {
+                row["source_id"]: {
+                    "id": row["id"],
+                    "organization_id": gateway["organization_id"],
+                    "branch_id": gateway["branch_id"],
+                    "source_id": row["source_id"],
+                    "label": row.get("label") or row["source_id"],
+                    "status": row.get("status") or "active",
+                }
+                for row in device_rows
+            }
 
         for cfg in body.configs:
             device_id = devices_by_source.get(cfg.source_id)
@@ -1592,4 +1644,38 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                     Jsonb(sess.verified_samples) if sess.verified_samples is not None else None,
                 ),
             )
+
+            try:
+                active_by_device: dict[Any, dict[str, Any]] = {}
+                for sess in body.sessions:
+                    dev_id = devices_by_source.get(sess.source_id)
+                    if dev_id and sess.status == "active":
+                        active_by_device[dev_id] = {
+                            "session_kind": sess.session_kind,
+                            "started_by": sess.started_by,
+                            "service_note": sess.service_note,
+                            "occurred_at": _utc_dt(sess.started_at) or datetime.now(timezone.utc),
+                        }
+                active_set = set(body.active_source_ids or [])
+                now_utc = datetime.now(timezone.utc)
+                for src, dev_info in device_info_by_source.items():
+                    active_meta = active_by_device.get(dev_info["id"])
+                    is_maint = (
+                        str(dev_info.get("status") or "").lower() == "maintenance"
+                        or src in active_set
+                        or active_meta is not None
+                    )
+                    with conn.transaction():
+                        evaluate_and_dispatch_lpg_maintenance_state(
+                            conn,
+                            device=dev_info,
+                            is_maint=is_maint,
+                            occurred_at=(active_meta["occurred_at"] if active_meta else now_utc),
+                            session_kind=(active_meta["session_kind"] if active_meta else None),
+                            started_by=(active_meta["started_by"] if active_meta else None),
+                            service_note=(active_meta["service_note"] if active_meta else None),
+                        )
+            except Exception:
+                pass
+    dispatch_post_commit_async(push_plan)
     return {"accepted": True}

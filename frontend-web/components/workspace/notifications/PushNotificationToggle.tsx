@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, BellOff, BellRing } from "lucide-react";
+import { Bell, BellOff, BellRing, Mail, Send } from "lucide-react";
 import {
+  fetchPushPreferences,
   fetchPushPublicKey,
   registerPushSubscription,
+  sendTestPushAlert,
   unregisterPushSubscription,
+  updateEmailAlertFallback,
 } from "@/app/notifications/actions";
+import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import {
   detectPushSupport,
   ensurePushServiceWorker,
@@ -34,14 +38,14 @@ export function describePushStatus(status: PushCapabilityStatus): PushStatusPres
     case "enabled":
       return {
         label: "Alerts enabled",
-        detail: "Critical faults and LPG safety alerts notify this device even in the background.",
+        detail: "Faults, LPG alerts, and maintenance transitions notify this device even in the background.",
         badgeClass: "border-positive/30 bg-positive/10 text-positive",
         canToggle: true,
       };
     case "disabled":
       return {
         label: "Alerts off",
-        detail: "Receive device notifications for machine faults and LPG gas or low-tank alerts.",
+        detail: "Receive device notifications for machine faults, LPG alerts, and maintenance status changes.",
         badgeClass: "border-line bg-raised text-muted",
         canToggle: true,
       };
@@ -92,36 +96,64 @@ export function describePushStatus(status: PushCapabilityStatus): PushStatusPres
 }
 
 export function PushNotificationToggle({ variant = "inline" }: PushNotificationToggleProps) {
+  const { notify } = useActionToast();
   const [status, setStatus] = useState<PushCapabilityStatus>("checking");
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [emailFallbackEnabled, setEmailFallbackEnabled] = useState<boolean>(false);
+  const [operatorEmail, setOperatorEmail] = useState<string | null>(null);
+  const [emailPrefsLoaded, setEmailPrefsLoaded] = useState<boolean>(false);
+  const [savingEmailPref, setSavingEmailPref] = useState<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function inspectState() {
+      const prefsPromise =
+        variant === "card" ? fetchPushPreferences() : Promise.resolve(null);
+
       const support = detectPushSupport();
       if (!support.supported) {
+        const prefsRes = await prefsPromise;
         if (!cancelled) {
           setStatus(support.reason ?? "unsupported");
+          if (prefsRes && prefsRes.ok) {
+            setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
+            setOperatorEmail(prefsRes.data.email);
+            setEmailPrefsLoaded(true);
+          }
         }
         return;
       }
 
       if (Notification.permission === "denied") {
+        const prefsRes = await prefsPromise;
         if (!cancelled) {
           setStatus("denied");
+          if (prefsRes && prefsRes.ok) {
+            setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
+            setOperatorEmail(prefsRes.data.email);
+            setEmailPrefsLoaded(true);
+          }
         }
         return;
       }
 
-      const [keyResult, existingSub] = await Promise.all([
+      const [keyResult, existingSub, prefsRes] = await Promise.all([
         fetchPushPublicKey(),
         getActiveBrowserPushSubscription(),
+        prefsPromise,
       ]);
 
       if (cancelled) return;
+
+      if (prefsRes && prefsRes.ok) {
+        setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
+        setOperatorEmail(prefsRes.data.email);
+        setEmailPrefsLoaded(true);
+      }
 
       if (!keyResult.ok) {
         setStatus("unconfigured");
@@ -145,7 +177,7 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [variant]);
 
   async function handleEnable() {
     if (busy || !publicKey) return;
@@ -159,6 +191,12 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           : await Notification.requestPermission();
       if (permission === "denied") {
         setStatus("denied");
+        notify({
+          id: "push-toggle",
+          kind: "error",
+          title: "Notifications blocked",
+          message: "Enable notification permission in browser site settings first.",
+        });
         return;
       }
       if (permission !== "granted") {
@@ -181,23 +219,43 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
 
       const serialized = extractPushKeys(sub);
       if (!serialized) {
-        setFeedback("Browser returned an incomplete push subscription.");
+        const msg = "Browser returned an incomplete push subscription.";
+        setFeedback(msg);
+        notify({ id: "push-toggle", kind: "error", title: "Push setup failed", message: msg });
         return;
       }
 
       const saved = await registerPushSubscription(serialized);
       if (!saved.ok) {
         setFeedback(saved.message);
+        notify({
+          id: "push-toggle",
+          kind: "error",
+          title: "Push registration failed",
+          message: saved.message,
+        });
         return;
       }
 
       setStatus("enabled");
+      notify({
+        id: "push-toggle",
+        kind: "success",
+        title: "Device alerts enabled",
+        message: "This device is now registered for background push alerts.",
+      });
     } catch (error) {
-      setFeedback(
+      const msg =
         error instanceof Error && error.message
           ? error.message
-          : "Unable to enable push alerts on this device.",
-      );
+          : "Unable to enable push alerts on this device.";
+      setFeedback(msg);
+      notify({
+        id: "push-toggle",
+        kind: "error",
+        title: "Push setup failed",
+        message: msg,
+      });
     } finally {
       setBusy(false);
     }
@@ -218,13 +276,109 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
         const res = await unregisterPushSubscription(endpoint);
         if (!res.ok) {
           setFeedback(res.message);
+          notify({
+            id: "push-toggle",
+            kind: "error",
+            title: "Could not revoke device push",
+            message: res.message,
+          });
+          return;
         }
       }
       setStatus("disabled");
+      notify({
+        id: "push-toggle",
+        kind: "success",
+        title: "Device alerts disabled",
+        message: "Push notifications were turned off for this browser.",
+      });
     } catch {
-      setFeedback("Unable to disable push alerts right now.");
+      const msg = "Unable to disable push alerts right now.";
+      setFeedback(msg);
+      notify({ id: "push-toggle", kind: "error", title: "Disable failed", message: msg });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleTestPush() {
+    if (testing || busy) return;
+    setTesting(true);
+    setFeedback(null);
+
+    try {
+      const res = await sendTestPushAlert();
+      if (!res.ok) {
+        notify({
+          id: "push-test",
+          kind: "error",
+          title: "Test notification failed",
+          message: res.message,
+        });
+        return;
+      }
+
+      const { sent, failed, pruned, total, email_fallback_status } = res.data;
+      if (sent > 0) {
+        notify({
+          id: "push-test",
+          kind: "success",
+          title: "Test alert sent",
+          message: `Dispatched to ${sent} registered ${sent === 1 ? "device" : "devices"}. Check your OS banner tray.`,
+        });
+      } else if (email_fallback_status === "sent") {
+        notify({
+          id: "push-test",
+          kind: "success",
+          title: "Email fallback delivered",
+          message: "Web Push did not reach a device; test alert was delivered via email fallback.",
+        });
+      } else {
+        const detail =
+          total === 0
+            ? "No active push subscription found on the server. Try disabling and re-enabling."
+            : `Delivery failed (${failed} failed, ${pruned} expired). Re-enable push on this device.`;
+        notify({
+          id: "push-test",
+          kind: "error",
+          title: "Test alert could not be delivered",
+          message: detail,
+        });
+        if (pruned > 0 && failed === 0) {
+          setStatus("disabled");
+        }
+      }
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handleToggleEmailFallback() {
+    if (savingEmailPref) return;
+    const nextValue = !emailFallbackEnabled;
+    setSavingEmailPref(true);
+    try {
+      const res = await updateEmailAlertFallback(nextValue);
+      if (!res.ok) {
+        notify({
+          id: "push-email-pref",
+          kind: "error",
+          title: "Preference update failed",
+          message: res.message,
+        });
+        return;
+      }
+      setEmailFallbackEnabled(res.emailFallbackEnabled);
+      notify({
+        id: "push-email-pref",
+        kind: "success",
+        title: res.emailFallbackEnabled ? "Email fallback enabled" : "Email fallback disabled",
+        message: res.emailFallbackEnabled
+          ? "Alerts will fall back to your verified account email if push cannot deliver."
+          : "Operator alerts will use Web Push and the workspace inbox only.",
+      });
+    } finally {
+      setSavingEmailPref(false);
     }
   }
 
@@ -296,20 +450,41 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted">
-          Only critical machine faults and LPG gas or low-cylinder warnings trigger device alerts.
+          Covers machine faults, LPG gas or low-tank warnings, and equipment maintenance transitions.
         </p>
 
         {meta.canToggle && (
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
             {status === "enabled" ? (
-              <Button variant="subtle" size="sm" fullWidthOnMobile
-                disabled={busy}
-                onClick={handleDisable}
-              >
-                {busy ? "Disabling…" : "Disable on this device"}
-              </Button>
+              <>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  fullWidthOnMobile
+                  className="min-h-11 gap-1.5"
+                  disabled={testing || busy}
+                  onClick={handleTestPush}
+                >
+                  <Send className="size-3.5" aria-hidden="true" />
+                  {testing ? "Sending test…" : "Send test alert"}
+                </Button>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  fullWidthOnMobile
+                  className="min-h-11"
+                  disabled={busy || testing}
+                  onClick={handleDisable}
+                >
+                  {busy ? "Disabling…" : "Disable on this device"}
+                </Button>
+              </>
             ) : (
-              <Button variant="primary" size="sm" fullWidthOnMobile
+              <Button
+                variant="primary"
+                size="sm"
+                fullWidthOnMobile
+                className="min-h-11"
                 disabled={busy}
                 onClick={handleEnable}
               >
@@ -319,6 +494,49 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           </div>
         )}
       </div>
+
+      {emailPrefsLoaded && (
+        <div className="mt-5 flex flex-col gap-3 border-t border-rule pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <Mail className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-ink">Email alert fallback</span>
+                <span
+                  className={`rounded-lg border px-2 py-0.5 text-xs font-medium ${
+                    emailFallbackEnabled
+                      ? "border-positive/30 bg-positive/10 text-positive"
+                      : "border-line bg-raised text-muted"
+                  }`}
+                >
+                  {emailFallbackEnabled ? "Enabled" : "Off"}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted">
+                {operatorEmail
+                  ? `Emails ${operatorEmail} if Web Push has no active devices or fails delivery.`
+                  : "Emails your account address if Web Push has no active devices or fails delivery."}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            variant={emailFallbackEnabled ? "subtle" : "secondary"}
+            size="sm"
+            fullWidthOnMobile
+            className="min-h-11 shrink-0"
+            aria-pressed={emailFallbackEnabled}
+            disabled={savingEmailPref}
+            onClick={handleToggleEmailFallback}
+          >
+            {savingEmailPref
+              ? "Saving…"
+              : emailFallbackEnabled
+                ? "Disable email fallback"
+                : "Enable email fallback"}
+          </Button>
+        </div>
+      )}
 
       {feedback && (
         <p role="status" className="mt-3 rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-xs text-negative">

@@ -112,6 +112,8 @@ export function notificationVisuals(item: Pick<WorkspaceNotificationEvent, "seve
               ? "Maintenance"
               : item.kind === "machine_maintenance_logged" || item.kind === "lpg_maintenance_completed"
                 ? "Serviced"
+              : item.kind === "machine_online" || item.kind === "lpg_online"
+                ? "Back Online"
               : item.kind === "lpg_gas_critical"
                 ? "Gas Leak"
                 : item.kind === "lpg_gas_warning"
@@ -255,6 +257,24 @@ export function detectNotificationTransitions(
           occurred_at: occurredAt,
           active: true,
         });
+      } else if (
+        stateUpper === "IDLE" &&
+        (prev?.state === "MAINTENANCE" || prev?.state === "ERROR")
+      ) {
+        triggeredEvents.push({
+          id: `tx:${dev.branch_id}:machine:${dev.source_id}:online:${occurredAt}`,
+          branch_id: dev.branch_id,
+          branch_name: branchName,
+          category: "machine",
+          kind: "machine_online",
+          severity: "positive",
+          title: "Machine back online",
+          detail: `${label} returned to service and is online`,
+          source_id: dev.source_id,
+          device_label: label,
+          occurred_at: occurredAt,
+          active: false,
+        });
       }
     } else if (isLpg) {
       if (dev.maintenance_mode && !prev?.maintenance_mode) {
@@ -265,12 +285,27 @@ export function detectNotificationTransitions(
           category: "lpg",
           kind: "lpg_maintenance",
           severity: "warning",
-          title: "LPG undergoing maintenance",
+          title: "LPG edge node under maintenance",
           detail: `${label} is undergoing maintenance`,
           source_id: dev.source_id,
           device_label: label,
           occurred_at: occurredAt,
           active: true,
+        });
+      } else if (!dev.maintenance_mode && prev?.maintenance_mode) {
+        triggeredEvents.push({
+          id: `tx:${dev.branch_id}:lpg:${dev.source_id}:online:${occurredAt}`,
+          branch_id: dev.branch_id,
+          branch_name: branchName,
+          category: "lpg",
+          kind: "lpg_online",
+          severity: "positive",
+          title: "LPG edge node back online",
+          detail: `${label} returned to service and is online`,
+          source_id: dev.source_id,
+          device_label: label,
+          occurred_at: occurredAt,
+          active: false,
         });
       }
       if (!dev.maintenance_mode) {

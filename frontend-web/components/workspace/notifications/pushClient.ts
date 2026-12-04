@@ -143,6 +143,57 @@ export async function unsubscribeBrowserPush(): Promise<string | null> {
   }
 }
 
+export async function syncGrantedPushSubscriptionOnce(
+  registerServer: (payload: SerializedPushSubscription) => Promise<unknown>,
+  fetchKey: () => Promise<{ ok: boolean; configured?: boolean; publicKey?: string | null }>,
+): Promise<boolean> {
+  if (typeof window === "undefined" || typeof Notification === "undefined") {
+    return false;
+  }
+  if (Notification.permission !== "granted") {
+    return false;
+  }
+  const support = detectPushSupport();
+  if (!support.supported) {
+    return false;
+  }
+
+  const sessionKey = "spinsense.push.sessionSynced";
+  try {
+    if (window.sessionStorage.getItem(sessionKey) === "1") {
+      return true;
+    }
+  } catch {
+    // Ignore restricted sessionStorage environments
+  }
+
+  try {
+    const [keyRes, existingSub] = await Promise.all([
+      fetchKey(),
+      getActiveBrowserPushSubscription(),
+    ]);
+    if (!keyRes.ok || !keyRes.configured || !keyRes.publicKey || !existingSub) {
+      return false;
+    }
+    if (!subscriptionMatchesPublicKey(existingSub, keyRes.publicKey)) {
+      return false;
+    }
+    const serialized = extractPushKeys(existingSub);
+    if (!serialized) {
+      return false;
+    }
+    await registerServer(serialized);
+    try {
+      window.sessionStorage.setItem(sessionKey, "1");
+    } catch {
+      // Ignore restricted sessionStorage
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function cleanupPushOnSignOut(
   unregisterServer?: (endpoint: string) => Promise<unknown>,
 ): Promise<void> {

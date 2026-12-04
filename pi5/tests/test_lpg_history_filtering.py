@@ -228,7 +228,13 @@ def test_ingestion_worker_skips_sensor_telemetry_on_flat_lpg_presence(monkeypatc
     assert len(presence_upsert) == 1
     # Null last_history_* params preserve existing baseline columns
     assert presence_upsert[0][-4:] == (None, None, None, None)
-    client.publish.assert_called_once()
+    published = [(c.args[0], c.args[1], c.kwargs.get("qos")) for c in client.publish.call_args_list]
+    assert ("local/devices/lpg-01/telemetry-acks", json.dumps({"boot_id": "BOOT1", "sequence": 2}), 1) in published
+    assert (
+        "branches/branch-1/devices/lpg-01/telemetry-acks",
+        json.dumps({"boot_id": "BOOT1", "sequence": 2}),
+        1,
+    ) in published
 
 
 def test_sync_worker_lpg_presence_throttles_and_loads_recent_samples(monkeypatch):
