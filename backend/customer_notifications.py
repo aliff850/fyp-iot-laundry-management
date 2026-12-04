@@ -210,6 +210,214 @@ def build_ticket_closed_email(
     return subject, plain_text, html_body
 
 
+def build_operator_alert_email(
+    *,
+    title: str,
+    branch_name: str,
+    detail: str,
+    severity: str,
+    target_url: str | None = None,
+    recipient_name: str | None = None,
+    logo_src: str | None = None,
+) -> tuple[str, str, str]:
+    """Return (subject, plain_text, html_body) for an operator alert fallback email."""
+    sev = (severity or "warning").strip().lower()
+    is_crit = sev == "negative"
+    is_pos = sev == "positive"
+    status_label = "Critical Alert" if is_crit else ("Restored" if is_pos else "Maintenance / Warning")
+    status_bg = (
+        "rgba(239, 98, 104, 0.14)"
+        if is_crit
+        else ("rgba(104, 201, 163, 0.14)" if is_pos else "rgba(221, 172, 92, 0.14)")
+    )
+    status_border = "#ef6268" if is_crit else ("#68c9a3" if is_pos else "#ddac5c")
+    status_color = status_border
+
+    clean_title = (title or "SpinSense Alert").strip()
+    branch = (branch_name or "SpinSense Branch").strip()
+    body_detail = (detail or clean_title).strip()
+    greeting = f"Hi {recipient_name.strip()}," if recipient_name and recipient_name.strip() else "Hello,"
+    subject = f"SpinSense: {clean_title} | {branch}"
+
+    action_line = f"\nOpen in SpinSense: {target_url}\n" if target_url else "\n"
+    plain_text = (
+        f"{greeting}\n\n"
+        f"{clean_title} ({branch})\n"
+        f"Status: {status_label}\n\n"
+        f"{body_detail}\n"
+        f"{action_line}\n"
+        f"You are receiving this email because Email Alert Fallback is enabled on your SpinSense account.\n"
+        f"— SpinSense Operations"
+    )
+
+    if logo_src:
+        logo_cell = (
+            f'<td width="44" valign="middle" style="padding-right:12px;">'
+            f'<img src="{html_escape(logo_src, quote=True)}" width="36" height="36" alt="SpinSense" '
+            f'style="display:block;border-radius:8px;border:1px solid #2a2e39;" />'
+            f"</td>"
+        )
+    else:
+        logo_cell = (
+            '<td width="44" valign="middle" style="padding-right:12px;">'
+            '<div style="width:36px;height:36px;line-height:36px;text-align:center;'
+            'border-radius:8px;background-color:#aa2a46;border:1px solid #ef6268;'
+            'color:#ffffff;font-weight:800;font-size:16px;'
+            "font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;\">S</div>"
+            "</td>"
+        )
+
+    cta_html = (
+        f'<div style="margin-top:20px;">'
+        f'<a href="{html_escape(target_url, quote=True)}" '
+        f'style="display:inline-block;padding:10px 16px;border-radius:8px;background-color:#aa2a46;'
+        f'color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open SpinSense</a>'
+        f"</div>"
+        if target_url
+        else ""
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html_escape(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#121318;color:#f2f3f5;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#121318;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#181a20;border:1px solid #2a2e39;border-radius:12px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#14243a;border-bottom:1px solid #2a2e39;padding:20px 24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  {logo_cell}
+                  <td valign="middle">
+                    <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#f2f3f5;line-height:1.2;">
+                      Spin<span style="color:#ef6268;">Sense</span>
+                    </div>
+                    <div style="font-size:12px;color:#b3b7c2;margin-top:2px;">
+                      Operations Alert Fallback
+                    </div>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:6px;background-color:{status_bg};border:1px solid {status_border};color:{status_color};font-size:12px;font-weight:700;">
+                      {html_escape(status_label)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 12px 0;font-size:15px;font-weight:600;color:#f2f3f5;">
+                {html_escape(greeting)}
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#22252e;border:1px solid #2a2e39;border-radius:8px;margin-bottom:16px;">
+                <tr>
+                  <td style="padding:14px 16px;border-bottom:1px solid #2a2e39;">
+                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">Branch</div>
+                    <div style="font-size:14px;font-weight:700;color:#f2f3f5;margin-top:2px;">{html_escape(branch)}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">{html_escape(clean_title)}</div>
+                    <div style="font-size:14px;line-height:1.55;color:#f2f3f5;margin-top:4px;">{html_escape(body_detail)}</div>
+                  </td>
+                </tr>
+              </table>
+              {cta_html}
+              <p style="margin:20px 0 0 0;font-size:12px;line-height:1.5;color:#9297a6;">
+                Sent automatically because Email Alert Fallback is enabled on your SpinSense operator account.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    return subject, plain_text, html_body
+
+
+def send_transactional_email(
+    *,
+    to_email: str,
+    subject: str,
+    plain_text: str,
+    html_body: str,
+    attach_local_logo_fallback: bool = True,
+    success_detail_resend: str = "Email sent via Resend.",
+    success_detail_smtp: str = "Email sent via SMTP.",
+) -> dict[str, Any]:
+    """Send an email using Resend when configured, or fall back to SMTP."""
+    recipient = (to_email or "").strip()
+    if not recipient:
+        return {
+            "attempted": False,
+            "channel": "email",
+            "status": "skipped_no_contact",
+            "detail": "Recipient email address is missing.",
+        }
+
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    if resend_key:
+        from_email = (
+            os.getenv("RESEND_FROM_EMAIL", "").strip()
+            or "SpinSense Support <onboarding@resend.dev>"
+        )
+        return _send_email_resend(
+            to_email=recipient,
+            subject=subject,
+            plain_text=plain_text,
+            html_body=html_body,
+            api_key=resend_key,
+            from_email=from_email,
+            success_detail=success_detail_resend,
+        )
+
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    if smtp_host:
+        try:
+            smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
+        except ValueError:
+            smtp_port = 587
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+        from_email = (
+            os.getenv("SMTP_FROM_EMAIL", "").strip()
+            or smtp_user
+            or "noreply@spinsense.local"
+        )
+        use_cid = attach_local_logo_fallback and _LOCAL_LOGO_PATH.is_file()
+        return _send_email_smtp(
+            to_email=recipient,
+            subject=subject,
+            plain_text=plain_text,
+            html_body=html_body,
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_user=smtp_user,
+            smtp_password=smtp_password,
+            from_email=from_email,
+            attach_local_logo=use_cid,
+            success_detail=success_detail_smtp,
+        )
+
+    return {
+        "attempted": False,
+        "channel": "email",
+        "status": "skipped_not_configured",
+        "detail": "Email provider not configured (set RESEND_API_KEY or SMTP_HOST).",
+    }
+
+
 def _send_email_resend(
     *,
     to_email: str,
@@ -218,6 +426,7 @@ def _send_email_resend(
     html_body: str,
     api_key: str,
     from_email: str,
+    success_detail: str = "Resolution email sent to customer via Resend.",
 ) -> dict[str, Any]:
     try:
         res = httpx.post(
@@ -240,7 +449,7 @@ def _send_email_resend(
                 "attempted": True,
                 "channel": "email",
                 "status": "sent",
-                "detail": "Resolution email sent to customer via Resend.",
+                "detail": success_detail,
             }
         logger.warning("Resend email delivery failed with status %s", res.status_code)
         return {
@@ -271,6 +480,7 @@ def _send_email_smtp(
     smtp_password: str,
     from_email: str,
     attach_local_logo: bool,
+    success_detail: str = "Resolution email sent to customer via SMTP.",
 ) -> dict[str, Any]:
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -314,7 +524,7 @@ def _send_email_smtp(
             "attempted": True,
             "channel": "email",
             "status": "sent",
-            "detail": "Resolution email sent to customer via SMTP.",
+            "detail": success_detail,
         }
     except Exception:
         logger.warning("SMTP email delivery failed", exc_info=True)

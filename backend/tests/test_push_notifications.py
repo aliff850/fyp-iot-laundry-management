@@ -464,3 +464,323 @@ def test_send_web_push_uses_high_urgency_ttl_and_copies_claims(monkeypatch):
     assert captured["ttl"] == 900
     assert captured["headers"] == {"Urgency": "high"}
     assert "aud" not in original_claims
+
+
+def test_machine_maintenance_enter_and_return_online_alerts_across_generic_devices(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda sub_info, payload_json, _priv, _claims: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    dryer = {
+        "id": UUID("88888888-1111-1111-1111-111111111111"),
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "dryer-bay-04",
+        "label": "Dryer Bay 04",
+    }
+    sub_row = [
+        {
+            "id": SUB_1,
+            "user_id": USER,
+            "endpoint": "https://push.example.com/sub/1",
+            "p256dh": "p256dh-val",
+            "auth": "auth-val",
+        }
+    ]
+    t0 = datetime(2026, 12, 4, 2, 0, tzinfo=timezone.utc)
+
+    # Routine RUNNING -> IDLE must NOT trigger machine_online
+    conn_cycle = MagicMock()
+    conn_cycle.execute.return_value.fetchone.return_value = {
+        "last_machine_state": "RUNNING",
+        "last_fault_code": None,
+        "last_sample_at": t0,
+    }
+    assert (
+        push_notifications.evaluate_and_dispatch_machine_state(
+            conn_cycle,
+            device=dryer,
+            state_payload={"state": "IDLE", "fault_code": None},
+            sample_at=t0 + timedelta(seconds=10),
+        )
+        == 0
+    )
+    assert sent_payloads == []
+
+    # IDLE -> MAINTENANCE emits machine_maintenance
+    conn_enter = MagicMock()
+    conn_enter.execute.return_value.fetchall.side_effect = [sub_row, []]
+    conn_enter.execute.return_value.fetchone.side_effect = [
+        {"last_machine_state": "IDLE", "last_fault_code": None, "last_sample_at": t0 + timedelta(seconds=10)},
+        {"name": "Subang Jaya"},
+        {"id": ATTEMPT_1},
+    ]
+    assert (
+        push_notifications.evaluate_and_dispatch_machine_state(
+            conn_enter,
+            device=dryer,
+            state_payload={"state": "MAINTENANCE", "fault_code": "E02"},
+            sample_at=t0 + timedelta(seconds=20),
+        )
+        == 1
+    )
+    assert sent_payloads[-1]["kind"] == "machine_maintenance"
+    assert sent_payloads[-1]["severity"] == "warning"
+    assert "Dryer Bay 04" in sent_payloads[-1]["body"]
+    assert "E02" in sent_payloads[-1]["body"]
+
+    # Repeat MAINTENANCE heartbeat does not emit again
+    conn_repeat = MagicMock()
+    conn_repeat.execute.return_value.fetchone.return_value = {
+        "last_machine_state": "MAINTENANCE",
+        "last_fault_code": "E02",
+        "last_sample_at": t0 + timedelta(seconds=20),
+    }
+    assert (
+        push_notifications.evaluate_and_dispatch_machine_state(
+            conn_repeat,
+            device=dryer,
+            state_payload={"state": "MAINTENANCE", "fault_code": "E02"},
+            sample_at=t0 + timedelta(seconds=35),
+        )
+        == 0
+    )
+    assert len(sent_payloads) == 1
+
+    # MAINTENANCE -> IDLE emits machine_online
+    conn_exit = MagicMock()
+    conn_exit.execute.return_value.fetchall.side_effect = [sub_row, []]
+    conn_exit.execute.return_value.fetchone.side_effect = [
+        {"last_machine_state": "MAINTENANCE", "last_fault_code": "E02", "last_sample_at": t0 + timedelta(seconds=35)},
+        {"name": "Subang Jaya"},
+        {"id": UUID("cccccccc-1111-1111-1111-111111111111")},
+    ]
+    assert (
+        push_notifications.evaluate_and_dispatch_machine_state(
+            conn_exit,
+            device=dryer,
+            state_payload={"state": "IDLE", "fault_code": None},
+            sample_at=t0 + timedelta(seconds=50),
+        )
+        == 1
+    )
+    assert sent_payloads[-1]["kind"] == "machine_online"
+    assert sent_payloads[-1]["severity"] == "positive"
+    assert "Dryer Bay 04" in sent_payloads[-1]["body"]
+
+
+def test_lpg_maintenance_enter_and_return_online_independent_of_telemetry(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda sub_info, payload_json, _priv, _claims: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    node_b = {
+        "id": UUID("99999999-2222-2222-2222-222222222222"),
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "lpg-bank-02",
+        "label": "LPG Bank 02",
+    }
+    sub_row = [
+        {
+            "id": SUB_1,
+            "user_id": USER,
+            "endpoint": "https://push.example.com/sub/lpg",
+            "p256dh": "p256dh-val",
+            "auth": "auth-val",
+        }
+    ]
+    t0 = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+
+    # Enter maintenance from command/kiosk while telemetry is offline
+    conn_start = MagicMock()
+    conn_start.execute.return_value.fetchall.side_effect = [sub_row, []]
+    conn_start.execute.return_value.fetchone.side_effect = [
+        {"last_maintenance_mode": False},
+        {"name": "Subang Jaya"},
+        {"id": ATTEMPT_1},
+    ]
+    assert (
+        push_notifications.evaluate_and_dispatch_lpg_maintenance_state(
+            conn_start,
+            device=node_b,
+            is_maint=True,
+            occurred_at=t0,
+            session_kind="tank_swap",
+            started_by="Ali",
+        )
+        == 1
+    )
+    assert sent_payloads[-1]["kind"] == "lpg_maintenance"
+    assert "LPG Bank 02" in sent_payloads[-1]["body"]
+    assert "tank swap" in sent_payloads[-1]["body"]
+
+    # Exit maintenance resets baseline and emits lpg_online
+    conn_end = MagicMock()
+    conn_end.execute.return_value.fetchall.side_effect = [sub_row, []]
+    conn_end.execute.return_value.fetchone.side_effect = [
+        {"last_maintenance_mode": True},
+        {"name": "Subang Jaya"},
+        {"id": UUID("dddddddd-2222-2222-2222-222222222222")},
+    ]
+    assert (
+        push_notifications.evaluate_and_dispatch_lpg_maintenance_state(
+            conn_end,
+            device=node_b,
+            is_maint=False,
+            occurred_at=t0 + timedelta(minutes=3),
+        )
+        == 1
+    )
+    assert sent_payloads[-1]["kind"] == "lpg_online"
+    assert sent_payloads[-1]["severity"] == "positive"
+    assert "LPG Bank 02" in sent_payloads[-1]["body"]
+
+
+def test_pending_push_retry_backoff_and_post_revocation_guard(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    calls: list[str] = []
+
+    def flaky_send(sub_info, _payload_json, _priv, _claims):
+        calls.append(sub_info["endpoint"])
+        if "transient" in sub_info["endpoint"]:
+            raise WebPushException("Service Unavailable", response=SimpleNamespace(status_code=503))
+
+    monkeypatch.setattr(push_notifications, "_send_web_push", flaky_send)
+
+    read_conn = MagicMock()
+    read_conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": ATTEMPT_1,
+            "subscription_id": SUB_1,
+            "dedup_key": "machine_maintenance:dev1:t1",
+            "payload_json": {"title": "Maintenance | MSU", "body": "Entered maintenance", "severity": "warning", "url": "/branches"},
+            "retry_count": 0,
+            "user_id": USER,
+            "organization_id": ORG,
+            "endpoint": "https://push.example.com/transient/1",
+            "p256dh": "k1",
+            "auth": "a1",
+            "revoked_at": None,
+            "member_active": True,
+            "member_state": "active",
+            "push_email_fallback": False,
+            "full_name": "Ops",
+            "email": "ops@example.com",
+        },
+        {
+            "id": UUID("eeeeeeee-1111-1111-1111-111111111111"),
+            "subscription_id": UUID("ffffffff-1111-1111-1111-111111111111"),
+            "dedup_key": "machine_maintenance:dev1:t1",
+            "payload_json": {"title": "Maintenance | MSU", "body": "Entered maintenance", "severity": "warning", "url": "/branches"},
+            "retry_count": 1,
+            "user_id": TARGET_USER,
+            "organization_id": ORG,
+            "endpoint": "https://push.example.com/revoked/2",
+            "p256dh": "k2",
+            "auth": "a2",
+            "revoked_at": datetime.now(timezone.utc),
+            "member_active": True,
+            "member_state": "active",
+            "push_email_fallback": False,
+            "full_name": "ExStaff",
+            "email": "ex@example.com",
+        },
+    ]
+    write_conn = MagicMock()
+    conns = [read_conn, write_conn, write_conn]
+
+    @contextmanager
+    def db_seq(**_kwargs):
+        yield conns.pop(0)
+
+    monkeypatch.setattr(push_notifications, "_database", db_seq)
+
+    sent = push_notifications.deliver_pending_push_attempts(attempt_ids=[ATTEMPT_1], limit=10)
+    assert sent == 0
+    # Revoked member never triggers _send_web_push
+    assert calls == ["https://push.example.com/transient/1"]
+    executed_sql = "\n".join(c.args[0] for c in write_conn.execute.call_args_list)
+    assert "set status = 'pending'" in executed_sql
+    assert "set status = 'pruned'" in executed_sql
+
+
+def test_email_fallback_for_zero_subscriptions_and_preferences_routes(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    emailed: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "send_transactional_email",
+        lambda **kwargs: emailed.append(kwargs) or {"attempted": True, "channel": "email", "status": "sent", "detail": "ok"},
+    )
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [],  # zero push subscriptions
+        [{"user_id": USER, "full_name": "Owner", "email": "owner@spinsense.test"}],
+    ]
+    conn.execute.return_value.fetchone.side_effect = [
+        {"last_machine_state": "IDLE", "last_fault_code": None, "last_sample_at": datetime(2026, 12, 4, 1, 0, tzinfo=timezone.utc)},
+        {"name": "MSU Shah Alam"},
+        {"id": ATTEMPT_1},  # email_alert_attempts insert
+    ]
+    device = {
+        "id": DEV_M1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "washer-02",
+        "label": "Washer 02",
+    }
+    sent = push_notifications.evaluate_and_dispatch_machine_state(
+        conn,
+        device=device,
+        state_payload={"state": "MAINTENANCE", "fault_code": None},
+        sample_at=datetime(2026, 12, 4, 1, 5, tzinfo=timezone.utc),
+    )
+    assert sent == 0
+    assert len(emailed) == 1
+    assert emailed[0]["to_email"] == "owner@spinsense.test"
+    assert "Machine under maintenance" in emailed[0]["subject"]
+    assert "Washer 02" in emailed[0]["plain_text"]
+
+    # Route tests for /push/preferences and /push/test
+    route_conn = MagicMock()
+    route_conn.execute.return_value.fetchone.side_effect = [
+        {"push_email_fallback": True},  # PATCH /push/preferences
+        {"push_email_fallback": True, "full_name": "Owner", "email": "owner@spinsense.test"},  # POST /push/test pref_row
+    ]
+    route_conn.execute.return_value.fetchall.return_value = [
+        {"id": SUB_1, "endpoint": "https://push.example.com/sub/1", "p256dh": "k", "auth": "a", "user_agent": "Chrome"}
+    ]
+    monkeypatch.setattr(push_notifications, "_database", _mock_db(route_conn))
+    monkeypatch.setattr(push_notifications, "_membership", lambda _c, _u: _member("owner"))
+    monkeypatch.setattr(push_notifications, "_send_web_push", lambda *_a: None)
+    main.app.dependency_overrides[push_notifications._user] = lambda: {"id": str(USER)}
+    try:
+        client = TestClient(main.app)
+        pref_res = client.patch("/push/preferences", json={"email_fallback_enabled": True})
+        assert pref_res.status_code == 200
+        assert pref_res.json() == {"email_fallback_enabled": True}
+
+        test_res = client.post("/push/test")
+        assert test_res.status_code == 200
+        assert test_res.json()["sent"] == 1
+        assert test_res.json()["failed"] == 0
+    finally:
+        main.app.dependency_overrides.clear()

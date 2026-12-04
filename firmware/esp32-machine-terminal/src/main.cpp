@@ -561,12 +561,25 @@ void loop() {
   mqtt.loop();
   if (machine.ready && machine.hasClock()) {
     static bool firstSample = true;
-    if (firstSample) { machine.queueSample(); firstSample = false; }
+    if (firstSample) {
+      firstSample = false;
+      if (machine.data["samples"].as<JsonArray>().size() == 0) {
+        machine.queueSample();
+        if (!machine.ready) {
+          render();
+          return;
+        }
+      }
+    }
     if (machine.tick()) {
       machinePresenceDirty = true;
       // The machine's completed cycle is authoritative even if an older QR status lingers.
       remoteFinishedAt = millis();
       render();
+    }
+    if (!machine.ready) {
+      render();
+      return;
     }
     static uint64_t lastPresence = 0, lastRetry = 0;
     uint64_t now = MachineEngine::uptimeMs();

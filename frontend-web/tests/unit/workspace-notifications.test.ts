@@ -256,6 +256,15 @@ describe("notificationLogic multi-branch transitions and merging", () => {
     expect(mergedMaint.map((m) => m.id)).toEqual(["maintlog:log-1", "maintcmd:cmd-1"]);
     expect(notificationVisuals(completedMaintLog).kindLabel).toBe("Serviced");
     expect(notificationHref(completedMaintLog)).toBe(`/branches/${BRANCH_A}/maintenance`);
+
+    // Returning from maintenance or error to idle triggers machine_online (and LPG exit triggers lpg_online)
+    const backOnlineStep = detectNotificationTransitions(
+      maintStep.nextMap,
+      [makeDevice({ state: "idle" as never, fault_code: null, sample_at: "2026-11-24T00:06:00Z" })],
+      "2026-11-24T00:06:00Z",
+    );
+    expect(backOnlineStep.triggeredEvents.map((e) => e.kind)).toEqual(["machine_online"]);
+    expect(notificationVisuals(backOnlineStep.triggeredEvents[0]).kindLabel).toBe("Back Online");
   });
 });
 
@@ -264,6 +273,7 @@ describe("Push-only service worker & Web Push helpers", () => {
     const swPath = path.resolve(process.cwd(), "public", "sw.js");
     const swSource = fs.readFileSync(swPath, "utf8");
     expect(swSource).toContain('addEventListener("push"');
+    expect(swSource).toContain('addEventListener("pushsubscriptionchange"');
     expect(swSource).toContain('addEventListener("notificationclick"');
     expect(swSource).not.toContain('addEventListener("fetch"');
     expect(swSource).not.toContain("caches.open");

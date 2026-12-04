@@ -193,6 +193,19 @@ class EdgeIngestionWorker:
         """Extracts device_id from local/devices/{source_id}/telemetry or legacy branches/{b}/devices/{source_id}/telemetry."""
         return self.parse_device_topic(topic, "telemetry")
 
+    def _publish_telemetry_ack(self, client: Any, source_id: str, boot_id: Any, sequence: Any) -> None:
+        """Publish telemetry ACKs to both local/devices and legacy branch-scoped topics."""
+        if client is None or not source_id or not boot_id or sequence is None:
+            return
+        ack_payload = json.dumps({"boot_id": boot_id, "sequence": sequence})
+        client.publish(f"local/devices/{source_id}/telemetry-acks", ack_payload, qos=1)
+        if self.branch_id:
+            client.publish(
+                f"branches/{self.branch_id}/devices/{source_id}/telemetry-acks",
+                ack_payload,
+                qos=1,
+            )
+
     @staticmethod
     def parse_to_sql_datetime(val: Any) -> str:
         """Converts incoming timestamps to standard MariaDB DATETIME format."""
@@ -670,11 +683,7 @@ class EdgeIngestionWorker:
                                 except ValueError:
                                     prev_payload = None
                                 if prev_payload == sensor_data:
-                                    client.publish(
-                                        f"branches/{self.branch_id}/devices/{source_id}/telemetry-acks",
-                                        json.dumps({"boot_id": boot_id, "sequence": sequence}),
-                                        qos=1,
-                                    )
+                                    self._publish_telemetry_ack(client, source_id, boot_id, sequence)
                             return
 
                         def _json_dict(raw_val: Any) -> Optional[Dict[str, Any]]:
@@ -809,8 +818,7 @@ class EdgeIngestionWorker:
             conn.commit()
 
             if not is_legacy and approved and boot_id and sequence is not None:
-                client.publish(f"branches/{self.branch_id}/devices/{source_id}/telemetry-acks",
-                               json.dumps({"boot_id": boot_id, "sequence": sequence}), qos=1)
+                self._publish_telemetry_ack(client, source_id, boot_id, sequence)
 
             if persist_history:
                 logger.info("Ingested telemetry (%s) [%s] from %s (record_id=%s)", persist_reason, msg.topic, source_id, record_id)
@@ -832,8 +840,7 @@ class EdgeIngestionWorker:
                                 (self.gateway_id, source_id, boot_id, sequence))
                             existing = cursor.fetchone()
                         if existing and json.loads(existing["data_payload"]) == sensor_data:
-                            client.publish(f"branches/{self.branch_id}/devices/{source_id}/telemetry-acks",
-                                           json.dumps({"boot_id": boot_id, "sequence": sequence}), qos=1)
+                            self._publish_telemetry_ack(client, source_id, boot_id, sequence)
                     except (UnboundLocalError, pymysql.MySQLError, ValueError):
                         logger.exception("Duplicate telemetry acknowledgement check failed")
                 logger.debug("Duplicate committed source sample suppressed on %s", msg.topic)

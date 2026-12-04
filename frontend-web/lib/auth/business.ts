@@ -1799,6 +1799,50 @@ export async function deletePushSubscription(endpoint: string): Promise<Result<{
   return { ok: true, value: result.value };
 }
 
+export interface PushPreferencesResponse {
+  email_fallback_enabled: boolean;
+  email: string | null;
+}
+
+export async function getPushPreferences(): Promise<Result<PushPreferencesResponse>> {
+  const result = await businessRequest<PushPreferencesResponse>("/push/preferences");
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.email_fallback_enabled !== "boolean") {
+    return invalid();
+  }
+  return { ok: true, value: result.value };
+}
+
+export async function updatePushPreferences(
+  emailFallbackEnabled: boolean,
+): Promise<Result<{ email_fallback_enabled: boolean }>> {
+  const result = await businessRequest<{ email_fallback_enabled: boolean }>(
+    "/push/preferences",
+    "PATCH",
+    { email_fallback_enabled: emailFallbackEnabled },
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.email_fallback_enabled !== "boolean") {
+    return invalid();
+  }
+  return { ok: true, value: result.value };
+}
+
+export interface PushTestResponse {
+  total: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  email_fallback_status: string | null;
+}
+
+export async function triggerTestPush(): Promise<Result<PushTestResponse>> {
+  const result = await businessRequest<PushTestResponse>("/push/test", "POST");
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.sent !== "number") return invalid();
+  return { ok: true, value: result.value };
+}
+
 export type IncidentWorkflowState = "open" | "acknowledged" | "resolved";
 export type IncidentEdgeConditionState = "active" | "cleared";
 

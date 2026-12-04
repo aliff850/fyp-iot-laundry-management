@@ -428,19 +428,20 @@ def _upsert_lpg_latest_and_dispatch(
             }
             obs = _project_safety_observation(obs_row, eval_now)
             gas_info = _gas_interpretation_from_observation(obs)
-            evaluate_and_dispatch_lpg_observation(
-                conn,
-                device={
-                    "id": dev["id"],
-                    "organization_id": gw["organization_id"],
-                    "branch_id": gw["branch_id"],
-                    "source_id": dev["source_id"],
-                    "label": dev.get("label") or dev["source_id"],
-                    "status": dev.get("status") or "active",
-                },
-                observation=obs,
-                gas_info=gas_info,
-            )
+            with conn.transaction():
+                evaluate_and_dispatch_lpg_observation(
+                    conn,
+                    device={
+                        "id": dev["id"],
+                        "organization_id": gw["organization_id"],
+                        "branch_id": gw["branch_id"],
+                        "source_id": dev["source_id"],
+                        "label": dev.get("label") or dev["source_id"],
+                        "status": dev.get("status") or "active",
+                    },
+                    observation=obs,
+                    gas_info=gas_info,
+                )
     except Exception as exc:
         logger.warning("LPG Web Push evaluation skipped (%s)", type(exc).__name__)
 
@@ -456,83 +457,87 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
     accepted_ids: List[int] = []
     rejected: List[Dict[str, Any]] = []
 
-    with _database() as conn:
-        conn.execute(
-            "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
-            (gw["id"],),
-        )
+    from push_notifications import deferred_push_delivery, dispatch_post_commit_async
 
-        if batch.heartbeat and not batch.records:
-            return {"accepted_ids": [], "rejected": [], "config_revision": gw["config_revision"]}
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            conn.execute(
+                "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
+                (gw["id"],),
+            )
 
-        # Get active devices for this branch
-        devices = conn.execute(
-            "select id, source_id, source_kind, device_type, label, status from public.devices where gateway_id=%s and status='active'",
-            (gw["id"],),
-        ).fetchall()
-        device_map = {d["source_id"]: d for d in devices}
-        latest_lpg_by_device: Dict[Any, tuple[datetime, str, Dict[str, Any], EdgeTelemetryRecord]] = {}
+            if batch.heartbeat and not batch.records:
+                return {"accepted_ids": [], "rejected": [], "config_revision": gw["config_revision"]}
 
-        for record in batch.records:
-            src_id = record.source_id or record.device_id
-            if not src_id or src_id not in device_map:
-                rejected.append({
-                    "record_id": str(record.record_id),
-                    "edge_id": record.edge_id,
-                    "reason": f"Unregistered or unapproved source identity '{src_id}'",
-                    "retryable": False,
-                })
-                continue
+            # Get active and maintenance devices for this branch
+            devices = conn.execute(
+                "select id, source_id, source_kind, device_type, label, status from public.devices where gateway_id=%s and status in ('active', 'maintenance')",
+                (gw["id"],),
+            ).fetchall()
+            device_map = {d["source_id"]: d for d in devices}
+            latest_lpg_by_device: Dict[Any, tuple[datetime, str, Dict[str, Any], EdgeTelemetryRecord]] = {}
 
-            dev = device_map[src_id]
-
-            inserted = conn.execute(
-                """insert into public.telemetry_observations
-                   (organization_id, branch_id, gateway_id, record_id, device_id, source_id,
-                    source_kind, boot_id, sequence, gateway_receipt_at, source_recorded_at,
-                    payload, quality)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   on conflict (gateway_id, record_id) do nothing returning id""",
-                (
-                    gw["organization_id"],
-                    gw["branch_id"],
-                    gw["id"],
-                    record.record_id,
-                    dev["id"],
-                    src_id,
-                    dev["source_kind"],
-                    record.boot_id,
-                    record.sequence,
-                    record.gateway_receipt_at,
-                    record.source_recorded_at,
-                    Jsonb(record.payload),
-                    Jsonb(record.quality),
-                ),
-            ).fetchone()
-            if not inserted:
-                existing = conn.execute(
-                    """select source_id, payload from public.telemetry_observations
-                       where gateway_id=%s and record_id=%s""",
-                    (gw["id"], record.record_id),
-                ).fetchone()
-                if not existing or existing["source_id"] != src_id or existing["payload"] != record.payload:
-                    rejected.append({"record_id": str(record.record_id), "edge_id": record.edge_id,
-                                     "reason": "Conflicting record identity", "retryable": False})
+            for record in batch.records:
+                src_id = record.source_id or record.device_id
+                if not src_id or src_id not in device_map:
+                    rejected.append({
+                        "record_id": str(record.record_id),
+                        "edge_id": record.edge_id,
+                        "reason": f"Unregistered or unapproved source identity '{src_id}'",
+                        "retryable": False,
+                    })
                     continue
-            accepted_ids.append(record.edge_id)
-            if dev.get("device_type") == "lpg_edge_node":
-                effective_ts = _effective_observation_time(
-                    record.source_recorded_at,
-                    record.gateway_receipt_at,
-                    record.quality,
-                )
-                rec_key = str(record.record_id)
-                prev_best = latest_lpg_by_device.get(dev["id"])
-                if prev_best is None or (effective_ts, rec_key) >= (prev_best[0], prev_best[1]):
-                    latest_lpg_by_device[dev["id"]] = (effective_ts, rec_key, dev, record)
 
-        _upsert_lpg_latest_and_dispatch(conn, gw, latest_lpg_by_device)
+                dev = device_map[src_id]
 
+                inserted = conn.execute(
+                    """insert into public.telemetry_observations
+                       (organization_id, branch_id, gateway_id, record_id, device_id, source_id,
+                        source_kind, boot_id, sequence, gateway_receipt_at, source_recorded_at,
+                        payload, quality)
+                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       on conflict (gateway_id, record_id) do nothing returning id""",
+                    (
+                        gw["organization_id"],
+                        gw["branch_id"],
+                        gw["id"],
+                        record.record_id,
+                        dev["id"],
+                        src_id,
+                        dev["source_kind"],
+                        record.boot_id,
+                        record.sequence,
+                        record.gateway_receipt_at,
+                        record.source_recorded_at,
+                        Jsonb(record.payload),
+                        Jsonb(record.quality),
+                    ),
+                ).fetchone()
+                if not inserted:
+                    existing = conn.execute(
+                        """select source_id, payload from public.telemetry_observations
+                           where gateway_id=%s and record_id=%s""",
+                        (gw["id"], record.record_id),
+                    ).fetchone()
+                    if not existing or existing["source_id"] != src_id or existing["payload"] != record.payload:
+                        rejected.append({"record_id": str(record.record_id), "edge_id": record.edge_id,
+                                         "reason": "Conflicting record identity", "retryable": False})
+                        continue
+                accepted_ids.append(record.edge_id)
+                if dev.get("device_type") == "lpg_edge_node":
+                    effective_ts = _effective_observation_time(
+                        record.source_recorded_at,
+                        record.gateway_receipt_at,
+                        record.quality,
+                    )
+                    rec_key = str(record.record_id)
+                    prev_best = latest_lpg_by_device.get(dev["id"])
+                    if prev_best is None or (effective_ts, rec_key) >= (prev_best[0], prev_best[1]):
+                        latest_lpg_by_device[dev["id"]] = (effective_ts, rec_key, dev, record)
+
+            _upsert_lpg_latest_and_dispatch(conn, gw, latest_lpg_by_device)
+
+    dispatch_post_commit_async(push_plan)
     return {
         "accepted_ids": accepted_ids,
         "rejected": rejected,
@@ -552,45 +557,49 @@ def sync_lpg_presence_batch(batch: EdgeLpgPresenceBatch, gw=Depends(_gateway)):
     accepted_source_ids: List[str] = []
     rejected: List[Dict[str, Any]] = []
 
-    with _database() as conn:
-        conn.execute(
-            "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
-            (gw["id"],),
-        )
-        if not batch.nodes:
-            return {
-                "accepted_source_ids": [],
-                "rejected": [],
-                "config_revision": gw["config_revision"],
-            }
+    from push_notifications import deferred_push_delivery, dispatch_post_commit_async
 
-        devices = conn.execute(
-            """select id, source_id, source_kind, device_type, label, status
-               from public.devices
-               where gateway_id=%s and device_type='lpg_edge_node' and status in ('active', 'maintenance')""",
-            (gw["id"],),
-        ).fetchall()
-        device_map = {d["source_id"]: d for d in devices}
-        latest_lpg_by_device: Dict[Any, tuple[datetime, str, Dict[str, Any], Any]] = {}
-
-        for node in batch.nodes:
-            dev = device_map.get(node.source_id)
-            if not dev:
-                rejected.append({"source_id": node.source_id, "reason": "Unregistered or inactive LPG device"})
-                continue
-            effective_ts = _effective_observation_time(
-                node.source_recorded_at,
-                node.gateway_receipt_at,
-                node.quality,
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            conn.execute(
+                "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
+                (gw["id"],),
             )
-            rec_key = str(node.record_id)
-            prev_best = latest_lpg_by_device.get(dev["id"])
-            if prev_best is None or (effective_ts, rec_key) >= (prev_best[0], prev_best[1]):
-                latest_lpg_by_device[dev["id"]] = (effective_ts, rec_key, dev, node)
-            accepted_source_ids.append(node.source_id)
+            if not batch.nodes:
+                return {
+                    "accepted_source_ids": [],
+                    "rejected": [],
+                    "config_revision": gw["config_revision"],
+                }
 
-        _upsert_lpg_latest_and_dispatch(conn, gw, latest_lpg_by_device)
+            devices = conn.execute(
+                """select id, source_id, source_kind, device_type, label, status
+                   from public.devices
+                   where gateway_id=%s and device_type='lpg_edge_node' and status in ('active', 'maintenance')""",
+                (gw["id"],),
+            ).fetchall()
+            device_map = {d["source_id"]: d for d in devices}
+            latest_lpg_by_device: Dict[Any, tuple[datetime, str, Dict[str, Any], Any]] = {}
 
+            for node in batch.nodes:
+                dev = device_map.get(node.source_id)
+                if not dev:
+                    rejected.append({"source_id": node.source_id, "reason": "Unregistered or inactive LPG device"})
+                    continue
+                effective_ts = _effective_observation_time(
+                    node.source_recorded_at,
+                    node.gateway_receipt_at,
+                    node.quality,
+                )
+                rec_key = str(node.record_id)
+                prev_best = latest_lpg_by_device.get(dev["id"])
+                if prev_best is None or (effective_ts, rec_key) >= (prev_best[0], prev_best[1]):
+                    latest_lpg_by_device[dev["id"]] = (effective_ts, rec_key, dev, node)
+                accepted_source_ids.append(node.source_id)
+
+            _upsert_lpg_latest_and_dispatch(conn, gw, latest_lpg_by_device)
+
+    dispatch_post_commit_async(push_plan)
     return {
         "accepted_source_ids": accepted_source_ids,
         "rejected": rejected,

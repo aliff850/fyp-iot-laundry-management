@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import logging
 import os
 import re
 from typing import Any, Literal
@@ -25,6 +26,7 @@ from storage_images import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 MACHINE_IMAGES_BUCKET = "branch-images"
 MAX_MACHINE_IMAGE_BYTES = 2 * 1024 * 1024
@@ -220,32 +222,39 @@ def upload_machine_state(body: EdgeMachineState, gateway=Depends(_gateway)):
     state = body.state.get("state")
     if state not in {"idle", "running", "paused", "error", "maintenance"} or body.state.get("simulation") is not True:
         raise HTTPException(422, "Invalid simulated machine state")
-    with _database() as conn:
-        device = _active_device(conn, gateway["id"], body.source_id)
-        if not device:
-            raise HTTPException(404, "Approved machine not found")
-        conn.execute("""insert into public.machine_latest
-            (device_id,gateway_id,branch_id,organization_id,boot_id,sequence,state_payload,gateway_seen_at)
-            values (%s,%s,%s,%s,%s,%s,%s,%s)
-            on conflict (device_id) do update set
-              boot_id=excluded.boot_id, sequence=excluded.sequence,
-              state_payload=excluded.state_payload,
-              gateway_seen_at=excluded.gateway_seen_at, cloud_seen_at=now()
-            where (machine_latest.boot_id=excluded.boot_id and machine_latest.sequence<excluded.sequence)
-               or (machine_latest.boot_id<>excluded.boot_id and machine_latest.gateway_seen_at<excluded.gateway_seen_at)""",
-            (device["id"], device["gateway_id"], device["branch_id"], device["organization_id"],
-             body.boot_id, body.sequence, Jsonb(body.state), seen))
-        try:
-            from push_notifications import evaluate_and_dispatch_machine_state
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_machine_state,
+    )
 
-            evaluate_and_dispatch_machine_state(
-                conn,
-                device=device,
-                state_payload=body.state,
-                sample_at=seen,
-            )
-        except Exception:
-            pass
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            device = _active_device(conn, gateway["id"], body.source_id)
+            if not device:
+                raise HTTPException(404, "Approved machine not found")
+            conn.execute("""insert into public.machine_latest
+                (device_id,gateway_id,branch_id,organization_id,boot_id,sequence,state_payload,gateway_seen_at)
+                values (%s,%s,%s,%s,%s,%s,%s,%s)
+                on conflict (device_id) do update set
+                  boot_id=excluded.boot_id, sequence=excluded.sequence,
+                  state_payload=excluded.state_payload,
+                  gateway_seen_at=excluded.gateway_seen_at, cloud_seen_at=now()
+                where (machine_latest.boot_id=excluded.boot_id and machine_latest.sequence<excluded.sequence)
+                   or (machine_latest.boot_id<>excluded.boot_id and machine_latest.gateway_seen_at<excluded.gateway_seen_at)""",
+                (device["id"], device["gateway_id"], device["branch_id"], device["organization_id"],
+                 body.boot_id, body.sequence, Jsonb(body.state), seen))
+            try:
+                with conn.transaction():
+                    evaluate_and_dispatch_machine_state(
+                        conn,
+                        device=device,
+                        state_payload=body.state,
+                        sample_at=seen,
+                    )
+            except Exception as exc:
+                logger.warning("Machine Web Push evaluation skipped (%s)", type(exc).__name__)
+    dispatch_post_commit_async(push_plan)
     return {"accepted": True}
 
 
@@ -276,20 +285,57 @@ def poll_machine_commands(gateway=Depends(_gateway)):
 def report_machine_result(body: EdgeCommandResult, gateway=Depends(_gateway)):
     if gateway["status"] != "active":
         raise HTTPException(403, "Gateway is not active")
-    with _database() as conn:
-        row = conn.execute("""select status, action, device_id from public.machine_commands
-            where id=%s and gateway_id=%s for update""", (body.command_id, gateway["id"])).fetchone()
-        if not row:
-            raise HTTPException(404, "Command not found for gateway")
-        if row["status"] in {"queued", "dispatched", "unknown"}:
-            conn.execute("""update public.machine_commands set status=%s,reason=%s,result_at=now()
-                where id=%s""", (body.status, body.reason, body.command_id))
-        elif row["status"] != body.status:
-            raise HTTPException(409, "Conflicting command result")
-        if row.get("action") == "clear_fault" and body.status == "succeeded" and row.get("device_id"):
-            from incidents import auto_resolve_machine_incident_from_log
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_machine_maintenance_command,
+    )
 
-            auto_resolve_machine_incident_from_log(conn, device_id=row["device_id"])
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            row = conn.execute(
+                """select mc.status, mc.action, mc.device_id,
+                          d.organization_id, d.branch_id, d.source_id, d.label
+                   from public.machine_commands mc
+                   left join public.devices d on d.id = mc.device_id
+                   where mc.id=%s and mc.gateway_id=%s
+                   for update of mc""",
+                (body.command_id, gateway["id"]),
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "Command not found for gateway")
+            if row["status"] in {"queued", "dispatched", "unknown"}:
+                conn.execute("""update public.machine_commands set status=%s,reason=%s,result_at=now()
+                    where id=%s""", (body.status, body.reason, body.command_id))
+            elif row["status"] != body.status:
+                raise HTTPException(409, "Conflicting command result")
+            if row.get("action") == "clear_fault" and body.status == "succeeded" and row.get("device_id"):
+                from incidents import auto_resolve_machine_incident_from_log
+
+                auto_resolve_machine_incident_from_log(conn, device_id=row["device_id"])
+            if (
+                row.get("action") == "start_maintenance"
+                and body.status == "succeeded"
+                and row.get("device_id")
+                and row.get("organization_id")
+                and row.get("branch_id")
+            ):
+                try:
+                    with conn.transaction():
+                        evaluate_and_dispatch_machine_maintenance_command(
+                            conn,
+                            device={
+                                "id": row["device_id"],
+                                "organization_id": row["organization_id"],
+                                "branch_id": row["branch_id"],
+                                "source_id": row.get("source_id") or "",
+                                "label": row.get("label") or row.get("source_id") or "Machine",
+                            },
+                            occurred_at=datetime.now(timezone.utc),
+                        )
+                except Exception as exc:
+                    logger.warning("Machine maintenance command push skipped (%s)", type(exc).__name__)
+    dispatch_post_commit_async(push_plan)
     return {"accepted": True}
 
 

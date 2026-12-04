@@ -3,9 +3,14 @@
 import {
   deletePushSubscription,
   getNotifications,
+  getPushPreferences,
   getPushPublicKey,
   savePushSubscription,
+  triggerTestPush,
+  updatePushPreferences,
+  type PushPreferencesResponse,
   type PushSubscriptionSavePayload,
+  type PushTestResponse,
   type WorkspaceNotificationsPayload,
 } from "@/lib/auth/business";
 
@@ -102,4 +107,42 @@ export async function unregisterPushSubscription(
     return { ok: false, status: result.status, message: result.message };
   }
   return { ok: true };
+}
+
+export type FetchPushPreferencesResult =
+  | { ok: true; data: PushPreferencesResponse }
+  | { ok: false; status: number; message: string };
+
+export async function fetchPushPreferences(): Promise<FetchPushPreferencesResult> {
+  const result = await getPushPreferences();
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
+}
+
+export type UpdatePushPreferencesResult =
+  | { ok: true; emailFallbackEnabled: boolean }
+  | { ok: false; status: number; message: string };
+
+export async function updateEmailAlertFallback(
+  enabled: boolean,
+): Promise<UpdatePushPreferencesResult> {
+  const result = await updatePushPreferences(Boolean(enabled));
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, emailFallbackEnabled: result.value.email_fallback_enabled };
+}
+
+export type SendTestPushResult =
+  | { ok: true; data: PushTestResponse }
+  | { ok: false; status: number; message: string };
+
+export async function sendTestPushAlert(): Promise<SendTestPushResult> {
+  const result = await triggerTestPush();
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
 }

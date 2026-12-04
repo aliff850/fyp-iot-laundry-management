@@ -44,8 +44,8 @@ self.addEventListener("push", (event) => {
 
   const options = {
     body,
-    icon: "/branding/icon-192x192.png",
-    badge: "/branding/icon-192x192.png",
+    icon: "/branding/icon-192x192.png?v=2",
+    badge: "/branding/notification-badge.png?v=2",
     tag,
     renotify: true,
     vibrate: [200, 100, 200],
@@ -93,5 +93,23 @@ self.addEventListener("notificationclick", (event) => {
       }
       return undefined;
     }),
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const oldOpts =
+    event.oldSubscription && event.oldSubscription.options
+      ? event.oldSubscription.options
+      : null;
+  if (!oldOpts || !oldOpts.applicationServerKey) {
+    return;
+  }
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: oldOpts.applicationServerKey,
+      })
+      .catch(() => undefined),
   );
 });
