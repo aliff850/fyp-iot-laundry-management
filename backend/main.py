@@ -1,3 +1,4 @@
+import inspect
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -33,12 +34,22 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="MSU SpinSense - Smart Laundry Operator API",
-    description="IoT Laundry Management & Fleet Control API per PRD Specifications",
-    version="1.1.0",
-    lifespan=_lifespan,
-)
+_FASTAPI_KWARGS: Dict[str, Any] = {
+    "title": "MSU SpinSense - Smart Laundry Operator API",
+    "description": "IoT Laundry Management & Fleet Control API per PRD Specifications",
+    "version": "1.1.0",
+    "lifespan": _lifespan,
+}
+if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+    _FASTAPI_KWARGS["telemetry"] = {
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "operation_spans": False,
+        "auto_configure": False,
+    }
+
+app = FastAPI(**_FASTAPI_KWARGS)
 
 # Only explicitly configured operator origins may use cross-origin API requests.
 app.add_middleware(
