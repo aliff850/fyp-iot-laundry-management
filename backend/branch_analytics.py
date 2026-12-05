@@ -128,6 +128,7 @@ def _aggregate_incident_metrics(
     resolved_count = 0
     warning_count = 0
     critical_count = 0
+    unresolved_critical_count = 0
     machine_count = 0
     lpg_count = 0
     ack_durations_min: list[float] = []
@@ -163,6 +164,8 @@ def _aggregate_incident_metrics(
         if severity == "critical":
             critical_count += 1
             bucket_stats[bucket_key]["critical"] += 1
+            if workflow_state in ("open", "acknowledged"):
+                unresolved_critical_count += 1
         elif severity == "warning":
             warning_count += 1
             bucket_stats[bucket_key]["warning"] += 1
@@ -192,6 +195,7 @@ def _aggregate_incident_metrics(
         "resolved_count": resolved_count,
         "warning_count": warning_count,
         "critical_count": critical_count,
+        "unresolved_critical_count": unresolved_critical_count,
         "machine_count": machine_count,
         "lpg_count": lpg_count,
         "avg_acknowledge_minutes": round(sum(ack_durations_min) / len(ack_durations_min), 1)

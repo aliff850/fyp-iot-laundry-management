@@ -335,6 +335,7 @@ def test_incident_metrics_aggregation_deduplicates_and_computes_mtta_mttr():
     assert metrics["acknowledged_count"] == 1
     assert metrics["resolved_count"] == 1
     assert metrics["critical_count"] == 1
+    assert metrics["unresolved_critical_count"] == 0
     assert metrics["warning_count"] == 2
     assert metrics["machine_count"] == 2
     assert metrics["lpg_count"] == 1

@@ -127,6 +127,13 @@ def compute_health_score(analytics: dict[str, Any]) -> dict[str, Any]:
     unresolved_incidents = int(incidents.get("open_count") or 0) + int(
         incidents.get("acknowledged_count") or 0
     )
+    raw_unresolved_critical = incidents.get("unresolved_critical_count")
+    unresolved_critical_incidents = (
+        int(raw_unresolved_critical)
+        if raw_unresolved_critical is not None
+        else min(critical_incidents, unresolved_incidents)
+    )
+    resolved_critical_incidents = max(0, critical_incidents - unresolved_critical_incidents)
 
     complaints = analytics.get("complaints") or {}
     total_complaints = int(complaints.get("total") or 0)
@@ -193,14 +200,18 @@ def compute_health_score(analytics: dict[str, Any]) -> dict[str, Any]:
     ops_base = float(max(completed_cycles, outcomes_total, 10))
     incident_rate_per_100 = (total_incidents / ops_base) * 100.0
     incident_penalty = (
-        1.6 * incident_rate_per_100
-        + 6.0 * critical_incidents
-        + 3.5 * unresolved_incidents
+        0.35 * min(incident_rate_per_100, 60.0)
+        + 5.0 * unresolved_incidents
+        + 4.0 * unresolved_critical_incidents
+        + 0.4 * resolved_critical_incidents
     )
     incident_score = round(_clamp(40.0 - incident_penalty, 0.0, 40.0), 1)
 
     complaint_rate_per_100 = (total_complaints / ops_base) * 100.0
-    complaint_penalty = 1.8 * complaint_rate_per_100 + 3.0 * active_complaints
+    complaint_penalty = (
+        0.35 * min(complaint_rate_per_100, 50.0)
+        + 4.0 * active_complaints
+    )
     complaint_score = round(_clamp(30.0 - complaint_penalty, 0.0, 30.0), 1)
 
     if outcomes_total > 0 and completion_rate_pct is not None:

@@ -403,4 +403,48 @@ describe("Branch analytics executive report generation", () => {
     );
     expect(closedHtml).toBe("");
   });
+
+  it("renders single-branch report with Machine Performance and empty-branch Insufficient Data", () => {
+    const singleHtml = renderToStaticMarkup(
+      React.createElement(BranchReportModal, {
+        open: true,
+        onClose: () => {},
+        organizationName: "MSU Laundry",
+        branches: [{ id: BRANCH_A, name: "Subang Jaya Test Branch" }],
+        initialBranchId: BRANCH_A,
+        initialPeriod: "month",
+        initialReport: sampleReportPayload(BRANCH_A),
+      })
+    );
+    expect(singleHtml).toContain("Subang Jaya Test Branch");
+    expect(singleHtml).toContain("Machine Performance");
+    expect(singleHtml).not.toContain("Branch Activity Comparison");
+    expect(singleHtml).toContain("36/40");
+
+    const emptyReport = sampleReportPayload(BRANCH_A);
+    emptyReport.scope_label = "MSU Shah Alam Laundry";
+    emptyReport.health = sampleHealth({
+      score: null,
+      tier: "insufficient_data",
+      label: "Insufficient Data",
+      data_sufficiency: "insufficient_data",
+      factors: sampleHealth().factors.map((f) => ({ ...f, score: null })),
+    });
+    emptyReport.analytics.machines = [];
+    emptyReport.analytics.summary.completed_cycles = 0;
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(BranchReportModal, {
+        open: true,
+        onClose: () => {},
+        organizationName: "MSU Laundry",
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam Laundry" }],
+        initialBranchId: BRANCH_A,
+        initialPeriod: "week",
+        initialReport: emptyReport,
+      })
+    );
+    expect(emptyHtml).toContain("MSU Shah Alam Laundry");
+    expect(emptyHtml).toContain("Insufficient Data");
+    expect(emptyHtml).toContain("No approved machines in this branch.");
+  });
 });

@@ -1508,6 +1508,7 @@ export interface OverviewIncidentMetrics {
   resolved_count: number;
   warning_count: number;
   critical_count: number;
+  unresolved_critical_count?: number;
   machine_count: number;
   lpg_count: number;
   avg_acknowledge_minutes: number | null;

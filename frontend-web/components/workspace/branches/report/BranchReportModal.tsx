@@ -112,6 +112,8 @@ function BranchReportModalContent({
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const requestSeqRef = useRef(0);
+  const onCloseRef = useRef(onClose);
+  const reportScopeRef = useRef<string | null>(initialReport?.scope ?? null);
   const { notify } = useActionToast();
 
   const [scope, setScope] = useState<string>(() => initialBranchId || "all");
@@ -129,6 +131,14 @@ function BranchReportModalContent({
   );
   const [loading, setLoading] = useState<boolean>(() => initialReport === null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    reportScopeRef.current = report?.scope ?? null;
+  }, [report?.scope]);
 
   const loadReport = useCallback(
     async (
@@ -173,6 +183,9 @@ function BranchReportModalContent({
           });
         }
       } else {
+        if (reportScopeRef.current !== nextScope) {
+          setReport(null);
+        }
         setErrorMessage(res.message);
         notify({
           id: "report-generation-error",
@@ -191,11 +204,16 @@ function BranchReportModalContent({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
+  useEffect(() => {
     let cancelled = false;
     if (!initialReport) {
       const targetScope = initialBranchId || "all";
@@ -223,9 +241,8 @@ function BranchReportModalContent({
 
     return () => {
       cancelled = true;
-      window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [initialBranchId, initialPeriod, initialReport, notify, onClose]);
+  }, [initialBranchId, initialPeriod, initialReport, notify]);
 
   const viewingAllBranches = (report?.scope ?? scope) === "all";
   const availableModules = getVisibleModuleDefinitions(viewingAllBranches);
@@ -546,9 +563,30 @@ function BranchReportModalContent({
           {errorMessage && (
             <div
               role="alert"
-              className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm text-warning"
             >
-              {errorMessage}
+              <span>{errorMessage}</span>
+              <Button
+                variant="warning-subtle"
+                size="sm"
+                disabled={loading}
+                onClick={() => void loadReport(scope, period, useLlm, true)}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {loading && report && (
+            <div
+              role="status"
+              className="report-no-print rounded-lg border border-rule bg-raised/60 px-3.5 py-2 text-xs font-medium text-muted"
+            >
+              Loading report for{" "}
+              {scope === "all"
+                ? "All Branches"
+                : branches.find((b) => b.id === scope)?.name ?? "selected branch"}
+              ...
             </div>
           )}
 

@@ -28,6 +28,7 @@ def _sample_analytics(
     total_incidents: int = 0,
     critical_incidents: int = 0,
     unresolved_incidents: int = 0,
+    unresolved_critical_incidents: int | None = None,
     total_complaints: int = 0,
     active_complaints: int = 0,
     active_days: int = 6,
@@ -136,6 +137,11 @@ def _sample_analytics(
             "resolved_count": max(0, total_incidents - unresolved_incidents),
             "warning_count": max(0, total_incidents - critical_incidents),
             "critical_count": critical_incidents,
+            "unresolved_critical_count": (
+                unresolved_critical_incidents
+                if unresolved_critical_incidents is not None
+                else min(critical_incidents, unresolved_incidents)
+            ),
             "machine_count": total_incidents,
             "lpg_count": 0,
             "avg_acknowledge_minutes": 4.0 if total_incidents else None,
@@ -193,17 +199,58 @@ def test_health_score_tiers_and_insufficient_data_guard():
             completed_cycles=20,
             completion_rate_pct=85.0,
             faulted=2,
-            total_incidents=4,
-            critical_incidents=2,
-            unresolved_incidents=2,
-            total_complaints=5,
-            active_complaints=3,
+            total_incidents=6,
+            critical_incidents=4,
+            unresolved_incidents=4,
+            unresolved_critical_incidents=4,
+            total_complaints=6,
+            active_complaints=5,
             active_days=5,
         )
     )
     assert degraded["score"] is not None
     assert degraded["score"] < 40
     assert degraded["tier"] == "critical"
+
+    # Realistic branch with mostly-resolved historical incidents stays measurable (> 0/40)
+    with_open_critical = branch_reports.compute_health_score(
+        _sample_analytics(
+            scope=str(BRANCH_A),
+            completed_cycles=52,
+            completion_rate_pct=96.3,
+            faulted=1,
+            total_incidents=15,
+            critical_incidents=12,
+            unresolved_incidents=1,
+            unresolved_critical_incidents=1,
+            total_complaints=3,
+            active_complaints=0,
+            active_days=10,
+            total_days=30,
+        )
+    )
+    by_key = {f["key"]: f["score"] for f in with_open_critical["factors"]}
+    assert by_key["incident_reliability"] == 16.7
+    assert by_key["customer_experience"] == 28.0
+
+    all_resolved = branch_reports.compute_health_score(
+        _sample_analytics(
+            scope=str(BRANCH_A),
+            completed_cycles=52,
+            completion_rate_pct=96.3,
+            faulted=1,
+            total_incidents=15,
+            critical_incidents=12,
+            unresolved_incidents=0,
+            unresolved_critical_incidents=0,
+            total_complaints=3,
+            active_complaints=0,
+            active_days=10,
+            total_days=30,
+        )
+    )
+    resolved_by_key = {f["key"]: f["score"] for f in all_resolved["factors"]}
+    assert resolved_by_key["incident_reliability"] == 25.3
 
 
 def test_synthesize_report_narrative_falls_back_cleanly_when_unconfigured(monkeypatch):

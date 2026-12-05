@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState, useTransition } from "react";
+import React, { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import type { ChartConfiguration } from "chart.js/auto";
 import { FileBarChart2 } from "lucide-react";
 import {
@@ -695,6 +695,7 @@ export function PerformanceChart({
   const [analytics, setAnalytics] = useState<BranchOverviewAnalytics | null>(initialAnalytics);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [reportOpen, setReportOpen] = useState(false);
+  const handleCloseReport = useCallback(() => setReportOpen(false), []);
   const [isPending, startTransition] = useTransition();
   const requestSeqRef = useRef(0);
 
@@ -1315,7 +1316,7 @@ export function PerformanceChart({
       {showReportGenerator && (
         <BranchReportModal
           open={reportOpen}
-          onClose={() => setReportOpen(false)}
+          onClose={handleCloseReport}
           organizationName={organizationName}
           branches={branches ?? []}
           initialBranchId={selectedBranchId}
