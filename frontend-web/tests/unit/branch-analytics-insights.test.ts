@@ -176,6 +176,8 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Branch Activity Comparison");
     expect(html).toContain("Branch Reliability");
     expect(html).toContain("Program mix");
+    expect(html).toContain("sm:w-auto");
+    expect(html).not.toContain("Machine / ");
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
@@ -229,6 +231,7 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Running minutes");
     expect(html).toContain("Number of breakdowns");
     expect(html).toContain("Breakdowns");
+    expect(html).toContain("tabular-nums");
     expect(html).toContain(">3<");
     expect(html).not.toContain("Estimated revenue");
   });

@@ -3,11 +3,14 @@
 import { revalidatePath } from "next/cache";
 import {
   businessRequest,
+  generateBranchReport,
   geocodeBranchAddress,
   getBranchOverviewAnalytics,
   getOrganizationAnalytics,
+  type BranchReportPayload,
   type GeocodeResult,
   type OverviewAnalyticsPeriod,
+  type ReportPeriod,
 } from "@/lib/auth/business";
 import type { FetchOverviewAnalyticsResult } from "@/app/branches/[branchId]/overview/actions";
 
@@ -71,6 +74,32 @@ export async function fetchBranchesAnalytics(
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
   const result = await getBranchOverviewAnalytics(selectionId, period);
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
+}
+
+export type GenerateBranchesReportResult =
+  | { ok: true; data: BranchReportPayload }
+  | { ok: false; status: number; message: string };
+
+export async function generateBranchesReportAction(
+  selectionId: string,
+  period: ReportPeriod
+): Promise<GenerateBranchesReportResult> {
+  if (period !== "week" && period !== "month" && period !== "all") {
+    return {
+      ok: false,
+      status: 400,
+      message: "Report timeframe must be 7 days, 30 days, or All-Time.",
+    };
+  }
+  const normalizedScope = (selectionId || "").trim() || "all";
+  if (normalizedScope !== "all" && !/^[0-9a-fA-F-]{36}$/.test(normalizedScope)) {
+    return { ok: false, status: 400, message: "Invalid branch identifier." };
+  }
+  const result = await generateBranchReport(normalizedScope, period);
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

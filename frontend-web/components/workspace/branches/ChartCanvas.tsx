@@ -77,9 +77,13 @@ export function buildTheme(): ResolvedTheme {
 export function ChartCanvas({
   ariaLabel,
   buildConfig,
+  themeOverride,
+  className = "",
 }: {
   ariaLabel: string;
   buildConfig: (theme: ResolvedTheme) => ChartConfiguration;
+  themeOverride?: Partial<ResolvedTheme>;
+  className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -91,18 +95,56 @@ export function ChartCanvas({
       chartRef.current.destroy();
       chartRef.current = null;
     }
-    const theme = buildTheme();
+    const baseTheme = buildTheme();
+    const theme = themeOverride ? { ...baseTheme, ...themeOverride } : baseTheme;
     const config = buildConfig(theme);
-    const chart = new Chart(canvas, config);
+    const mergedConfig: ChartConfiguration = {
+      ...config,
+      options: {
+        ...config.options,
+        animation: theme.reducedMotion ? false : config.options?.animation,
+        plugins: {
+          ...config.options?.plugins,
+          tooltip: {
+            backgroundColor: theme.surface,
+            borderColor: theme.line,
+            borderWidth: 1,
+            titleColor: theme.ink,
+            bodyColor: theme.muted,
+            padding: 10,
+            cornerRadius: 8,
+            ...config.options?.plugins?.tooltip,
+          },
+        },
+      },
+    };
+    const chart = new Chart(canvas, mergedConfig);
     chartRef.current = chart;
 
+    const handlePrintResize = () => {
+      if (chartRef.current === chart) {
+        chart.resize();
+      }
+    };
+    window.addEventListener("beforeprint", handlePrintResize);
+    window.addEventListener("afterprint", handlePrintResize);
+
     return () => {
+      window.removeEventListener("beforeprint", handlePrintResize);
+      window.removeEventListener("afterprint", handlePrintResize);
       chart.destroy();
       if (chartRef.current === chart) {
         chartRef.current = null;
       }
     };
-  }, [buildConfig]);
+  }, [buildConfig, themeOverride]);
 
-  return <canvas ref={canvasRef} role="img" aria-label={ariaLabel} className="size-full" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label={ariaLabel}
+      className={`block size-full ${className}`.trim()}
+    />
+  );
 }

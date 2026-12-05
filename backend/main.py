@@ -15,6 +15,7 @@ from edge import router as edge_router
 from machine_operations import router as machine_operations_router
 from lpg_operations import router as lpg_operations_router
 from branch_analytics import router as branch_analytics_router
+from branch_reports import router as branch_reports_router
 from branch_records import router as branch_records_router
 from notifications import router as notifications_router
 from push_notifications import router as push_notifications_router
@@ -66,6 +67,7 @@ app.include_router(edge_router)
 app.include_router(machine_operations_router)
 app.include_router(lpg_operations_router)
 app.include_router(branch_analytics_router)
+app.include_router(branch_reports_router)
 app.include_router(branch_records_router)
 app.include_router(notifications_router)
 app.include_router(push_notifications_router)
@@ -79,7 +81,7 @@ app.include_router(geocoding_router)
 async def retire_unsecured_prototype(request, call_next):
     path = request.url.path
     allowed = (
-        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode"}
+        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode"}
         or path.startswith("/push/")
         or path.startswith("/public/branches/")
         or path.startswith("/join-requests/")

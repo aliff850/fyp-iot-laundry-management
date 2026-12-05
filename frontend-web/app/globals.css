@@ -50,3 +50,52 @@ textarea,
 button {
   font-family: var(--font-sans);
 }
+
+@page {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  body.report-modal-open * {
+    visibility: hidden !important;
+  }
+
+  body.report-modal-open .report-no-print {
+    display: none !important;
+  }
+
+  body.report-modal-open dialog.report-dialog,
+  body.report-modal-open .report-dialog-scroll {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  body.report-modal-open .report-a4-sheet,
+  body.report-modal-open .report-a4-sheet * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.report-modal-open .report-a4-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+
+  body.report-modal-open .report-card-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

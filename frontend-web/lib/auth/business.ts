@@ -1592,6 +1592,80 @@ export async function getBranchOverviewAnalytics(
   return { ok: true, value: result.value };
 }
 
+export type ReportPeriod = "week" | "month" | "all";
+export type BranchHealthTier =
+  | "healthy"
+  | "fair"
+  | "needs_attention"
+  | "critical"
+  | "insufficient_data";
+
+export interface BranchHealthFactor {
+  key: string;
+  label: string;
+  score: number | null;
+  max_score: number;
+  detail: string;
+}
+
+export interface BranchHealthScore {
+  score: number | null;
+  tier: BranchHealthTier;
+  label: string;
+  data_sufficiency: "sufficient" | "insufficient_data";
+  formula_summary: string;
+  factors: BranchHealthFactor[];
+}
+
+export interface ReportNarrative {
+  summary: string;
+  source: "llm" | "rule_based_fallback";
+  model: string | null;
+  fallback_reason: string | null;
+}
+
+export interface BranchReportPayload {
+  organization_name: string;
+  scope: string;
+  scope_label: string;
+  period: ReportPeriod;
+  period_label: string;
+  generated_at: string;
+  health: BranchHealthScore;
+  narrative: ReportNarrative;
+  analytics: BranchOverviewAnalytics;
+}
+
+export async function generateBranchReport(
+  branchId: string = "all",
+  period: ReportPeriod = "month"
+): Promise<Result<BranchReportPayload>> {
+  const safePeriod: ReportPeriod =
+    period === "week" || period === "month" || period === "all" ? period : "month";
+  const safeBranchId = branchId.trim() || "all";
+  const result = await businessRequest<BranchReportPayload>(
+    "/organization/reports/generate",
+    "POST",
+    { branch_id: safeBranchId, period: safePeriod }
+  );
+  if (!result.ok) return result;
+  const payload = result.value;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !payload.health ||
+    !Array.isArray(payload.health.factors) ||
+    !payload.narrative ||
+    typeof payload.narrative.summary !== "string" ||
+    !payload.analytics ||
+    !payload.analytics.summary ||
+    !Array.isArray(payload.analytics.machines)
+  ) {
+    return invalid();
+  }
+  return { ok: true, value: payload };
+}
+
 export type BranchRecordsScope = "lpg" | "env" | "machines";
 export type BranchRecordsPeriod = "all" | "today" | "week" | "month";
 

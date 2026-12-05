@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState, useTransition } from "react";
 import type { ChartConfiguration } from "chart.js/auto";
+import { FileBarChart2 } from "lucide-react";
 import {
   fetchBranchOverviewAnalytics,
   type FetchOverviewAnalyticsResult,
@@ -25,6 +26,7 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
+import { BranchReportModal } from "@/components/workspace/branches/report/BranchReportModal";
 import { Button, Select } from "@/components/ui";
 
 export type MachineMetricView = "cycles" | "runtime" | "revenue" | "breakdowns";
@@ -39,6 +41,8 @@ export interface PerformanceChartProps {
   showProgramMix?: boolean;
   machineMetricsOnly?: boolean;
   showRevenue?: boolean;
+  showReportGenerator?: boolean;
+  organizationName?: string;
   onFetchPeriod?: (
     branchId: string,
     period: OverviewAnalyticsPeriod
@@ -192,6 +196,7 @@ export function buildComplaintsChartConfig(
           data: series.map((pt) => pt.by_category?.[cat.category] ?? 0),
           backgroundColor: categoryColors[idx % categoryColors.length],
           borderRadius: 3,
+          maxBarThickness: 48,
           stack: "complaints-by-category",
           order: 2,
         }))
@@ -202,6 +207,7 @@ export function buildComplaintsChartConfig(
             data: series.map((pt) => pt.count ?? 0),
             backgroundColor: theme.accent,
             borderRadius: 3,
+            maxBarThickness: 48,
             stack: "complaints-by-category",
             order: 2,
           },
@@ -234,10 +240,12 @@ export function buildComplaintsChartConfig(
       plugins: {
         legend: {
           display: true,
+          position: "bottom",
           labels: {
             color: theme.muted,
             boxWidth: 12,
             boxHeight: 12,
+            padding: 12,
           },
         },
       },
@@ -249,7 +257,7 @@ export function buildComplaintsChartConfig(
             text: granularity === "hour" ? "Hourly MYT" : "Daily MYT",
             color: theme.faint,
           },
-          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
           grid: { color: theme.rule },
         },
         y: {
@@ -257,7 +265,344 @@ export function buildComplaintsChartConfig(
           beginAtZero: true,
           suggestedMax: 3,
           title: { display: true, text: "Complaints", color: theme.muted },
-          ticks: { color: theme.muted, precision: 0 },
+          ticks: { color: theme.muted, precision: 0, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
+}
+
+/** Build shared Chart.js bar configuration for machine cycles, runtime, breakdowns, or estimated revenue. */
+export function buildMachineMetricsChartConfig(
+  orderedMachines: BranchOverviewAnalytics["machines"],
+  programs: BranchOverviewAnalytics["programs"],
+  metricView: MachineMetricView,
+  theme: ResolvedTheme,
+  options: { viewingAllBranches?: boolean; stackProgramCycles?: boolean } = {},
+): ChartConfiguration {
+  const { viewingAllBranches = false, stackProgramCycles = true } = options;
+  const labels = orderedMachines.map((m) => {
+    const name = m.label || m.source_id;
+    return viewingAllBranches && m.branch_name ? [name, m.branch_name] : name;
+  });
+  const programColors = [
+    theme.accent,
+    theme.positive,
+    theme.warning,
+    theme.control,
+    theme.ink,
+    theme.negative,
+  ];
+
+  if (metricView === "cycles") {
+    const useStackedPrograms = stackProgramCycles && programs.length > 0;
+    const datasets = useStackedPrograms
+      ? programs.map((prog, idx) => ({
+          label: prog.label,
+          data: orderedMachines.map((m) => m.cycles_by_program[prog.program_id] ?? 0),
+          backgroundColor: programColors[idx % programColors.length],
+          borderRadius: 3,
+          maxBarThickness: 48,
+        }))
+      : [
+          {
+            label: "Completed cycles",
+            data: orderedMachines.map((m) => m.completed_cycles),
+            backgroundColor: theme.accent,
+            borderRadius: 3,
+            maxBarThickness: 48,
+          },
+        ];
+
+    return {
+      type: "bar",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: theme.reducedMotion ? false : undefined,
+        plugins: {
+          legend: {
+            display: useStackedPrograms,
+            position: "bottom",
+            labels: { color: theme.muted, boxWidth: 12, boxHeight: 12, padding: 12 },
+          },
+        },
+        scales: {
+          x: {
+            stacked: useStackedPrograms,
+            ticks: { color: theme.muted, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+          y: {
+            stacked: useStackedPrograms,
+            beginAtZero: true,
+            title: { display: true, text: "Cycles", color: theme.muted },
+            ticks: { color: theme.muted, precision: 0, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+        },
+      },
+    };
+  }
+
+  if (metricView === "runtime") {
+    return {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Running minutes",
+            data: orderedMachines.map((m) => m.running_minutes),
+            backgroundColor: theme.positive,
+            borderRadius: 3,
+            maxBarThickness: 48,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: theme.reducedMotion ? false : undefined,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            ticks: { color: theme.muted, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: "Minutes", color: theme.muted },
+            ticks: { color: theme.muted, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+        },
+      },
+    };
+  }
+
+  if (metricView === "breakdowns") {
+    return {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Breakdowns",
+            data: orderedMachines.map((m) => m.breakdown_count ?? 0),
+            backgroundColor: theme.negative,
+            borderRadius: 3,
+            maxBarThickness: 48,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: theme.reducedMotion ? false : undefined,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            ticks: { color: theme.muted, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+          y: {
+            beginAtZero: true,
+            suggestedMax: 3,
+            title: { display: true, text: "Errors", color: theme.muted },
+            ticks: { color: theme.muted, precision: 0, font: { size: 11 } },
+            grid: { color: theme.rule },
+          },
+        },
+      },
+    };
+  }
+
+  return {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Estimated revenue (RM)",
+          data: orderedMachines.map((m) => Number(m.estimated_revenue_myr || 0)),
+          backgroundColor: theme.warning,
+          borderRadius: 3,
+          maxBarThickness: 48,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          ticks: { color: theme.muted, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "RM", color: theme.muted },
+          ticks: { color: theme.muted, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
+}
+
+/** Build shared Chart.js line configuration for estimated revenue trends. */
+export function buildRevenueLineChartConfig(
+  revenueSeries: BranchOverviewAnalytics["revenue_series"],
+  revenueView: ReturnType<typeof selectRevenueSeriesValues>,
+  granularity: BranchOverviewAnalytics["granularity"],
+  theme: ResolvedTheme,
+  options: { showXAxisTitle?: boolean } = {},
+): ChartConfiguration {
+  const { showXAxisTitle = true } = options;
+  return {
+    type: "line",
+    data: {
+      labels: revenueSeries.map((pt) => pt.label),
+      datasets: [
+        {
+          label: revenueView.datasetLabel,
+          data: revenueView.values,
+          borderColor: theme.accent,
+          backgroundColor: withHexAlpha(theme.accent, "26"),
+          fill: true,
+          tension: 0.25,
+          pointRadius: revenueSeries.length > 24 ? 1.5 : 3,
+          pointHoverRadius: 5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          title: showXAxisTitle
+            ? {
+                display: true,
+                text: granularity === "hour" ? "Hourly MYT" : "Daily MYT",
+                color: theme.faint,
+              }
+            : { display: false },
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "RM", color: theme.muted },
+          ticks: { color: theme.muted, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
+}
+
+/** Build shared Chart.js bar configuration for hourly demand distribution. */
+export function buildHourlyDemandChartConfig(
+  hourlyDemand: NonNullable<BranchOverviewAnalytics["hourly_demand"]>,
+  theme: ResolvedTheme,
+): ChartConfiguration {
+  return {
+    type: "bar",
+    data: {
+      labels: hourlyDemand.map((item) => item.hour_label),
+      datasets: [
+        {
+          label: "Completed cycles",
+          data: hourlyDemand.map((item) => item.completed_cycles),
+          backgroundColor: theme.accent,
+          borderRadius: 3,
+          maxBarThickness: 48,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "Cycles", color: theme.muted },
+          ticks: { color: theme.muted, precision: 0, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+      },
+    },
+  };
+}
+
+/** Build shared Chart.js stacked bar configuration for warning vs critical incidents. */
+export function buildIncidentSeverityChartConfig(
+  incidentSeries: OverviewIncidentMetrics["series"],
+  theme: ResolvedTheme,
+): ChartConfiguration {
+  return {
+    type: "bar",
+    data: {
+      labels: incidentSeries.map((pt) => pt.label),
+      datasets: [
+        {
+          label: "Warning",
+          data: incidentSeries.map((pt) => pt.warning),
+          backgroundColor: theme.warning,
+          borderRadius: 3,
+          maxBarThickness: 48,
+        },
+        {
+          label: "Critical",
+          data: incidentSeries.map((pt) => pt.critical),
+          backgroundColor: theme.negative,
+          borderRadius: 3,
+          maxBarThickness: 48,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: theme.reducedMotion ? false : undefined,
+      plugins: {
+        legend: {
+          display: true,
+          position: "bottom",
+          labels: {
+            color: theme.muted,
+            boxWidth: 12,
+            boxHeight: 12,
+            padding: 12,
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          grid: { color: theme.rule },
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          suggestedMax: 3,
+          title: { display: true, text: "Incidents", color: theme.muted },
+          ticks: { color: theme.muted, precision: 0, font: { size: 11 } },
           grid: { color: theme.rule },
         },
       },
@@ -275,6 +620,8 @@ export function PerformanceChart({
   showProgramMix = true,
   machineMetricsOnly = false,
   showRevenue = true,
+  showReportGenerator = false,
+  organizationName = "Organization",
   onFetchPeriod,
 }: PerformanceChartProps) {
   const multiBranchMode = branches !== undefined;
@@ -287,6 +634,7 @@ export function PerformanceChart({
   const [metricView, setMetricView] = useState<MachineMetricView>("cycles");
   const [analytics, setAnalytics] = useState<BranchOverviewAnalytics | null>(initialAnalytics);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
+  const [reportOpen, setReportOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
   const requestSeqRef = useRef(0);
 
@@ -345,186 +693,14 @@ export function PerformanceChart({
   }, [metricView, orderedMachines]);
 
   const machineChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => {
-      const labels = orderedMachines.map((m) => {
-        const name = m.label || m.source_id;
-        return viewingAllBranches && m.branch_name ? [name, m.branch_name] : name;
-      });
-      const programColors = [
-        theme.accent,
-        theme.positive,
-        theme.warning,
-        theme.control,
-        theme.ink,
-        theme.negative,
-      ];
-
-      if (metricView === "cycles") {
-        const programs = activeData.programs;
-        const datasets =
-          programs.length > 0
-            ? programs.map((prog, idx) => {
-                const color = programColors[idx % programColors.length];
-                return {
-                  label: prog.label,
-                  data: orderedMachines.map(
-                    (m) => m.cycles_by_program[prog.program_id] ?? 0
-                  ),
-                  backgroundColor: color,
-                  borderRadius: 3,
-                };
-              })
-            : [
-                {
-                  label: "Completed cycles",
-                  data: orderedMachines.map((m) => m.completed_cycles),
-                  backgroundColor: theme.accent,
-                  borderRadius: 3,
-                },
-              ];
-
-        return {
-          type: "bar",
-          data: { labels, datasets },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: theme.reducedMotion ? false : undefined,
-            plugins: {
-              legend: {
-                display: programs.length > 0,
-                position: "bottom",
-                labels: { color: theme.muted, boxWidth: 12, padding: 14 },
-              },
-            },
-            scales: {
-              x: {
-                stacked: true,
-                ticks: { color: theme.muted },
-                grid: { color: theme.rule },
-              },
-              y: {
-                stacked: true,
-                beginAtZero: true,
-                title: { display: true, text: "Cycles", color: theme.muted },
-                ticks: { color: theme.muted, precision: 0 },
-                grid: { color: theme.rule },
-              },
-            },
-          },
-        };
-      }
-
-      if (metricView === "runtime") {
-        return {
-          type: "bar",
-          data: {
-            labels,
-            datasets: [
-              {
-                label: "Running minutes",
-                data: orderedMachines.map((m) => m.running_minutes),
-                backgroundColor: theme.positive,
-                borderRadius: 3,
-              },
-            ],
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: theme.reducedMotion ? false : undefined,
-            plugins: {
-              legend: { display: false },
-            },
-            scales: {
-              x: {
-                ticks: { color: theme.muted },
-                grid: { color: theme.rule },
-              },
-              y: {
-                beginAtZero: true,
-                title: { display: true, text: "Minutes", color: theme.muted },
-                ticks: { color: theme.muted },
-                grid: { color: theme.rule },
-              },
-            },
-          },
-        };
-      }
-
-      if (metricView === "breakdowns") {
-        return {
-          type: "bar",
-          data: {
-            labels,
-            datasets: [
-              {
-                label: "Breakdowns",
-                data: orderedMachines.map((m) => m.breakdown_count ?? 0),
-                backgroundColor: theme.negative,
-                borderRadius: 3,
-              },
-            ],
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: theme.reducedMotion ? false : undefined,
-            plugins: {
-              legend: { display: false },
-            },
-            scales: {
-              x: {
-                ticks: { color: theme.muted },
-                grid: { color: theme.rule },
-              },
-              y: {
-                beginAtZero: true,
-                suggestedMax: 3,
-                title: { display: true, text: "Errors", color: theme.muted },
-                ticks: { color: theme.muted, precision: 0 },
-                grid: { color: theme.rule },
-              },
-            },
-          },
-        };
-      }
-
-      return {
-        type: "bar",
-        data: {
-          labels,
-          datasets: [
-            {
-              label: "Estimated revenue (RM)",
-              data: orderedMachines.map((m) => Number(m.estimated_revenue_myr || 0)),
-              backgroundColor: theme.warning,
-              borderRadius: 3,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: theme.reducedMotion ? false : undefined,
-          plugins: {
-            legend: { display: false },
-          },
-          scales: {
-            x: {
-              ticks: { color: theme.muted },
-              grid: { color: theme.rule },
-            },
-            y: {
-              beginAtZero: true,
-              title: { display: true, text: "RM", color: theme.muted },
-              ticks: { color: theme.muted },
-              grid: { color: theme.rule },
-            },
-          },
-        },
-      };
-    };
+    return (theme: ResolvedTheme): ChartConfiguration =>
+      buildMachineMetricsChartConfig(
+        orderedMachines,
+        activeData.programs,
+        metricView,
+        theme,
+        { viewingAllBranches, stackProgramCycles: true },
+      );
   }, [activeData.programs, metricView, orderedMachines, viewingAllBranches]);
 
   const revenueView = useMemo(
@@ -533,53 +709,15 @@ export function PerformanceChart({
   );
 
   const revenueChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => {
-      const series = activeData.revenue_series;
-      return {
-        type: "line",
-        data: {
-          labels: series.map((pt) => pt.label),
-          datasets: [
-            {
-              label: revenueView.datasetLabel,
-              data: revenueView.values,
-              borderColor: theme.accent,
-              backgroundColor: withHexAlpha(theme.accent, "26"),
-              fill: true,
-              tension: 0.25,
-              pointRadius: series.length > 24 ? 2 : 3,
-              pointHoverRadius: 5,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: theme.reducedMotion ? false : undefined,
-          plugins: {
-            legend: { display: false },
-          },
-          scales: {
-            x: {
-              title: {
-                display: true,
-                text: activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT",
-                color: theme.faint,
-              },
-              ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
-              grid: { color: theme.rule },
-            },
-            y: {
-              beginAtZero: true,
-              title: { display: true, text: "RM", color: theme.muted },
-              ticks: { color: theme.muted },
-              grid: { color: theme.rule },
-            },
-          },
-        },
-      };
-    };
-  }, [activeData.granularity, activeData.revenue_series, revenueView.datasetLabel, revenueView.values]);
+    return (theme: ResolvedTheme): ChartConfiguration =>
+      buildRevenueLineChartConfig(
+        activeData.revenue_series,
+        revenueView,
+        activeData.granularity,
+        theme,
+        { showXAxisTitle: true },
+      );
+  }, [activeData.granularity, activeData.revenue_series, revenueView]);
 
   const complaintsChartConfig = useMemo(() => {
     return (theme: ResolvedTheme): ChartConfiguration =>
@@ -614,55 +752,8 @@ export function PerformanceChart({
   );
 
   const incidentChartConfig = useMemo(() => {
-    return (theme: ResolvedTheme): ChartConfiguration => ({
-      type: "bar",
-      data: {
-        labels: incidentSeries.map((pt) => pt.label),
-        datasets: [
-          {
-            label: "Warning",
-            data: incidentSeries.map((pt) => pt.warning),
-            backgroundColor: theme.warning,
-            borderRadius: 3,
-          },
-          {
-            label: "Critical",
-            data: incidentSeries.map((pt) => pt.critical),
-            backgroundColor: theme.negative,
-            borderRadius: 3,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: theme.reducedMotion ? false : undefined,
-        plugins: {
-          legend: {
-            display: true,
-            labels: {
-              color: theme.muted,
-              boxWidth: 12,
-              boxHeight: 12,
-            },
-          },
-        },
-        scales: {
-          x: {
-            stacked: true,
-            ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
-            grid: { color: theme.rule },
-          },
-          y: {
-            stacked: true,
-            beginAtZero: true,
-            title: { display: true, text: "Incidents", color: theme.muted },
-            ticks: { color: theme.muted, precision: 0 },
-            grid: { color: theme.rule },
-          },
-        },
-      },
-    });
+    return (theme: ResolvedTheme): ChartConfiguration =>
+      buildIncidentSeverityChartConfig(incidentSeries, theme);
   }, [incidentSeries]);
 
   const summary = activeData.summary;
@@ -673,10 +764,149 @@ export function PerformanceChart({
     ? METRIC_OPTIONS
     : METRIC_OPTIONS.filter((opt) => opt.key !== "revenue");
 
+  const emptyMachinesMessage = viewingAllBranches
+    ? (branches?.length ?? 0) === 0
+      ? "No branches recorded yet."
+      : "No approved machines across branches."
+    : "No approved machines in this branch.";
+
+  const renderMachineMetricsPanel = () => (
+    <div className="rounded-xl border border-rule bg-raised p-4 sm:p-5">
+      {!machineMetricsOnly && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h3 className="text-base font-semibold text-ink">Machine metrics</h3>
+
+          <div
+            role="group"
+            aria-label="Machine metric chart"
+            className="flex flex-wrap gap-2"
+          >
+            {visibleMetricOptions.map((opt) => {
+              const active = metricView === opt.key;
+              return (
+                <Button
+                  key={opt.key}
+                  variant={active ? "primary" : "subtle"}
+                  size="sm"
+                  aria-pressed={active}
+                  onClick={() => setMetricView(opt.key)}
+                >
+                  {opt.label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {topBreakdownMachine && (
+        <div
+          className={`${machineMetricsOnly ? "mb-3" : "mt-3"} flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs`}
+        >
+          <span className="font-medium text-muted">Highest errors</span>
+          <span className="font-semibold tabular-nums text-negative">
+            {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
+            {topBreakdownMachine.count === 1 ? "error" : "errors"})
+          </span>
+        </div>
+      )}
+
+      <div className={`${machineMetricsOnly ? "" : "mt-4 "}h-64 w-full min-w-0 sm:h-72`}>
+        {orderedMachines.length === 0 ? (
+          <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            {emptyMachinesMessage}
+          </div>
+        ) : metricView === "breakdowns" && totalMachineBreakdowns === 0 ? (
+          <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+            No machine errors recorded in this timeframe.
+          </div>
+        ) : (
+          <ChartCanvas
+            ariaLabel={`Machine metrics bar chart showing ${metricView}`}
+            buildConfig={machineChartConfig}
+          />
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-lg border border-rule">
+        <table className="min-w-full divide-y divide-rule text-left text-sm">
+          <thead className="bg-surface/80">
+            <tr>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
+                Machine
+              </th>
+              {viewingAllBranches && (
+                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
+                  Branch
+                </th>
+              )}
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                Cycles
+              </th>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                Runtime (min)
+              </th>
+              <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                Breakdowns
+              </th>
+              {showRevenue && (
+                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
+                  Revenue (RM)
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-rule bg-surface">
+            {orderedMachines.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={4 + (viewingAllBranches ? 1 : 0) + (showRevenue ? 1 : 0)}
+                  className="px-3.5 py-3 text-sm text-muted"
+                >
+                  No recorded machine activity for this timeframe.
+                </td>
+              </tr>
+            ) : (
+              orderedMachines.map((machine) => (
+                <tr
+                  key={`${machine.branch_id ?? ""}:${machine.source_id}`}
+                  className="hover:bg-raised/30"
+                >
+                  <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
+                    {machine.label || machine.source_id}
+                  </td>
+                  {viewingAllBranches && (
+                    <td className="whitespace-nowrap px-3.5 py-2.5 text-muted">
+                      {machine.branch_name || "—"}
+                    </td>
+                  )}
+                  <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                    {machine.completed_cycles}
+                  </td>
+                  <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                    {machine.running_minutes.toFixed(1)}
+                  </td>
+                  <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                    {machine.breakdown_count ?? 0}
+                  </td>
+                  {showRevenue && (
+                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
+                      {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                    </td>
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   if (machineMetricsOnly) {
     return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="space-y-4" aria-busy={isPending}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div
             role="group"
             aria-label="Machine metric chart"
@@ -716,93 +946,8 @@ export function PerformanceChart({
           </div>
         )}
 
-        <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-          {topBreakdownMachine && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs">
-              <span className="font-medium text-muted">Highest errors</span>
-              <span className="font-semibold text-negative">
-                {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
-                {topBreakdownMachine.count === 1 ? "error" : "errors"})
-              </span>
-            </div>
-          )}
-
-          <div className="h-64 w-full min-w-0 sm:h-72">
-            {orderedMachines.length === 0 ? (
-              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-                No approved machines in this branch.
-              </div>
-            ) : metricView === "breakdowns" && totalMachineBreakdowns === 0 ? (
-              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-                No machine errors recorded in this timeframe.
-              </div>
-            ) : (
-              <ChartCanvas
-                ariaLabel={`Machine metrics bar chart showing ${metricView}`}
-                buildConfig={machineChartConfig}
-              />
-            )}
-          </div>
-
-          <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
-            <table className="min-w-full divide-y divide-rule text-left text-sm">
-              <thead className="bg-surface/80">
-                <tr>
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
-                    Machine
-                  </th>
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                    Cycles
-                  </th>
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                    Runtime (min)
-                  </th>
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                    Breakdowns
-                  </th>
-                  {showRevenue && (
-                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                      Revenue (RM)
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule bg-surface">
-                {orderedMachines.length === 0 ? (
-                  <tr>
-                    <td colSpan={showRevenue ? 5 : 4} className="px-3.5 py-3 text-sm text-muted">
-                      No recorded machine activity for this timeframe.
-                    </td>
-                  </tr>
-                ) : (
-                  orderedMachines.map((machine) => (
-                    <tr
-                      key={`${machine.branch_id ?? ""}:${machine.source_id}`}
-                      className="hover:bg-raised/30"
-                    >
-                      <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
-                        {machine.label || machine.source_id}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
-                        {machine.completed_cycles}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
-                        {machine.running_minutes.toFixed(1)}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                        {machine.breakdown_count ?? 0}
-                      </td>
-                      {showRevenue && (
-                        <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
-                          {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+        <div className={isPending ? "opacity-60 transition-opacity duration-150" : "transition-opacity duration-150"}>
+          {renderMachineMetricsPanel()}
         </div>
       </div>
     );
@@ -811,13 +956,14 @@ export function PerformanceChart({
   return (
     <section
       aria-labelledby="branch-analytics-heading"
+      aria-busy={isPending}
       className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:space-y-6 sm:p-5"
     >
       {/* Top Toolbar: Heading + Optional Branch Filter + Period Selector */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <h2
           id="branch-analytics-heading"
-          className="text-base font-bold text-ink"
+          className="text-base font-semibold text-ink"
         >
           Branch analytics
         </h2>
@@ -831,10 +977,12 @@ export function PerformanceChart({
               <Select
                 id="branch-analytics-filter"
                 aria-label="Filter analytics by branch"
+                size="sm"
+                tone="raised"
+                fullWidth={false}
                 value={selectedBranchId}
                 disabled={isPending}
                 onChange={(e) => handleSelectBranch(e.target.value)}
-                className="min-h-11 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 sm:w-auto"
               >
                 <option value="all">All branches</option>
                 {branches.map((branch) => (
@@ -853,6 +1001,18 @@ export function PerformanceChart({
             disabled={isPending}
             onChange={handleSelectPeriod}
           />
+
+          {showReportGenerator && (
+            <Button
+              variant="primary"
+              size="md"
+              fullWidthOnMobile
+              onClick={() => setReportOpen(true)}
+            >
+              <FileBarChart2 className="size-4" aria-hidden="true" />
+              Generate Report
+            </Button>
+          )}
         </div>
       </div>
 
@@ -866,345 +1026,242 @@ export function PerformanceChart({
         </div>
       )}
 
-      {/* 3 Summary KPI Tiles */}
-      <dl
-        aria-label="Overview performance summary"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+      <div
+        className={`space-y-4 sm:space-y-6 transition-opacity duration-150 ${isPending ? "opacity-60" : ""}`.trim()}
       >
-        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">Completed cycles</dt>
-          <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
-            {analytics ? summary.completed_cycles : "—"}
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">Total runtime</dt>
-          <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
-            {analytics ? formattedRuntime : "—"}
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
-          <dt className="text-xs font-medium text-muted">Est. revenue</dt>
-          <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-2xl">
-            {analytics ? formattedRevenue : "—"}
-          </dd>
-        </div>
-      </dl>
-
-      {/* Section 1: Machine Metrics Bar Chart (Toggleable) + Exact Breakdown Table */}
-      {showMachineMetrics && (
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-base font-bold text-ink">Machine metrics</h3>
-
-          <div
-            role="group"
-            aria-label="Machine metric chart"
-            className="flex flex-wrap gap-2"
-          >
-            {visibleMetricOptions.map((opt) => {
-              const active = metricView === opt.key;
-              return (
-                <Button
-                  key={opt.key}
-                  variant={active ? "primary" : "subtle"}
-                  size="sm"
-                  aria-pressed={active}
-                  onClick={() => setMetricView(opt.key)}
-                >
-                  {opt.label}
-                </Button>
-              );
-            })}
+        {/* 3 Summary KPI Tiles */}
+        <dl
+          aria-label="Overview performance summary"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+        >
+          <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
+            <dt className="text-xs font-medium text-muted">Completed cycles</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-2xl">
+              {analytics ? summary.completed_cycles : "—"}
+            </dd>
           </div>
-        </div>
-
-        {topBreakdownMachine && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs">
-            <span className="font-medium text-muted">Highest errors</span>
-            <span className="font-semibold text-negative">
-              {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
-              {topBreakdownMachine.count === 1 ? "error" : "errors"})
-            </span>
+          <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
+            <dt className="text-xs font-medium text-muted">Total runtime</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-2xl">
+              {analytics ? formattedRuntime : "—"}
+            </dd>
           </div>
+          <div className="min-w-0 rounded-lg border border-rule bg-raised p-3.5 sm:p-4">
+            <dt className="text-xs font-medium text-muted">Est. revenue</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-2xl">
+              {analytics ? formattedRevenue : "—"}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Section 1: Machine Metrics Bar Chart (Toggleable) + Exact Breakdown Table */}
+        {showMachineMetrics && renderMachineMetricsPanel()}
+
+        {showBusinessInsights ? (
+          <BusinessInsightsSections
+            analytics={activeData}
+            viewingAllBranches={viewingAllBranches}
+            hasLoadedData={analytics !== null}
+          />
+        ) : (
+          showProgramMix && (
+            <ProgramMixSection
+              programBreakdown={activeData.program_breakdown ?? []}
+              showRevenue={showRevenue}
+            />
+          )
         )}
 
-        <div className="mt-4 h-64 w-full min-w-0 sm:h-72">
-          {orderedMachines.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              {viewingAllBranches
-                ? (branches?.length ?? 0) === 0
-                  ? "No branches recorded yet."
-                  : "No approved machines across branches."
-                : "No approved machines in this branch."}
-            </div>
-          ) : metricView === "breakdowns" && totalMachineBreakdowns === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No machine errors recorded in this timeframe.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel={`Machine metrics bar chart showing ${metricView}`}
-              buildConfig={machineChartConfig}
-            />
-          )}
+        {/* Section 2: Estimated Revenue Timeline (Hourly for Today; Cumulative for 7d/30d) */}
+        <div className="rounded-xl border border-rule bg-raised p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-ink">
+              {revenueView.heading}
+            </h3>
+            <span className="text-xs font-medium text-faint">
+              {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
+            </span>
+          </div>
+
+          <div className="mt-4 h-64 w-full min-w-0">
+            {activeData.revenue_series.length === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No revenue intervals recorded yet.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel={`${revenueView.heading} line chart`}
+                buildConfig={revenueChartConfig}
+              />
+            )}
+          </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
-          <table className="min-w-full divide-y divide-rule text-left text-sm">
-            <thead className="bg-surface/80">
-              <tr>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
-                  Machine
-                </th>
-                {viewingAllBranches && (
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-xs font-semibold text-muted">
-                    Branch
-                  </th>
+        {/* Section 3: Incident Metrics */}
+        <div className="rounded-xl border border-rule bg-raised p-4 sm:p-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-base font-semibold text-ink">Incident metrics</h3>
+            <span className="text-xs font-medium text-faint">
+              {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
+            </span>
+          </div>
+
+          <dl
+            aria-label="Incident metrics summary"
+            className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
+          >
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Incidents</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {hasLoadedData ? incidentMetrics.total_incidents : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Critical alerts</dt>
+              <dd
+                className={`mt-1 text-lg font-semibold tabular-nums sm:text-xl ${
+                  hasLoadedData && incidentMetrics.critical_count > 0
+                    ? "text-negative"
+                    : "text-ink"
+                }`}
+              >
+                {hasLoadedData ? incidentMetrics.critical_count : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Unresolved</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {hasLoadedData ? unresolvedIncidentsCount : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Resolved</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {hasLoadedData ? incidentMetrics.resolved_count : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Avg resolution</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {formattedResolveDuration}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">By domain</dt>
+              <dd className="mt-1.5">
+                {hasLoadedData ? (
+                  <dl className="grid grid-cols-2 gap-2">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted">Machine</dt>
+                      <dd className="text-base font-semibold tabular-nums text-ink">
+                        {incidentMetrics.machine_count}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted">LPG</dt>
+                      <dd className="text-base font-semibold tabular-nums text-ink">
+                        {incidentMetrics.lpg_count}
+                      </dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <span className="text-lg font-semibold tabular-nums text-ink sm:text-xl">—</span>
                 )}
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Cycles
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Runtime (min)
-                </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                  Breakdowns
-                </th>
-                {showRevenue && (
-                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right text-xs font-semibold text-muted">
-                    Revenue (RM)
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-rule bg-surface">
-              {orderedMachines.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={
-                      4 + (viewingAllBranches ? 1 : 0) + (showRevenue ? 1 : 0)
-                    }
-                    className="px-3.5 py-3 text-sm text-muted"
-                  >
-                    No recorded machine activity for this timeframe.
-                  </td>
-                </tr>
-              ) : (
-                orderedMachines.map((machine) => (
-                  <tr
-                    key={`${machine.branch_id ?? ""}:${machine.source_id}`}
-                    className="hover:bg-raised/30"
-                  >
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
-                      {machine.label || machine.source_id}
-                    </td>
-                    {viewingAllBranches && (
-                      <td className="whitespace-nowrap px-3.5 py-2.5 text-muted">
-                        {machine.branch_name || "—"}
-                      </td>
-                    )}
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {machine.completed_cycles}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {machine.running_minutes.toFixed(1)}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                      {machine.breakdown_count ?? 0}
-                    </td>
-                    {showRevenue && (
-                      <td className="whitespace-nowrap px-3.5 py-2.5 text-right tabular-nums text-ink">
-                        {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
-                      </td>
-                    )}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-4 h-56 w-full min-w-0">
+            {!hasIncidentActivity ? (
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No incidents recorded in this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Incident severity trend stacked bar chart"
+                buildConfig={incidentChartConfig}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Section 5: Customer Complaints */}
+        <div className="rounded-xl border border-rule bg-raised p-4 sm:p-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-base font-semibold text-ink">Customer complaints</h3>
+            <span className="text-xs font-medium text-faint">
+              {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
+            </span>
+          </div>
+
+          <dl
+            aria-label="Customer complaints summary"
+            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          >
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Total complaints</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {hasLoadedData ? complaintsTotal : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Active complaints</dt>
+              <dd
+                className={`mt-1 text-lg font-semibold tabular-nums sm:text-xl ${
+                  hasLoadedData && activeComplaintsCount > 0
+                    ? "text-warning"
+                    : "text-ink"
+                }`}
+              >
+                {hasLoadedData ? activeComplaintsCount : "—"}
+              </dd>
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-rule bg-surface p-3.5">
+              <dt className="text-xs font-medium text-muted">Resolved complaints</dt>
+              <dd
+                className={`mt-1 text-lg font-semibold tabular-nums sm:text-xl ${
+                  hasLoadedData && resolvedComplaintsCount > 0
+                    ? "text-positive"
+                    : "text-ink"
+                }`}
+              >
+                {hasLoadedData ? resolvedComplaintsCount : "—"}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-4 h-64 w-full min-w-0">
+            {!hasComplaintsActivity ? (
+              <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
+                No customer complaints recorded in this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Customer complaints by category combo chart"
+                buildConfig={complaintsChartConfig}
+              />
+            )}
+          </div>
         </div>
       </div>
-      )}
 
-      {showBusinessInsights ? (
-        <BusinessInsightsSections
-          analytics={activeData}
-          viewingAllBranches={viewingAllBranches}
-          hasLoadedData={analytics !== null}
+      {showReportGenerator && (
+        <BranchReportModal
+          open={reportOpen}
+          onClose={() => setReportOpen(false)}
+          organizationName={organizationName}
+          branches={branches ?? []}
+          initialBranchId={selectedBranchId}
+          initialPeriod={period}
         />
-      ) : (
-        showProgramMix && (
-          <ProgramMixSection
-            programBreakdown={activeData.program_breakdown ?? []}
-            showRevenue={showRevenue}
-          />
-        )
       )}
-
-      {/* Section 2: Estimated Revenue Timeline (Hourly for Today; Cumulative for 7d/30d) */}
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-ink">
-            {revenueView.heading}
-          </h3>
-          <span className="text-xs font-medium text-faint">
-            {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
-          </span>
-        </div>
-
-        <div className="mt-4 h-64 w-full min-w-0">
-          {activeData.revenue_series.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No revenue intervals recorded yet.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel={`${revenueView.heading} line chart`}
-              buildConfig={revenueChartConfig}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Section 3: Incident Metrics */}
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-base font-bold text-ink">Incident metrics</h3>
-          <span className="text-xs font-medium text-faint">
-            {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
-          </span>
-        </div>
-
-        <dl
-          aria-label="Incident metrics summary"
-          className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
-        >
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Incidents</dt>
-            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
-              {hasLoadedData ? incidentMetrics.total_incidents : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Critical alerts</dt>
-            <dd
-              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
-                hasLoadedData && incidentMetrics.critical_count > 0
-                  ? "text-negative"
-                  : "text-ink"
-              }`}
-            >
-              {hasLoadedData ? incidentMetrics.critical_count : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Unresolved</dt>
-            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
-              {hasLoadedData ? unresolvedIncidentsCount : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Resolved</dt>
-            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
-              {hasLoadedData ? incidentMetrics.resolved_count : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Avg resolution</dt>
-            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
-              {formattedResolveDuration}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">By domain</dt>
-            <dd className="mt-1 text-sm font-bold tabular-nums text-ink sm:text-base">
-              {hasLoadedData
-                ? `${incidentMetrics.machine_count} Machine / ${incidentMetrics.lpg_count} LPG`
-                : "—"}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="mt-4 h-56 w-full min-w-0">
-          {!hasIncidentActivity ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No incidents recorded in this timeframe.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel="Incident severity trend stacked bar chart"
-              buildConfig={incidentChartConfig}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Section 5: Customer Complaints */}
-      <div className="rounded-lg border border-rule bg-raised p-4 sm:p-5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-base font-bold text-ink">Customer complaints</h3>
-          <span className="text-xs font-medium text-faint">
-            {activeData.granularity === "hour" ? "Hourly MYT" : "Daily MYT"}
-          </span>
-        </div>
-
-        <dl
-          aria-label="Customer complaints summary"
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
-        >
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Total complaints</dt>
-            <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink sm:text-xl">
-              {hasLoadedData ? complaintsTotal : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Active complaints</dt>
-            <dd
-              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
-                hasLoadedData && activeComplaintsCount > 0
-                  ? "text-warning"
-                  : "text-ink"
-              }`}
-            >
-              {hasLoadedData ? activeComplaintsCount : "—"}
-            </dd>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-rule bg-surface p-3.5">
-            <dt className="text-xs font-medium text-muted">Resolved complaints</dt>
-            <dd
-              className={`mt-1 text-lg font-extrabold tabular-nums sm:text-xl ${
-                hasLoadedData && resolvedComplaintsCount > 0
-                  ? "text-positive"
-                  : "text-ink"
-              }`}
-            >
-              {hasLoadedData ? resolvedComplaintsCount : "—"}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="mt-4 h-64 w-full min-w-0">
-          {!hasComplaintsActivity ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-rule bg-canvas/50 p-4 text-center text-sm text-muted">
-              No customer complaints recorded in this timeframe.
-            </div>
-          ) : (
-            <ChartCanvas
-              ariaLabel="Customer complaints by category combo chart"
-              buildConfig={complaintsChartConfig}
-            />
-          )}
-        </div>
-      </div>
     </section>
   );
 }
