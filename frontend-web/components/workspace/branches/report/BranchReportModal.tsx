@@ -294,7 +294,7 @@ function BranchReportModalContent({
     >
       {/* Top Modal Header + Report Controls */}
       <header className="report-no-print shrink-0 border-b border-line bg-surface px-4 py-3 sm:px-6">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <Heading as="h2" preset="sectionTitle" id={titleId}>
               Report Generation
@@ -305,13 +305,12 @@ function BranchReportModalContent({
               size="icon"
               onClick={onClose}
               aria-label="Close Report Generation"
-              className="xl:hidden"
             >
               <X className="size-4" aria-hidden="true" />
             </Button>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
               <div className="min-w-0">
                 <label htmlFor="report-branch-scope" className="sr-only">
@@ -446,16 +445,6 @@ function BranchReportModalContent({
               >
                 <Printer className="size-3.5" aria-hidden="true" />
                 Print / PDF
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onClose}
-                aria-label="Close Report Generation"
-                className="hidden xl:inline-flex"
-              >
-                <X className="size-4" aria-hidden="true" />
               </Button>
             </div>
           </div>
@@ -652,7 +641,7 @@ function BranchReportModalContent({
                   </div>
 
                   <dl
-                    className={`mt-4 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 print:grid-cols-2 ${palette.borderRule}`}
+                    className={`mt-4 border-t pt-3 ${palette.borderRule}`}
                   >
                     <div className="min-w-0">
                       <dt className={`text-xs font-medium ${palette.faint}`}>
@@ -660,18 +649,6 @@ function BranchReportModalContent({
                       </dt>
                       <dd className={`mt-0.5 text-xs ${palette.muted}`}>
                         {report.health.formula_summary}
-                      </dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className={`text-xs font-medium ${palette.faint}`}>
-                        Summary engine
-                      </dt>
-                      <dd className={`mt-0.5 text-xs ${palette.muted}`}>
-                        {report.narrative.source === "llm"
-                          ? `Synthesized via ${report.narrative.model || "configured LLM"}`
-                          : report.narrative.source === "rule_based"
-                            ? "Standard deterministic telemetry summary"
-                            : "Deterministic fallback (AI summary unavailable)"}
                       </dd>
                     </div>
                   </dl>

@@ -389,7 +389,8 @@ describe("Branch analytics executive report generation", () => {
       })
     );
     expect(standardHtml).not.toContain("Rule-based fallback");
-    expect(standardHtml).toContain("Standard deterministic telemetry summary");
+    expect(standardHtml).not.toContain("Summary engine");
+    expect(standardHtml).toContain("Standard deterministic report overview.");
 
     const closedHtml = renderToStaticMarkup(
       React.createElement(BranchReportModal, {

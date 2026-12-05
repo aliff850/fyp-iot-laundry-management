@@ -401,3 +401,36 @@ def test_edge_lpg_presence_upserts_lpg_latest_without_history_rows(monkeypatch):
     sql_calls = [c.args[0] for c in conn.execute.call_args_list]
     assert not any("telemetry_observations" in sql for sql in sql_calls)
     assert any("insert into public.lpg_latest" in sql for sql in sql_calls)
+
+
+def test_edge_sync_skips_machine_telemetry_observations_and_throttles_heartbeat(monkeypatch):
+    conn = MagicMock()
+    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,
+          "status": "active", "config_revision": 2}
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": DEVICE_ID,
+            "source_id": "washer-sim-01",
+            "source_kind": "simulated",
+            "device_type": "washer",
+            "label": "Washer 01",
+            "status": "active",
+        }
+    ]
+    monkeypatch.setattr(edge, "_database", mock_db(conn))
+
+    rec = edge.EdgeTelemetryRecord(
+        record_id=uuid4(),
+        edge_id=201,
+        source_id="washer-sim-01",
+        gateway_receipt_at=datetime.now(timezone.utc),
+        payload={"state": "running", "remaining_seconds": 900},
+    )
+    res = edge.sync_telemetry_batch(
+        edge.EdgeSyncBatch(gateway_id=GATEWAY_ID, batch_id=uuid4(), records=[rec]),
+        gw,
+    )
+    assert res["accepted_ids"] == [201]
+    sql_calls = [c.args[0] for c in conn.execute.call_args_list]
+    assert not any("insert into public.telemetry_observations" in sql for sql in sql_calls)
+    assert any("interval '15 seconds'" in sql for sql in sql_calls)

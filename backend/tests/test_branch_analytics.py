@@ -632,3 +632,45 @@ def test_per_machine_breakdown_count_tracks_machine_incidents_only():
     by_source = {m["source_id"]: m for m in result["machines"]}
     assert by_source["washer-01"]["breakdown_count"] == 2
     assert by_source["dryer-01"]["breakdown_count"] == 0
+
+
+def test_branch_analytics_merges_pre_aggregated_sql_gas_buckets():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="all",
+        now_utc=now_utc,
+        machines=[],
+        lpg_nodes=[
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "lpg-01",
+                "label": "Main LPG",
+                "calibrated": True,
+            },
+        ],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[
+            {
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "effective_at": datetime(2026, 12, 2, 16, 0, tzinfo=timezone.utc),  # 2026-12-03 00:00 MYT
+                "sample_count": 3,
+                "sum_ppm": 30.0,
+            },
+            {
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "effective_at": datetime(2026, 12, 3, 16, 0, tzinfo=timezone.utc),  # 2026-12-04 00:00 MYT
+                "sample_count": 1,
+                "sum_ppm": 18.0,
+            },
+        ],
+    )
+
+    assert result["summary"]["avg_gas_ppm"] == 12.0  # (30 + 18) / 4
+    assert [pt["bucket"] for pt in result["gas_series"]["series"]] == ["2026-12-03", "2026-12-04"]
+    assert result["gas_series"]["series"][0]["avg_ppm"] == 10.0
+    assert result["gas_series"]["series"][1]["avg_ppm"] == 18.0

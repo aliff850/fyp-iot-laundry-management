@@ -637,3 +637,95 @@ def test_update_lpg_node_label_validates_bounds_and_permissions(monkeypatch):
     assert updated == {"source_id": "lpg-node-02", "label": "Reserve Bank B"}
     update_params = conn_ok.execute.call_args_list[-1].args[1]
     assert update_params == ("Reserve Bank B", BRANCH, ORG, "lpg-node-02")
+
+
+def test_lpg_device_statistics_merges_sql_bucket_aggregates():
+    fixed_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)
+    agg_res = lpg.aggregate_lpg_device_statistics(
+        source_id="lpg-node-02",
+        period="all",
+        now_utc=fixed_now,
+        rows=[
+            {
+                "bucket_at": datetime(2026, 12, 1, 16, 0, tzinfo=timezone.utc),  # 2026-12-02 MYT
+                "latest_sample_at": datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc),
+                "sample_count": 2,
+                "sum_gas_ppm": None,
+                "cnt_gas_ppm": 0,
+                "peak_gas_ppm": None,
+                "sum_lpg_weight_kg": 23.0,
+                "cnt_lpg_weight_kg": 2,
+                "sum_lpg_percent": 160.0,
+                "cnt_lpg_percent": 2,
+                "sum_temperature": 56.0,
+                "cnt_temperature": 2,
+                "sum_humidity": 120.0,
+                "cnt_humidity": 2,
+                "latest_gas_ppm": None,
+                "latest_lpg_weight_kg": 11.5,
+                "latest_lpg_percent": 80.0,
+                "latest_temperature": 28.0,
+                "latest_humidity": 60.0,
+            },
+            {
+                "bucket_at": datetime(2026, 12, 3, 16, 0, tzinfo=timezone.utc),  # 2026-12-04 MYT
+                "latest_sample_at": fixed_now,
+                "sample_count": 1,
+                "sum_gas_ppm": 18.0,
+                "cnt_gas_ppm": 1,
+                "peak_gas_ppm": 18.0,
+                "sum_lpg_weight_kg": 10.5,
+                "cnt_lpg_weight_kg": 1,
+                "sum_lpg_percent": 75.0,
+                "cnt_lpg_percent": 1,
+                "sum_temperature": 29.0,
+                "cnt_temperature": 1,
+                "sum_humidity": 70.0,
+                "cnt_humidity": 1,
+                "latest_gas_ppm": 18.0,
+                "latest_lpg_weight_kg": 10.5,
+                "latest_lpg_percent": 75.0,
+                "latest_temperature": 29.0,
+                "latest_humidity": 70.0,
+            },
+        ],
+    )
+    assert agg_res["summary"]["sample_count"] == 3
+    assert agg_res["summary"]["avg_gas_ppm"] == 18.0
+    assert agg_res["summary"]["peak_gas_ppm"] == 18.0
+    assert agg_res["summary"]["latest_lpg_weight_kg"] == 10.5
+    assert [pt["bucket"] for pt in agg_res["series"]] == ["2026-12-02", "2026-12-03", "2026-12-04"]
+
+
+def test_lpg_maintenance_status_skips_history_query_when_presence_samples_exist(monkeypatch):
+    now = datetime.now(timezone.utc)
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {
+            "id": DEVICE,
+            "gateway_id": GW,
+            "source_id": "lpg-01",
+            "label": "Tank 01",
+            "capacity_kg": 14.0,
+            "status": "active",
+            "gateway_status": "active",
+            "latest_gateway_receipt_at": now - timedelta(seconds=2),
+            "latest_payload": {"gross_weight_kg": 30.5},
+            "latest_quality": {
+                "recent_samples": [
+                    {"gross_weight_kg": 30.50, "sample_at": (now - timedelta(seconds=2)).isoformat(), "weight_valid": True},
+                    {"gross_weight_kg": 30.52, "sample_at": (now - timedelta(seconds=6)).isoformat(), "weight_valid": True},
+                    {"gross_weight_kg": 30.48, "sample_at": (now - timedelta(seconds=10)).isoformat(), "weight_valid": True},
+                ]
+            },
+        },
+        {"cylinder_tare_kg": 16.5, "cfg_rated_capacity_kg": 14.0, "stability_tolerance_kg": 0.25},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn))
+    res = lpg.get_lpg_maintenance_status(BRANCH, "lpg-01", {"id": USER})
+    assert res["stability"]["stable"] is True
+    assert not any("telemetry_observations" in c.args[0] for c in conn.execute.call_args_list)

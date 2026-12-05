@@ -750,26 +750,24 @@ def get_lpg_maintenance_status(branch_id: UUID, source_id: str, user=Depends(_us
                limit 1""",
             (device["id"],),
         ).fetchone()
-        obs_rows = conn.execute(
-            """select gateway_receipt_at, source_recorded_at, payload, quality
-               from public.telemetry_observations
-               where device_id=%s and branch_id=%s and organization_id=%s
-               order by
-                   case
-                       when coalesce(quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                            and source_recorded_at is not null
-                            and source_recorded_at <= gateway_receipt_at + interval '60 seconds'
-                       then least(source_recorded_at, gateway_receipt_at)
-                       else gateway_receipt_at
-                   end desc,
-                   id desc
-               limit 10""",
-            (device["id"], branch_id, organization_id),
-        ).fetchall()
+        presence_quality = device.get("latest_quality") if isinstance(device.get("latest_quality"), dict) else {}
+        raw_recent = presence_quality.get("recent_samples")
+        has_presence_snapshot = device.get("latest_gateway_receipt_at") is not None
+        need_obs_fallback = not (has_presence_snapshot and isinstance(raw_recent, list) and len(raw_recent) > 0)
+        obs_rows = (
+            conn.execute(
+                """select effective_at, gateway_receipt_at, source_recorded_at, payload, quality
+                   from public.telemetry_observations
+                   where organization_id=%s and branch_id=%s and device_id=%s
+                   order by effective_at desc, id desc
+                   limit 10""",
+                (organization_id, branch_id, device["id"]),
+            ).fetchall()
+            if need_obs_fallback
+            else []
+        )
 
     lpg_config = _serialize_lpg_config({**(cfg_row or {}), "capacity_kg": device.get("capacity_kg")})
-    presence_quality = device.get("latest_quality") if isinstance(device.get("latest_quality"), dict) else {}
-    raw_recent = presence_quality.get("recent_samples")
     stability_rows: list[dict[str, Any]] = []
     if isinstance(raw_recent, list) and raw_recent:
         for item in raw_recent:
@@ -792,7 +790,6 @@ def get_lpg_maintenance_status(branch_id: UUID, source_id: str, user=Depends(_us
         tolerance_kg=lpg_config["stability_tolerance_kg"],
         now=now,
     )
-    has_presence_snapshot = device.get("latest_gateway_receipt_at") is not None
     latest_row = (
         {
             "record_id": "presence",
@@ -1789,37 +1786,72 @@ def aggregate_lpg_device_statistics(
     }
     valid_samples: list[tuple[datetime, dict[str, float | None]]] = []
 
-    for row in rows:
-        quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
-        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-        receipt = _utc_dt(row.get("gateway_receipt_at"))
-        source_rec = _utc_dt(row.get("source_recorded_at"))
-        source_time_quality = str(quality.get("source_time_quality") or "unknown")
-        trusted = source_time_quality in ("device_reported", "assumed_utc")
-        if trusted and source_rec is not None and receipt is not None and source_rec <= receipt + timedelta(seconds=60):
-            sample_at = min(source_rec, receipt)
-        else:
-            sample_at = receipt if receipt is not None else source_rec
-        if sample_at is None:
-            continue
-        if start_utc is not None and sample_at < start_utc:
-            continue
-        if first_day is not None and sample_at.astimezone(MYT_ZONE).date() < first_day:
-            continue
+    if rows and "bucket_at" in rows[0]:
+        for row in rows:
+            sample_at = _utc_dt(row.get("bucket_at"))
+            if sample_at is None:
+                continue
+            if start_utc is not None and sample_at < start_utc:
+                continue
+            if first_day is not None and sample_at.astimezone(MYT_ZONE).date() < first_day:
+                continue
+            row_count = int(row.get("sample_count") or 0)
+            if row_count <= 0:
+                continue
+            totals["sample_count"] += row_count
+            row_metrics: dict[str, tuple[float, int]] = {}
+            for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+                s_val = _finite_number(row.get(f"sum_{key}"))
+                c_val = int(row.get(f"cnt_{key}") or 0)
+                if s_val is not None and c_val > 0:
+                    totals[key][0] += s_val
+                    totals[key][1] += c_val
+                    row_metrics[key] = (s_val, c_val)
+                else:
+                    row_metrics[key] = (0.0, 0)
+            row_peak = _finite_number(row.get("peak_gas_ppm"))
+            if row_peak is not None and (peak_gas_ppm is None or row_peak > peak_gas_ppm):
+                peak_gas_ppm = round(row_peak, 1)
+            row_latest_at = _utc_dt(row.get("latest_sample_at")) or sample_at
+            if latest_ts is None or row_latest_at >= latest_ts:
+                latest_ts = row_latest_at
+                for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+                    l_val = _finite_number(row.get(f"latest_{key}"))
+                    if l_val is not None:
+                        latest_metrics[key] = l_val
+            valid_samples.append((sample_at, {"__agg__": (row_count, row_metrics)}))
+    else:
+        for row in rows:
+            quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+            payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+            receipt = _utc_dt(row.get("gateway_receipt_at"))
+            source_rec = _utc_dt(row.get("source_recorded_at"))
+            source_time_quality = str(quality.get("source_time_quality") or "unknown")
+            trusted = source_time_quality in ("device_reported", "assumed_utc")
+            if trusted and source_rec is not None and receipt is not None and source_rec <= receipt + timedelta(seconds=60):
+                sample_at = min(source_rec, receipt)
+            else:
+                sample_at = receipt if receipt is not None else source_rec
+            if sample_at is None:
+                continue
+            if start_utc is not None and sample_at < start_utc:
+                continue
+            if first_day is not None and sample_at.astimezone(MYT_ZONE).date() < first_day:
+                continue
 
-        metrics = _extract_lpg_stat_metrics(payload, quality)
-        valid_samples.append((sample_at, metrics))
-        _add_lpg_sample_to_acc(totals, metrics)
+            metrics = _extract_lpg_stat_metrics(payload, quality)
+            valid_samples.append((sample_at, metrics))
+            _add_lpg_sample_to_acc(totals, metrics)
 
-        if metrics["gas_ppm"] is not None:
-            if peak_gas_ppm is None or metrics["gas_ppm"] > peak_gas_ppm:
-                peak_gas_ppm = round(metrics["gas_ppm"], 1)
+            if metrics["gas_ppm"] is not None:
+                if peak_gas_ppm is None or metrics["gas_ppm"] > peak_gas_ppm:
+                    peak_gas_ppm = round(metrics["gas_ppm"], 1)
 
-        if latest_ts is None or sample_at >= latest_ts:
-            latest_ts = sample_at
-            for key, val in metrics.items():
-                if val is not None:
-                    latest_metrics[key] = val
+            if latest_ts is None or sample_at >= latest_ts:
+                latest_ts = sample_at
+                for key, val in metrics.items():
+                    if val is not None:
+                        latest_metrics[key] = val
 
     series: list[dict[str, Any]] = []
     granularity: str = "day"
@@ -1829,7 +1861,15 @@ def aggregate_lpg_device_statistics(
         for sample_at, metrics in valid_samples:
             local_min = sample_at.astimezone(MYT_ZONE).replace(second=0, microsecond=0)
             acc = minute_buckets.setdefault(local_min, _new_lpg_bucket_acc())
-            _add_lpg_sample_to_acc(acc, metrics)
+            if "__agg__" in metrics:
+                row_count, row_metrics = metrics["__agg__"]  # type: ignore[misc]
+                acc["sample_count"] += row_count
+                for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+                    s_val, c_val = row_metrics[key]
+                    acc[key][0] += s_val
+                    acc[key][1] += c_val
+            else:
+                _add_lpg_sample_to_acc(acc, metrics)
 
         active_count = len(minute_buckets)
         if active_count <= 180:
@@ -1875,7 +1915,15 @@ def aggregate_lpg_device_statistics(
             if local_day < earliest_observed_day:
                 earliest_observed_day = local_day
             acc = day_buckets.setdefault(local_day, _new_lpg_bucket_acc())
-            _add_lpg_sample_to_acc(acc, metrics)
+            if "__agg__" in metrics:
+                row_count, row_metrics = metrics["__agg__"]  # type: ignore[misc]
+                acc["sample_count"] += row_count
+                for key in ("gas_ppm", "lpg_weight_kg", "lpg_percent", "temperature", "humidity"):
+                    s_val, c_val = row_metrics[key]
+                    acc[key][0] += s_val
+                    acc[key][1] += c_val
+            else:
+                _add_lpg_sample_to_acc(acc, metrics)
 
         if first_day is not None:
             axis_start = first_day
@@ -1954,27 +2002,85 @@ def get_lpg_device_statistics(
             branch_id,
             source_id,
         )
-        if start_utc is None:
-            rows = conn.execute(
-                """select o.gateway_receipt_at, o.source_recorded_at, o.payload, o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = %s
-                     and o.organization_id = %s
-                     and o.device_id = %s
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_id, member["organization_id"], device["id"]),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """select o.gateway_receipt_at, o.source_recorded_at, o.payload, o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = %s
-                     and o.organization_id = %s
-                     and o.device_id = %s
-                     and o.gateway_receipt_at >= %s
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_id, member["organization_id"], device["id"], start_utc - timedelta(minutes=2)),
-            ).fetchall()
+        trunc_unit = "minute" if period == "day" else "day"
+        num_re = r"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"
+        time_filter = "" if start_utc is None else "and o.effective_at >= %s"
+        sql_params: tuple[Any, ...] = (
+            (trunc_unit, member["organization_id"], branch_id, device["id"])
+            if start_utc is None
+            else (trunc_unit, member["organization_id"], branch_id, device["id"], start_utc)
+        )
+        rows = conn.execute(
+            f"""with parsed as materialized (
+                    select
+                        o.id,
+                        o.effective_at,
+                        (date_trunc(%s, o.effective_at at time zone 'Asia/Kuala_Lumpur') at time zone 'Asia/Kuala_Lumpur') as bucket_at,
+                        case
+                            when o.quality->>'ppm_calibrated' = 'true'
+                             and coalesce(o.quality->>'gas_condition', '') not in ('unconfigured', 'out_of_range', 'unavailable')
+                             and (o.payload->>'estimated_ppm') ~ '{num_re}'
+                             and (o.payload->>'estimated_ppm')::double precision >= 0
+                            then (o.payload->>'estimated_ppm')::double precision
+                        end as gas_ppm,
+                        case
+                            when coalesce(o.quality->>'weight_valid', 'true') <> 'false'
+                             and coalesce(o.quality->>'maintenance_mode', 'false') <> 'true'
+                             and coalesce(o.quality->>'weight_evaluation_paused', 'false') <> 'true'
+                             and (o.payload->>'lpg_weight_kg') ~ '{num_re}'
+                             and (o.payload->>'lpg_weight_kg')::double precision >= 0
+                            then (o.payload->>'lpg_weight_kg')::double precision
+                        end as lpg_weight_kg,
+                        case
+                            when coalesce(o.quality->>'weight_valid', 'true') <> 'false'
+                             and coalesce(o.quality->>'maintenance_mode', 'false') <> 'true'
+                             and coalesce(o.quality->>'weight_evaluation_paused', 'false') <> 'true'
+                             and (o.payload->>'lpg_percent') ~ '{num_re}'
+                             and (o.payload->>'lpg_percent')::double precision between 0 and 100
+                            then (o.payload->>'lpg_percent')::double precision
+                        end as lpg_percent,
+                        case
+                            when coalesce(o.quality->>'temperature_valid', 'true') <> 'false'
+                             and (o.payload->>'temperature') ~ '{num_re}'
+                            then (o.payload->>'temperature')::double precision
+                        end as temperature,
+                        case
+                            when coalesce(o.quality->>'humidity_valid', 'true') <> 'false'
+                             and (o.payload->>'humidity') ~ '{num_re}'
+                             and (o.payload->>'humidity')::double precision between 0 and 100
+                            then (o.payload->>'humidity')::double precision
+                        end as humidity
+                    from public.telemetry_observations o
+                    where o.organization_id = %s
+                      and o.branch_id = %s
+                      and o.device_id = %s
+                      {time_filter}
+                )
+                select
+                    bucket_at,
+                    max(effective_at) as latest_sample_at,
+                    count(*)::int as sample_count,
+                    sum(gas_ppm) as sum_gas_ppm,
+                    count(gas_ppm)::int as cnt_gas_ppm,
+                    max(gas_ppm) as peak_gas_ppm,
+                    sum(lpg_weight_kg) as sum_lpg_weight_kg,
+                    count(lpg_weight_kg)::int as cnt_lpg_weight_kg,
+                    sum(lpg_percent) as sum_lpg_percent,
+                    count(lpg_percent)::int as cnt_lpg_percent,
+                    sum(temperature) as sum_temperature,
+                    count(temperature)::int as cnt_temperature,
+                    sum(humidity) as sum_humidity,
+                    count(humidity)::int as cnt_humidity,
+                    (array_agg(gas_ppm order by effective_at desc, id desc) filter (where gas_ppm is not null))[1] as latest_gas_ppm,
+                    (array_agg(lpg_weight_kg order by effective_at desc, id desc) filter (where lpg_weight_kg is not null))[1] as latest_lpg_weight_kg,
+                    (array_agg(lpg_percent order by effective_at desc, id desc) filter (where lpg_percent is not null))[1] as latest_lpg_percent,
+                    (array_agg(temperature order by effective_at desc, id desc) filter (where temperature is not null))[1] as latest_temperature,
+                    (array_agg(humidity order by effective_at desc, id desc) filter (where humidity is not null))[1] as latest_humidity
+                from parsed
+                group by 1
+                order by 1""",
+            sql_params,
+        ).fetchall()
 
     return aggregate_lpg_device_statistics(
         source_id=source_id,

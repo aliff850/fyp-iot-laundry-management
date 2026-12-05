@@ -679,6 +679,21 @@ def aggregate_branch_overview_analytics(
         node_key = (t_branch, source_id)
         if node_key not in lpg_by_key:
             continue
+        if "sum_ppm" in row and "sample_count" in row:
+            cnt = int(row.get("sample_count") or 0)
+            sum_ppm = _finite_non_negative(row.get("sum_ppm"))
+            if cnt <= 0 or sum_ppm is None:
+                continue
+            calibrated_node_keys_seen.add(node_key)
+            bucket_key = _bucket_key_for_dt(row.get("effective_at"), granularity, zone)
+            if bucket_key not in bucket_keys:
+                continue
+            node_acc = bucket_node_sums[bucket_key].setdefault(node_key, [0.0, 0])
+            node_acc[0] += sum_ppm
+            node_acc[1] += cnt
+            node_totals[node_key][0] += sum_ppm
+            node_totals[node_key][1] += cnt
+            continue
         payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
         quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
         if quality.get("ppm_calibrated") is not True:
@@ -1037,48 +1052,52 @@ def _fetch_analytics_for_branches(
 
     lpg_device_ids = [row["id"] for row in lpg_nodes]
     if lpg_device_ids:
+        trunc_unit = "hour" if period == "day" else "day"
+        ppm_filter = """
+            and o.quality->>'ppm_calibrated' = 'true'
+            and o.payload ? 'estimated_ppm'
+            and (o.payload->>'estimated_ppm') ~ '^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+        """
         if period == "all":
             telemetry_rows = conn.execute(
-                """select o.source_id, o.branch_id,
-                          case
-                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                                   and o.source_recorded_at is not null
-                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-                              then least(o.source_recorded_at, o.gateway_receipt_at)
-                              else o.gateway_receipt_at
-                          end as effective_at,
-                          o.payload,
-                          o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = any(%s)
-                     and o.organization_id = %s
-                     and o.device_id = any(%s)
-                     and o.quality->>'ppm_calibrated' = 'true'
-                     and o.payload ? 'estimated_ppm'
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_ids, org_id, lpg_device_ids),
+                f"""with pts as materialized (
+                        select o.source_id, o.branch_id,
+                               (date_trunc(%s, o.effective_at at time zone 'Asia/Kuala_Lumpur') at time zone 'Asia/Kuala_Lumpur') as effective_at,
+                               (o.payload->>'estimated_ppm')::double precision as ppm
+                        from public.telemetry_observations o
+                        where o.organization_id = %s
+                          and o.branch_id = any(%s)
+                          and o.device_id = any(%s)
+                          {ppm_filter}
+                    )
+                    select source_id, branch_id, effective_at,
+                           count(*)::int as sample_count,
+                           sum(ppm) as sum_ppm
+                    from pts
+                    group by 1, 2, 3
+                    order by 3, 1""",
+                (trunc_unit, org_id, branch_ids, lpg_device_ids),
             ).fetchall()
         else:
             telemetry_rows = conn.execute(
-                """select o.source_id, o.branch_id,
-                          case
-                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                                   and o.source_recorded_at is not null
-                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-                              then least(o.source_recorded_at, o.gateway_receipt_at)
-                              else o.gateway_receipt_at
-                          end as effective_at,
-                          o.payload,
-                          o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = any(%s)
-                     and o.organization_id = %s
-                     and o.device_id = any(%s)
-                     and o.gateway_receipt_at >= %s
-                     and o.quality->>'ppm_calibrated' = 'true'
-                     and o.payload ? 'estimated_ppm'
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_ids, org_id, lpg_device_ids, start_utc - timedelta(minutes=2)),
+                f"""with pts as materialized (
+                        select o.source_id, o.branch_id,
+                               (date_trunc(%s, o.effective_at at time zone 'Asia/Kuala_Lumpur') at time zone 'Asia/Kuala_Lumpur') as effective_at,
+                               (o.payload->>'estimated_ppm')::double precision as ppm
+                        from public.telemetry_observations o
+                        where o.organization_id = %s
+                          and o.branch_id = any(%s)
+                          and o.device_id = any(%s)
+                          and o.effective_at >= %s
+                          {ppm_filter}
+                    )
+                    select source_id, branch_id, effective_at,
+                           count(*)::int as sample_count,
+                           sum(ppm) as sum_ppm
+                    from pts
+                    group by 1, 2, 3
+                    order by 3, 1""",
+                (trunc_unit, org_id, branch_ids, lpg_device_ids, start_utc),
             ).fetchall()
     else:
         telemetry_rows = []
