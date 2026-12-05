@@ -229,7 +229,7 @@ def test_synthesize_report_narrative_falls_back_cleanly_when_unconfigured(monkey
 def test_synthesize_report_narrative_calls_openai_compatible_endpoint_without_pii(monkeypatch):
     monkeypatch.setenv("REPORT_LLM_API_BASE_URL", "https://api.groq.com/openai/v1")
     monkeypatch.setenv("REPORT_LLM_API_KEY", "test-groq-key")
-    monkeypatch.setenv("REPORT_LLM_MODEL", "llama-3.1-8b-instant")
+    monkeypatch.delenv("REPORT_LLM_MODEL", raising=False)
 
     captured: dict = {}
 
@@ -238,7 +238,7 @@ def test_synthesize_report_narrative_calls_openai_compatible_endpoint_without_pi
 
         def json(self):
             return {
-                "model": "llama-3.1-8b-instant",
+                "model": "openai/gpt-oss-20b",
                 "choices": [
                     {
                         "message": {
@@ -282,13 +282,62 @@ def test_synthesize_report_narrative_calls_openai_compatible_endpoint_without_pi
     narrative = branch_reports.synthesize_report_narrative(facts)
 
     assert narrative["source"] == "llm"
-    assert narrative["model"] == "llama-3.1-8b-instant"
+    assert narrative["model"] == "openai/gpt-oss-20b"
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer test-groq-key"
+    assert captured["json"]["model"] == "openai/gpt-oss-20b"
+    assert captured["json"]["max_completion_tokens"] == 1024
+    assert captured["json"]["reasoning_effort"] == "low"
+    assert "max_tokens" not in captured["json"]
     sent_payload = json.loads(captured["json"]["messages"][1]["content"])
     assert "email" not in sent_payload
     assert "phone" not in sent_payload
     assert sent_payload["health_score_pct"] == health["score"]
+
+
+def test_synthesize_report_narrative_maps_model_not_found(monkeypatch):
+    monkeypatch.setenv("REPORT_LLM_API_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("REPORT_LLM_API_KEY", "test-groq-key")
+
+    class NotFoundResponse:
+        status_code = 404
+
+        def json(self):
+            return {
+                "error": {
+                    "message": "The model does not exist",
+                    "type": "invalid_request_error",
+                    "code": "model_not_found",
+                }
+            }
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            return NotFoundResponse()
+
+    monkeypatch.setattr(branch_reports.httpx, "Client", FakeClient)
+    analytics = _sample_analytics()
+    health = branch_reports.compute_health_score(analytics)
+    facts = branch_reports._extract_llm_facts(
+        organization_name="SpinSense Laundry",
+        scope="all",
+        scope_label="All Branches",
+        period="week",
+        analytics=analytics,
+        health=health,
+    )
+    narrative = branch_reports.synthesize_report_narrative(facts)
+    assert narrative["source"] == "rule_based_fallback"
+    assert narrative["fallback_reason"] == "model_not_found"
 
 
 def test_synthesize_report_narrative_handles_upstream_timeout(monkeypatch):
@@ -406,8 +455,9 @@ def test_report_endpoint_rejects_day_period_and_foreign_branch(monkeypatch):
         main.app.dependency_overrides.pop(_user, None)
 
 
-def test_report_endpoint_returns_single_branch_report_payload(monkeypatch):
-    monkeypatch.delenv("REPORT_LLM_API_BASE_URL", raising=False)
+def test_report_endpoint_defaults_to_standard_summary_and_supports_opt_in_llm(monkeypatch):
+    monkeypatch.setenv("REPORT_LLM_API_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("REPORT_LLM_API_KEY", "test-groq-key")
     conn = MagicMock()
 
     def execute(sql, _params=()):
@@ -438,6 +488,20 @@ def test_report_endpoint_returns_single_branch_report_payload(monkeypatch):
         lambda **_kwargs: _sample_analytics(scope=str(BRANCH_A)),
     )
 
+    llm_calls = 0
+
+    def fake_synthesize(_facts):
+        nonlocal llm_calls
+        llm_calls += 1
+        return {
+            "summary": "AI synthesized report overview across 50 completed cycles.",
+            "source": "llm",
+            "model": "openai/gpt-oss-20b",
+            "fallback_reason": None,
+        }
+
+    monkeypatch.setattr(branch_reports, "synthesize_report_narrative", fake_synthesize)
+
     @contextmanager
     def db(**_kwargs):
         yield conn
@@ -458,7 +522,17 @@ def test_report_endpoint_returns_single_branch_report_payload(monkeypatch):
         assert body["period"] == "month"
         assert body["period_label"] == "Last 30 Days"
         assert body["health"]["score"] == 100
-        assert body["narrative"]["source"] == "rule_based_fallback"
-        assert body["analytics"]["summary"]["completed_cycles"] == 50
+        assert body["narrative"]["source"] == "rule_based"
+        assert body["narrative"]["fallback_reason"] is None
+        assert llm_calls == 0
+
+        resp_ai = client.post(
+            "/organization/reports/generate",
+            json={"branch_id": str(BRANCH_A), "period": "month", "use_llm": True},
+        )
+        assert resp_ai.status_code == 200
+        assert resp_ai.json()["narrative"]["source"] == "llm"
+        assert resp_ai.json()["narrative"]["model"] == "openai/gpt-oss-20b"
+        assert llm_calls == 1
     finally:
         main.app.dependency_overrides.pop(_user, None)

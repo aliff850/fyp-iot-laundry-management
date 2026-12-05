@@ -145,6 +145,32 @@ export function computeReportModuleLayout(
   }));
 }
 
+/** Group module slots into explicit print-safe rows (pairs of half-width slots or a single full-width slot). */
+export function groupReportModuleRows(
+  slots: ReportLayoutSlot[]
+): ReportLayoutSlot[][] {
+  const rows: ReportLayoutSlot[][] = [];
+  let pendingHalf: ReportLayoutSlot | null = null;
+  for (const slot of slots) {
+    if (slot.colSpanClass === "lg:col-span-12") {
+      if (pendingHalf) {
+        rows.push([pendingHalf]);
+        pendingHalf = null;
+      }
+      rows.push([slot]);
+    } else if (pendingHalf) {
+      rows.push([pendingHalf, slot]);
+      pendingHalf = null;
+    } else {
+      pendingHalf = slot;
+    }
+  }
+  if (pendingHalf) {
+    rows.push([pendingHalf]);
+  }
+  return rows;
+}
+
 export interface ReportModuleGridProps {
   analytics: BranchOverviewAnalytics;
   viewingAllBranches: boolean;
@@ -173,6 +199,7 @@ export function ReportModuleGrid({
     () => computeReportModuleLayout(enabledModules, viewingAllBranches),
     [enabledModules, viewingAllBranches]
   );
+  const slotRows = useMemo(() => groupReportModuleRows(slots), [slots]);
 
   const summary = analytics.summary;
   const incidentMetrics = analytics.incident_metrics;
@@ -317,499 +344,505 @@ export function ReportModuleGrid({
     completion_rate_pct: null,
   };
 
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {slots.map((slot) => {
-        if (slot.key === "kpi_summary") {
-          return (
-            <div key={slot.key} className={slot.colSpanClass}>
-              <dl
-                aria-label="Report KPI summary"
-                className="report-card-avoid-break grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
-              >
-                <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Est. revenue
-                  </dt>
-                  <dd
-                    className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
-                  >
-                    RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Completed cycles
-                  </dt>
-                  <dd
-                    className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
-                  >
-                    {summary.completed_cycles}
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Total runtime
-                  </dt>
-                  <dd
-                    className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
-                  >
-                    {Number(summary.running_minutes || 0).toFixed(1)} min
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Incidents
-                  </dt>
-                  <dd
-                    className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${
-                      (incidentMetrics?.total_incidents ?? 0) > 0
-                        ? palette.warningText
-                        : palette.ink
-                    }`}
-                  >
-                    {incidentMetrics?.total_incidents ?? summary.incidents_total ?? 0}
-                  </dd>
-                </div>
-                <div className={`col-span-2 min-w-0 rounded-xl border p-3.5 sm:col-span-1 ${palette.card}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Customer reports
-                  </dt>
-                  <dd
-                    className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${
-                      activeComplaints > 0 ? palette.warningText : palette.ink
-                    }`}
-                  >
-                    {totalComplaints}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          );
-        }
+  const renderSlot = (slot: ReportLayoutSlot) => {
+    const spanClass =
+      slot.colSpanClass === "lg:col-span-12"
+        ? "lg:col-span-12 print:col-span-12"
+        : "lg:col-span-6 print:col-span-6";
 
-        if (slot.key === "revenue_trend") {
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  {revenueView.heading}
-                </h3>
-                <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
-                  RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {analytics.revenue_series.length === 0 ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No revenue intervals recorded yet.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel="Estimated revenue trend chart"
-                    buildConfig={revenueChartConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "branch_comparison") {
-          const hasBranchActivity = branchBreakdown.some((item) =>
-            branchMetric === "revenue"
-              ? Number(item.estimated_revenue_myr || 0) > 0
-              : item.completed_cycles > 0
-          );
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Branch Activity Comparison
-                </h3>
-                <div
-                  role="group"
-                  aria-label="Report branch comparison metric"
-                  className="report-no-print flex flex-wrap gap-1.5"
-                >
-                  {(
-                    [
-                      ["revenue", "Revenue"],
-                      ["cycles", "Cycles"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <Button
-                      key={key}
-                      variant={branchMetric === key ? "primary" : "subtle"}
-                      size="sm"
-                      aria-pressed={branchMetric === key}
-                      onClick={() => setBranchMetric(key)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {!hasBranchActivity ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No branch activity recorded for this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel={`Branch Activity Comparison donut chart showing ${branchMetric}`}
-                    buildConfig={branchComparisonConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "branch_reliability") {
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Branch Reliability
-                </h3>
-                <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
-                  {totalReliabilityIncidents > 0
-                    ? `${totalReliabilityIncidents} incidents`
-                    : "No incidents recorded"}
-                </span>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {branchReliability.length === 0 ||
-                totalReliabilityIncidents === 0 ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No incidents recorded across branches for this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel="Branch Reliability combi chart"
-                    buildConfig={reliabilityConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "machine_performance") {
-          const totalBreakdowns = orderedMachines.reduce(
-            (sum, m) => sum + (m.breakdown_count ?? 0),
-            0
-          );
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Machine Performance
-                </h3>
-                <div
-                  role="group"
-                  aria-label="Report machine metric"
-                  className="report-no-print flex flex-wrap gap-1.5"
-                >
-                  {(
-                    [
-                      ["cycles", "Cycles"],
-                      ["breakdowns", "Breakdowns"],
-                      ["revenue", "Revenue"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <Button
-                      key={key}
-                      variant={machineMetric === key ? "primary" : "subtle"}
-                      size="sm"
-                      aria-pressed={machineMetric === key}
-                      onClick={() => setMachineMetric(key)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {orderedMachines.length === 0 ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No approved machines in this branch.
-                  </div>
-                ) : machineMetric === "breakdowns" && totalBreakdowns === 0 ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No machine errors recorded in this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel={`Machine performance chart showing ${machineMetric}`}
-                    buildConfig={machineConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "program_mix") {
-          const hasProgramActivity = programBreakdown.some(
-            (item) => item.completed_cycles > 0
-          );
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>Program Mix</h3>
-                <span className={`text-xs font-medium ${palette.muted}`}>
-                  {programBreakdown[0]?.label
-                    ? `Top: ${programBreakdown[0].label}`
-                    : "Completed cycles"}
-                </span>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {!hasProgramActivity ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No completed program cycles in this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel="Program Mix donut chart"
-                    buildConfig={programMixConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "peak_hours") {
-          const hasHourly = hourlyDemand.some((pt) => pt.completed_cycles > 0);
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Peak Demand Hours
-                </h3>
-                <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
-                  {peakHourLabel ? `Peak ${peakHourLabel} MYT` : "Hourly MYT"}
-                </span>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {!hasHourly ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No completed cycles recorded for this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel="Peak demand hours bar chart"
-                    buildConfig={hourlyConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "cycle_reliability") {
-          const completionText =
-            cycleOutcomes.completion_rate_pct !== null
-              ? `${cycleOutcomes.completion_rate_pct.toFixed(1)}% completion`
-              : "No recorded cycles";
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Cycle Reliability
-                </h3>
-                <span className={`text-xs font-semibold tabular-nums ${palette.muted}`}>
-                  {completionText}
-                </span>
-              </div>
-              <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Completed
-                  </dt>
-                  <dd
-                    className={`mt-1 text-xl font-bold tabular-nums ${palette.positiveText}`}
-                  >
-                    {cycleOutcomes.completed}
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Stopped
-                  </dt>
-                  <dd
-                    className={`mt-1 text-xl font-bold tabular-nums ${palette.ink}`}
-                  >
-                    {cycleOutcomes.stopped}
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Faulted
-                  </dt>
-                  <dd
-                    className={`mt-1 text-xl font-bold tabular-nums ${
-                      cycleOutcomes.faulted > 0 ? palette.negativeText : palette.ink
-                    }`}
-                  >
-                    {cycleOutcomes.faulted}
-                  </dd>
-                </div>
-                <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
-                  <dt className={`text-xs font-medium ${palette.muted}`}>
-                    Interrupted
-                  </dt>
-                  <dd
-                    className={`mt-1 text-xl font-bold tabular-nums ${palette.ink}`}
-                  >
-                    {cycleOutcomes.interrupted}
-                  </dd>
-                </div>
-              </dl>
-              <div className={`mt-4 border-t pt-3 text-xs ${palette.borderRule} ${palette.muted}`}>
-                Total recorded outcomes:{" "}
-                <span className={`font-semibold tabular-nums ${palette.ink}`}>
-                  {cycleOutcomes.total}
-                </span>
-              </div>
-            </section>
-          );
-        }
-
-        if (slot.key === "incident_metrics") {
-          const hasIncidents =
-            (incidentMetrics?.total_incidents ?? 0) > 0 &&
-            incidentSeries.length > 0;
-          return (
-            <section
-              key={slot.key}
-              className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                  Incident Metrics
-                </h3>
-                <dl className="flex flex-wrap items-center gap-4 text-xs">
-                  <div className="flex items-baseline gap-1.5">
-                    <dt className={palette.faint}>Critical</dt>
-                    <dd className={`font-semibold tabular-nums ${palette.ink}`}>
-                      {incidentMetrics?.critical_count ?? 0}
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline gap-1.5">
-                    <dt className={palette.faint}>Unresolved</dt>
-                    <dd className={`font-semibold tabular-nums ${palette.ink}`}>
-                      {unresolvedIncidents}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-              <div className="mt-3 h-52 w-full min-w-0">
-                {!hasIncidents ? (
-                  <div
-                    className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
-                  >
-                    No incidents recorded in this timeframe.
-                  </div>
-                ) : (
-                  <ChartCanvas
-                    ariaLabel="Incident severity trend chart"
-                    buildConfig={incidentChartConfig}
-                    themeOverride={chartThemeOverride}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        }
-
-        const hasComplaints =
-          totalComplaints > 0 && analytics.complaints.series.length > 0;
-        return (
-          <section
-            key={slot.key}
-            className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${slot.colSpanClass}`}
+    if (slot.key === "kpi_summary") {
+      return (
+        <div key={slot.key} className={spanClass}>
+          <dl
+            aria-label="Report KPI summary"
+            className="report-card-avoid-break grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 print:grid-cols-5 print:gap-3"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                Customer Reports
-              </h3>
-              <dl className="flex flex-wrap items-center gap-4 text-xs">
-                <div className="flex items-baseline gap-1.5">
-                  <dt className={palette.faint}>Active</dt>
-                  <dd className={`font-semibold tabular-nums ${palette.ink}`}>
-                    {activeComplaints}
-                  </dd>
-                </div>
-                <div className="flex items-baseline gap-1.5">
-                  <dt className={palette.faint}>Resolved</dt>
-                  <dd className={`font-semibold tabular-nums ${palette.ink}`}>
-                    {resolvedComplaints}
-                  </dd>
-                </div>
-              </dl>
+            <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Est. revenue
+              </dt>
+              <dd
+                className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
+              >
+                RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
+              </dd>
             </div>
-            <div className="mt-3 h-52 w-full min-w-0">
-              {!hasComplaints ? (
-                <div
-                  className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+            <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Completed cycles
+              </dt>
+              <dd
+                className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
+              >
+                {summary.completed_cycles}
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Total runtime
+              </dt>
+              <dd
+                className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${palette.ink}`}
+              >
+                {Number(summary.running_minutes || 0).toFixed(1)} min
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-xl border p-3.5 ${palette.card}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Incidents
+              </dt>
+              <dd
+                className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${
+                  (incidentMetrics?.total_incidents ?? 0) > 0
+                    ? palette.warningText
+                    : palette.ink
+                }`}
+              >
+                {incidentMetrics?.total_incidents ?? summary.incidents_total ?? 0}
+              </dd>
+            </div>
+            <div
+              className={`col-span-2 min-w-0 rounded-xl border p-3.5 sm:col-span-1 print:col-span-1 ${palette.card}`}
+            >
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Customer reports
+              </dt>
+              <dd
+                className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${
+                  activeComplaints > 0 ? palette.warningText : palette.ink
+                }`}
+              >
+                {totalComplaints}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      );
+    }
+
+    if (slot.key === "revenue_trend") {
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              {revenueView.heading}
+            </h3>
+            <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
+              RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
+            </span>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {analytics.revenue_series.length === 0 ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No revenue intervals recorded yet.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Estimated revenue trend chart"
+                buildConfig={revenueChartConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "branch_comparison") {
+      const hasBranchActivity = branchBreakdown.some((item) =>
+        branchMetric === "revenue"
+          ? Number(item.estimated_revenue_myr || 0) > 0
+          : item.completed_cycles > 0
+      );
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Branch Activity Comparison
+            </h3>
+            <div
+              role="group"
+              aria-label="Report branch comparison metric"
+              className="report-no-print flex flex-wrap gap-1.5"
+            >
+              {(
+                [
+                  ["revenue", "Revenue"],
+                  ["cycles", "Cycles"],
+                ] as const
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  variant={branchMetric === key ? "primary" : "subtle"}
+                  size="sm"
+                  aria-pressed={branchMetric === key}
+                  onClick={() => setBranchMetric(key)}
                 >
-                  No customer complaints recorded in this timeframe.
-                </div>
-              ) : (
-                <ChartCanvas
-                  ariaLabel="Customer complaints breakdown chart"
-                  buildConfig={complaintsChartConfig}
-                  themeOverride={chartThemeOverride}
-                />
-              )}
+                  {label}
+                </Button>
+              ))}
             </div>
-          </section>
-        );
-      })}
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {!hasBranchActivity ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No branch activity recorded for this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel={`Branch Activity Comparison donut chart showing ${branchMetric}`}
+                buildConfig={branchComparisonConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "branch_reliability") {
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Branch Reliability
+            </h3>
+            <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
+              {totalReliabilityIncidents > 0
+                ? `${totalReliabilityIncidents} incidents`
+                : "No incidents recorded"}
+            </span>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {branchReliability.length === 0 || totalReliabilityIncidents === 0 ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No incidents recorded across branches for this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Branch Reliability combi chart"
+                buildConfig={reliabilityConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "machine_performance") {
+      const totalBreakdowns = orderedMachines.reduce(
+        (sum, m) => sum + (m.breakdown_count ?? 0),
+        0
+      );
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Machine Performance
+            </h3>
+            <div
+              role="group"
+              aria-label="Report machine metric"
+              className="report-no-print flex flex-wrap gap-1.5"
+            >
+              {(
+                [
+                  ["cycles", "Cycles"],
+                  ["breakdowns", "Breakdowns"],
+                  ["revenue", "Revenue"],
+                ] as const
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  variant={machineMetric === key ? "primary" : "subtle"}
+                  size="sm"
+                  aria-pressed={machineMetric === key}
+                  onClick={() => setMachineMetric(key)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {orderedMachines.length === 0 ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No approved machines in this branch.
+              </div>
+            ) : machineMetric === "breakdowns" && totalBreakdowns === 0 ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No machine errors recorded in this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel={`Machine performance chart showing ${machineMetric}`}
+                buildConfig={machineConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "program_mix") {
+      const hasProgramActivity = programBreakdown.some(
+        (item) => item.completed_cycles > 0
+      );
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>Program Mix</h3>
+            <span className={`text-xs font-medium ${palette.muted}`}>
+              {programBreakdown[0]?.label
+                ? `Top: ${programBreakdown[0].label}`
+                : "Completed cycles"}
+            </span>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {!hasProgramActivity ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No completed program cycles in this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Program Mix donut chart"
+                buildConfig={programMixConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "peak_hours") {
+      const hasHourly = hourlyDemand.some((pt) => pt.completed_cycles > 0);
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Peak Demand Hours
+            </h3>
+            <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
+              {peakHourLabel ? `Peak ${peakHourLabel} MYT` : "Hourly MYT"}
+            </span>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {!hasHourly ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No completed cycles recorded for this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Peak demand hours bar chart"
+                buildConfig={hourlyConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "cycle_reliability") {
+      const completionText =
+        cycleOutcomes.completion_rate_pct !== null
+          ? `${cycleOutcomes.completion_rate_pct.toFixed(1)}% completion`
+          : "No recorded cycles";
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Cycle Reliability
+            </h3>
+            <span className={`text-xs font-semibold tabular-nums ${palette.muted}`}>
+              {completionText}
+            </span>
+          </div>
+          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 print:grid-cols-4">
+            <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>Completed</dt>
+              <dd
+                className={`mt-1 text-xl font-bold tabular-nums ${palette.positiveText}`}
+              >
+                {cycleOutcomes.completed}
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>Stopped</dt>
+              <dd className={`mt-1 text-xl font-bold tabular-nums ${palette.ink}`}>
+                {cycleOutcomes.stopped}
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>Faulted</dt>
+              <dd
+                className={`mt-1 text-xl font-bold tabular-nums ${
+                  cycleOutcomes.faulted > 0 ? palette.negativeText : palette.ink
+                }`}
+              >
+                {cycleOutcomes.faulted}
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-lg border p-3 ${palette.well}`}>
+              <dt className={`text-xs font-medium ${palette.muted}`}>
+                Interrupted
+              </dt>
+              <dd className={`mt-1 text-xl font-bold tabular-nums ${palette.ink}`}>
+                {cycleOutcomes.interrupted}
+              </dd>
+            </div>
+          </dl>
+          <div
+            className={`mt-4 border-t pt-3 text-xs ${palette.borderRule} ${palette.muted}`}
+          >
+            Total recorded outcomes:{" "}
+            <span className={`font-semibold tabular-nums ${palette.ink}`}>
+              {cycleOutcomes.total}
+            </span>
+          </div>
+        </section>
+      );
+    }
+
+    if (slot.key === "incident_metrics") {
+      const hasIncidents =
+        (incidentMetrics?.total_incidents ?? 0) > 0 && incidentSeries.length > 0;
+      return (
+        <section
+          key={slot.key}
+          className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>
+              Incident Metrics
+            </h3>
+            <dl className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-baseline gap-1.5">
+                <dt className={palette.faint}>Critical</dt>
+                <dd className={`font-semibold tabular-nums ${palette.ink}`}>
+                  {incidentMetrics?.critical_count ?? 0}
+                </dd>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <dt className={palette.faint}>Unresolved</dt>
+                <dd className={`font-semibold tabular-nums ${palette.ink}`}>
+                  {unresolvedIncidents}
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+            {!hasIncidents ? (
+              <div
+                className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+              >
+                No incidents recorded in this timeframe.
+              </div>
+            ) : (
+              <ChartCanvas
+                ariaLabel="Incident severity trend chart"
+                buildConfig={incidentChartConfig}
+                themeOverride={chartThemeOverride}
+              />
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    const hasComplaints =
+      totalComplaints > 0 && analytics.complaints.series.length > 0;
+    return (
+      <section
+        key={slot.key}
+        className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className={`text-sm font-semibold ${palette.ink}`}>
+            Customer Reports
+          </h3>
+          <dl className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex items-baseline gap-1.5">
+              <dt className={palette.faint}>Active</dt>
+              <dd className={`font-semibold tabular-nums ${palette.ink}`}>
+                {activeComplaints}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className={palette.faint}>Resolved</dt>
+              <dd className={`font-semibold tabular-nums ${palette.ink}`}>
+                {resolvedComplaints}
+              </dd>
+            </div>
+          </dl>
+        </div>
+        <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          {!hasComplaints ? (
+            <div
+              className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
+            >
+              No customer complaints recorded in this timeframe.
+            </div>
+          ) : (
+            <ChartCanvas
+              ariaLabel="Customer complaints breakdown chart"
+              buildConfig={complaintsChartConfig}
+              themeOverride={chartThemeOverride}
+            />
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  return (
+    <div className="space-y-4 print:space-y-4">
+      {slotRows.map((row) => (
+        <div
+          key={row.map((s) => s.key).join("-")}
+          className="report-card-avoid-break grid grid-cols-1 gap-4 lg:grid-cols-12 print:grid-cols-12 print:gap-4"
+        >
+          {row.map((slot) => renderSlot(slot))}
+        </div>
+      ))}
     </div>
   );
 }

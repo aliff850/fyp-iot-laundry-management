@@ -57,7 +57,7 @@ export function HealthScoreMeter({
 
   return (
     <div
-      className={`report-card-avoid-break flex h-full flex-col justify-between rounded-xl border p-4 ${palette.card}`}
+      className={`report-card-avoid-break flex h-full flex-col justify-between rounded-xl border p-4 print:h-full ${palette.card}`}
     >
       <div className="flex items-center justify-between gap-2">
         <h3 className={`text-sm font-semibold ${palette.ink}`}>Branch health</h3>

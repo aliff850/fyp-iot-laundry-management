@@ -28,7 +28,7 @@ PERIOD_LABELS: dict[ReportPeriod, str] = {
     "all": "All-Time",
 }
 
-DEFAULT_LLM_MODEL = "llama-3.1-8b-instant"
+DEFAULT_LLM_MODEL = "openai/gpt-oss-20b"
 DEFAULT_LLM_TIMEOUT_SECONDS = 12.0
 
 _SYSTEM_PROMPT = (
@@ -49,6 +49,10 @@ class GenerateBranchReportRequest(BaseModel):
     period: ReportPeriod = Field(
         "month",
         description="Restricted report timeframe: 'week' (7 days), 'month' (30 days), or 'all'.",
+    )
+    use_llm: bool = Field(
+        False,
+        description="When false (default), return deterministic rule-based summary without calling external LLM.",
     )
 
     @field_validator("branch_id")
@@ -478,15 +482,22 @@ def synthesize_report_narrative(facts: dict[str, Any]) -> dict[str, Any]:
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "temperature": 0.2,
-        "max_tokens": 240,
         "messages": [
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps(facts, ensure_ascii=True)},
         ],
     }
+    lower_model = model.lower()
+    lower_base = base_url.lower()
+    if "gpt-oss" in lower_model or "api.groq.com" in lower_base:
+        payload["max_completion_tokens"] = 1024
+        if "gpt-oss" in lower_model:
+            payload["reasoning_effort"] = "low"
+    else:
+        payload["max_tokens"] = 600
 
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
@@ -496,11 +507,23 @@ def synthesize_report_narrative(facts: dict[str, Any]) -> dict[str, Any]:
                 json=payload,
             )
         if response.status_code != 200:
+            fallback_reason = f"upstream_http_{response.status_code}"
+            try:
+                err_body = response.json()
+                err_code = (
+                    err_body.get("error", {}).get("code")
+                    if isinstance(err_body, dict) and isinstance(err_body.get("error"), dict)
+                    else None
+                )
+                if err_code == "model_not_found":
+                    fallback_reason = "model_not_found"
+            except (ValueError, TypeError):
+                pass
             return {
                 "summary": fallback_summary,
                 "source": "rule_based_fallback",
                 "model": model,
-                "fallback_reason": f"upstream_http_{response.status_code}",
+                "fallback_reason": fallback_reason,
             }
         data = response.json()
         choices = data.get("choices") or []
@@ -590,7 +613,15 @@ def generate_organization_report(
         analytics=analytics,
         health=health,
     )
-    narrative = synthesize_report_narrative(facts)
+    if body.use_llm:
+        narrative = synthesize_report_narrative(facts)
+    else:
+        narrative = {
+            "summary": build_fallback_narrative(facts),
+            "source": "rule_based",
+            "model": None,
+            "fallback_reason": None,
+        }
 
     return {
         "organization_name": organization_name,

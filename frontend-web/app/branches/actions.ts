@@ -86,7 +86,8 @@ export type GenerateBranchesReportResult =
 
 export async function generateBranchesReportAction(
   selectionId: string,
-  period: ReportPeriod
+  period: ReportPeriod,
+  useLlm: boolean = false
 ): Promise<GenerateBranchesReportResult> {
   if (period !== "week" && period !== "month" && period !== "all") {
     return {
@@ -99,7 +100,7 @@ export async function generateBranchesReportAction(
   if (normalizedScope !== "all" && !/^[0-9a-fA-F-]{36}$/.test(normalizedScope)) {
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
-  const result = await generateBranchReport(normalizedScope, period);
+  const result = await generateBranchReport(normalizedScope, period, useLlm);
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

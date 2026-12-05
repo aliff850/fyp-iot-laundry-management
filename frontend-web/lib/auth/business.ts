@@ -1619,7 +1619,7 @@ export interface BranchHealthScore {
 
 export interface ReportNarrative {
   summary: string;
-  source: "llm" | "rule_based_fallback";
+  source: "llm" | "rule_based" | "rule_based_fallback";
   model: string | null;
   fallback_reason: string | null;
 }
@@ -1638,7 +1638,8 @@ export interface BranchReportPayload {
 
 export async function generateBranchReport(
   branchId: string = "all",
-  period: ReportPeriod = "month"
+  period: ReportPeriod = "month",
+  useLlm: boolean = false
 ): Promise<Result<BranchReportPayload>> {
   const safePeriod: ReportPeriod =
     period === "week" || period === "month" || period === "all" ? period : "month";
@@ -1646,7 +1647,7 @@ export async function generateBranchReport(
   const result = await businessRequest<BranchReportPayload>(
     "/organization/reports/generate",
     "POST",
-    { branch_id: safeBranchId, period: safePeriod }
+    { branch_id: safeBranchId, period: safePeriod, use_llm: Boolean(useLlm) }
   );
   if (!result.ok) return result;
   const payload = result.value;

@@ -124,14 +124,18 @@ export function ChartCanvas({
     const handlePrintResize = () => {
       if (chartRef.current === chart) {
         chart.resize();
+        chart.update("none");
       }
     };
     window.addEventListener("beforeprint", handlePrintResize);
     window.addEventListener("afterprint", handlePrintResize);
+    const printMediaQuery = window.matchMedia?.("print");
+    printMediaQuery?.addEventListener?.("change", handlePrintResize);
 
     return () => {
       window.removeEventListener("beforeprint", handlePrintResize);
       window.removeEventListener("afterprint", handlePrintResize);
+      printMediaQuery?.removeEventListener?.("change", handlePrintResize);
       chart.destroy();
       if (chartRef.current === chart) {
         chartRef.current = null;

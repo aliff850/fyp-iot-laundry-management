@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Moon,
   Printer,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   X,
 } from "lucide-react";
@@ -82,9 +84,11 @@ export function BranchReportModal(props: BranchReportModalProps) {
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    document.documentElement.classList.add("report-modal-open");
     document.body.classList.add("report-modal-open");
 
     return () => {
+      document.documentElement.classList.remove("report-modal-open");
       document.body.classList.remove("report-modal-open");
       const prev = previousFocusRef.current;
       if (prev && prev.isConnected) {
@@ -105,7 +109,7 @@ function BranchReportModalContent({
   initialPeriod,
   initialReport = null,
 }: BranchReportModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const requestSeqRef = useRef(0);
   const { notify } = useActionToast();
@@ -114,6 +118,7 @@ function BranchReportModalContent({
   const [period, setPeriod] = useState<ReportPeriod>(() =>
     resolveInitialReportPeriod(initialPeriod)
   );
+  const [useLlm, setUseLlm] = useState<boolean>(false);
   const [reportTheme, setReportTheme] = useState<ReportThemeMode>("dark");
   const [showSectionToggles, setShowSectionToggles] = useState(false);
   const [enabledModules, setEnabledModules] = useState<
@@ -129,18 +134,37 @@ function BranchReportModalContent({
     async (
       nextScope: string,
       nextPeriod: ReportPeriod,
+      nextUseLlm: boolean,
       announceToast = false
     ) => {
       const requestId = ++requestSeqRef.current;
       setLoading(true);
       setErrorMessage(null);
-      const res = await generateBranchesReportAction(nextScope, nextPeriod);
+      const res = await generateBranchesReportAction(
+        nextScope,
+        nextPeriod,
+        nextUseLlm
+      );
       if (requestSeqRef.current !== requestId) return;
       setLoading(false);
       if (res.ok) {
         setReport(res.data);
         setErrorMessage(null);
-        if (announceToast) {
+        if (nextUseLlm && res.data.narrative.source === "rule_based_fallback") {
+          const reason = res.data.narrative.fallback_reason;
+          const detail =
+            reason === "model_not_found"
+              ? "Configured LLM model was not found on provider; showing standard summary."
+              : reason === "not_configured"
+                ? "AI summary endpoint is not configured on the API server; showing standard summary."
+                : "AI summary timed out or failed; showing standard summary.";
+          notify({
+            id: "report-generation-llm-fallback",
+            kind: "error",
+            title: "AI Summary unavailable",
+            message: detail,
+          });
+        } else if (announceToast) {
           notify({
             id: "report-generation-refresh",
             kind: "success",
@@ -162,17 +186,22 @@ function BranchReportModalContent({
   );
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    }
+    dialogRef.current?.focus({ preventScroll: true });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
 
     let cancelled = false;
     if (!initialReport) {
       const targetScope = initialBranchId || "all";
       const targetPeriod = resolveInitialReportPeriod(initialPeriod);
       const requestId = ++requestSeqRef.current;
-      void generateBranchesReportAction(targetScope, targetPeriod).then(
+      void generateBranchesReportAction(targetScope, targetPeriod, false).then(
         (res) => {
           if (cancelled || requestSeqRef.current !== requestId) return;
           setLoading(false);
@@ -194,11 +223,9 @@ function BranchReportModalContent({
 
     return () => {
       cancelled = true;
-      if (dialog?.open && typeof dialog.close === "function") {
-        dialog.close();
-      }
+      window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [initialBranchId, initialPeriod, initialReport, notify]);
+  }, [initialBranchId, initialPeriod, initialReport, notify, onClose]);
 
   const viewingAllBranches = (report?.scope ?? scope) === "all";
   const availableModules = getVisibleModuleDefinitions(viewingAllBranches);
@@ -209,12 +236,18 @@ function BranchReportModalContent({
 
   const handleScopeChange = (nextScope: string) => {
     setScope(nextScope);
-    void loadReport(nextScope, period, false);
+    void loadReport(nextScope, period, useLlm, false);
   };
 
   const handlePeriodChange = (nextPeriod: ReportPeriod) => {
     setPeriod(nextPeriod);
-    void loadReport(scope, nextPeriod, false);
+    void loadReport(scope, nextPeriod, useLlm, false);
+  };
+
+  const handleSummaryModeChange = (nextUseLlm: boolean) => {
+    if (nextUseLlm === useLlm) return;
+    setUseLlm(nextUseLlm);
+    void loadReport(scope, period, nextUseLlm, false);
   };
 
   const handleToggleModule = (key: ReportModuleKey) => {
@@ -229,18 +262,18 @@ function BranchReportModalContent({
   };
 
   const handlePrint = () => {
+    window.dispatchEvent(new Event("resize"));
     window.print();
   };
 
-  return (
-    <dialog
+  const modalNode = (
+    <div
       ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
       aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      className="report-dialog fixed inset-0 z-50 m-0 flex h-dvh w-screen max-h-none max-w-none flex-col overflow-hidden border-0 bg-canvas p-0 text-ink backdrop:bg-canvas/95"
+      tabIndex={-1}
+      className="report-modal-root fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-ink outline-none"
     >
       {/* Top Modal Header + Report Controls */}
       <header className="report-no-print shrink-0 border-b border-line bg-surface px-4 py-3 sm:px-6">
@@ -324,6 +357,32 @@ function BranchReportModalContent({
 
               <div
                 role="group"
+                aria-label="Executive summary mode"
+                className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas p-0.5"
+              >
+                <Button
+                  variant={!useLlm ? "primary" : "ghost"}
+                  size="sm"
+                  disabled={loading}
+                  aria-pressed={!useLlm}
+                  onClick={() => handleSummaryModeChange(false)}
+                >
+                  Standard
+                </Button>
+                <Button
+                  variant={useLlm ? "primary" : "ghost"}
+                  size="sm"
+                  disabled={loading}
+                  aria-pressed={useLlm}
+                  onClick={() => handleSummaryModeChange(true)}
+                >
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  AI Summary
+                </Button>
+              </div>
+
+              <div
+                role="group"
                 aria-label="Report theme"
                 className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas p-0.5"
               >
@@ -353,7 +412,7 @@ function BranchReportModalContent({
                 variant="secondary"
                 size="sm"
                 disabled={loading}
-                onClick={() => void loadReport(scope, period, true)}
+                onClick={() => void loadReport(scope, period, useLlm, true)}
               >
                 <RefreshCw
                   className={`size-3.5 ${loading ? "animate-spin" : ""}`}
@@ -420,11 +479,17 @@ function BranchReportModalContent({
         <div
           data-report-theme={reportTheme}
           aria-busy={loading}
-          className={`report-a4-sheet mx-auto w-full max-w-6xl space-y-5 rounded-xl border p-4 shadow-xl transition-colors sm:p-6 ${palette.sheet}`}
+          className={`report-a4-sheet mx-auto w-full max-w-6xl space-y-5 rounded-xl border p-4 shadow-xl transition-colors sm:p-6 print:w-full print:max-w-none print:space-y-4 print:rounded-none print:border-0 print:bg-transparent print:p-0 print:shadow-none ${palette.sheet}`}
         >
           {/* Sheet Document Header */}
-          <div className={`border-b pb-4 ${palette.headerDivider}`}>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div
+            className={`report-card-avoid-break border-b pb-4 ${palette.headerDivider} print:rounded-xl print:border print:p-4 ${
+              reportTheme === "dark"
+                ? "print:border-line print:bg-surface"
+                : "print:border-slate-300 print:bg-white"
+            }`}
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between print:flex-row print:items-end print:justify-between">
               <h1
                 className={`text-xl font-bold tracking-tight sm:text-2xl ${palette.ink}`}
               >
@@ -435,7 +500,7 @@ function BranchReportModalContent({
               </span>
             </div>
 
-            <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 print:grid-cols-4">
               <div className="min-w-0">
                 <dt className={`text-xs font-medium ${palette.faint}`}>Scope</dt>
                 <dd className={`mt-0.5 text-sm font-semibold ${palette.ink}`}>
@@ -513,8 +578,8 @@ function BranchReportModalContent({
           ) : report ? (
             <>
               {/* Executive Band: Left Health Meter + Right Single-Paragraph Inference */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                <div className="md:col-span-4">
+              <div className="report-card-avoid-break grid grid-cols-1 gap-4 md:grid-cols-12 print:grid-cols-12 print:gap-4">
+                <div className="md:col-span-4 print:col-span-4">
                   <HealthScoreMeter
                     health={report.health}
                     theme={reportTheme}
@@ -523,24 +588,27 @@ function BranchReportModalContent({
 
                 <section
                   aria-label="Executive health inference"
-                  className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-8 ${palette.card}`}
+                  className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-8 print:col-span-8 ${palette.card}`}
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className={`text-sm font-semibold ${palette.ink}`}>
                         Executive Breakdown
                       </h3>
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                          report.narrative.source === "llm"
-                            ? palette.badgePositive
-                            : palette.badgeNeutral
-                        }`}
-                      >
-                        {report.narrative.source === "llm"
-                          ? report.narrative.model || "Open-source LLM"
-                          : "Rule-based fallback"}
-                      </span>
+                      {report.narrative.source === "llm" && (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgePositive}`}
+                        >
+                          {report.narrative.model || "Open-source LLM"}
+                        </span>
+                      )}
+                      {report.narrative.source === "rule_based_fallback" && (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgeNeutral}`}
+                        >
+                          Rule-based fallback
+                        </span>
+                      )}
                     </div>
 
                     <p
@@ -553,7 +621,7 @@ function BranchReportModalContent({
                   </div>
 
                   <dl
-                    className={`mt-4 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 ${palette.borderRule}`}
+                    className={`mt-4 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 print:grid-cols-2 ${palette.borderRule}`}
                   >
                     <div className="min-w-0">
                       <dt className={`text-xs font-medium ${palette.faint}`}>
@@ -570,7 +638,9 @@ function BranchReportModalContent({
                       <dd className={`mt-0.5 text-xs ${palette.muted}`}>
                         {report.narrative.source === "llm"
                           ? `Synthesized via ${report.narrative.model || "configured LLM"}`
-                          : "Deterministic telemetry summary (LLM offline or unconfigured)"}
+                          : report.narrative.source === "rule_based"
+                            ? "Standard deterministic telemetry summary"
+                            : "Deterministic fallback (AI summary unavailable)"}
                       </dd>
                     </div>
                   </dl>
@@ -588,6 +658,11 @@ function BranchReportModalContent({
           ) : null}
         </div>
       </div>
-    </dialog>
+    </div>
   );
+
+  if (typeof document !== "undefined") {
+    return createPortal(modalNode, document.body);
+  }
+  return modalNode;
 }

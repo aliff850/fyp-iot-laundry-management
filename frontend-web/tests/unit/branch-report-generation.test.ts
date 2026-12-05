@@ -10,6 +10,7 @@ import { HealthScoreMeter } from "@/components/workspace/branches/report/HealthS
 import {
   computeReportModuleLayout,
   DEFAULT_ENABLED_MODULES,
+  groupReportModuleRows,
   ReportModuleGrid,
 } from "@/components/workspace/branches/report/ReportModuleGrid";
 import {
@@ -79,7 +80,7 @@ function sampleReportPayload(scope = "all"): BranchReportPayload {
       summary:
         "SpinSense Laundry achieved an 88% Healthy score over the last 30 days with RM 250.00 in estimated revenue.",
       source: "llm",
-      model: "llama-3.1-8b-instant",
+      model: "openai/gpt-oss-20b",
       fallback_reason: null,
     },
     analytics: {
@@ -198,7 +199,16 @@ describe("Branch analytics executive report generation", () => {
       "http://localhost:8000/organization/reports/generate",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ branch_id: BRANCH_A, period: "month" }),
+        body: JSON.stringify({ branch_id: BRANCH_A, period: "month", use_llm: false }),
+      })
+    );
+
+    await generateBranchReport(BRANCH_A, "week", true);
+    expect(fetcher).toHaveBeenLastCalledWith(
+      "http://localhost:8000/organization/reports/generate",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ branch_id: BRANCH_A, period: "week", use_llm: true }),
       })
     );
   });
@@ -239,6 +249,11 @@ describe("Branch analytics executive report generation", () => {
     expect(singleSlots[singleSlots.length - 1].colSpanClass).toBe(
       "lg:col-span-12"
     );
+
+    const groupedAll = groupReportModuleRows(allSlots);
+    expect(groupedAll.map((r) => r.length)).toEqual([1, 2, 2, 2, 2]);
+    const groupedOdd = groupReportModuleRows(oddSlots);
+    expect(groupedOdd.map((r) => r.length)).toEqual([1, 2, 2, 2, 1]);
   });
 
   it("renders HealthScoreMeter with accessible meter semantics and insufficient-data fallback", () => {
@@ -287,6 +302,10 @@ describe("Branch analytics executive report generation", () => {
     expect(html).not.toContain("critical /");
     expect(html).not.toContain("active /");
     expect(html).toContain("rounded-full");
+    expect(html).toContain("print:grid-cols-12");
+    expect(html).toContain("print:col-span-6");
+    expect(html).toContain("print:grid-cols-5");
+    expect(html).toContain("print:h-44");
   });
 
   it("renders Generate Report button in /branches PerformanceChart header only when enabled", () => {
@@ -332,10 +351,38 @@ describe("Branch analytics executive report generation", () => {
     expect(html).not.toContain(">Today<");
     expect(html).toContain("Dark");
     expect(html).toContain("Light");
+    expect(html).toContain("Standard");
+    expect(html).toContain("AI Summary");
     expect(html).toContain('data-report-theme="dark"');
-    expect(html).toContain("llama-3.1-8b-instant");
+    expect(html).toContain("openai/gpt-oss-20b");
     expect(html).toContain("88%");
     expect(html).not.toContain("uppercase");
+    expect(html).toContain("report-modal-root");
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain("print:col-span-4");
+    expect(html).toContain("print:col-span-8");
+    expect(html).toContain("print:border-0");
+
+    const standardReport = sampleReportPayload("all");
+    standardReport.narrative = {
+      summary: "Standard deterministic report overview.",
+      source: "rule_based",
+      model: null,
+      fallback_reason: null,
+    };
+    const standardHtml = renderToStaticMarkup(
+      React.createElement(BranchReportModal, {
+        open: true,
+        onClose: () => {},
+        organizationName: "SpinSense Laundry",
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam" }],
+        initialBranchId: "all",
+        initialPeriod: "day",
+        initialReport: standardReport,
+      })
+    );
+    expect(standardHtml).not.toContain("Rule-based fallback");
+    expect(standardHtml).toContain("Standard deterministic telemetry summary");
 
     const closedHtml = renderToStaticMarkup(
       React.createElement(BranchReportModal, {
