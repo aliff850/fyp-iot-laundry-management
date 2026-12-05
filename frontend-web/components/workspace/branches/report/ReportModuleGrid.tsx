@@ -24,6 +24,7 @@ import {
 } from "@/components/workspace/branches/BusinessInsightsSections";
 import {
   getReportSheetPalette,
+  REPORT_DARK_CHART_THEME,
   REPORT_LIGHT_CHART_THEME,
   type ReportThemeMode,
 } from "@/components/workspace/branches/report/reportTheme";
@@ -188,7 +189,7 @@ export function ReportModuleGrid({
 }: ReportModuleGridProps) {
   const palette = getReportSheetPalette(theme);
   const chartThemeOverride =
-    theme === "light" ? REPORT_LIGHT_CHART_THEME : undefined;
+    theme === "light" ? REPORT_LIGHT_CHART_THEME : REPORT_DARK_CHART_THEME;
 
   const [branchMetric, setBranchMetric] =
     useState<BranchComparisonView>("revenue");
@@ -345,10 +346,11 @@ export function ReportModuleGrid({
   };
 
   const renderSlot = (slot: ReportLayoutSlot) => {
-    const spanClass =
-      slot.colSpanClass === "lg:col-span-12"
-        ? "lg:col-span-12 print:col-span-12"
-        : "lg:col-span-6 print:col-span-6";
+    const isFullWidthSlot = slot.colSpanClass === "lg:col-span-12";
+    const spanClass = isFullWidthSlot
+      ? "lg:col-span-12 print:col-span-12"
+      : "lg:col-span-6 print:col-span-6";
+    const printLayout = isFullWidthSlot ? "full" : "half";
 
     if (slot.key === "kpi_summary") {
       return (
@@ -434,7 +436,7 @@ export function ReportModuleGrid({
               RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
             </span>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {analytics.revenue_series.length === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -446,6 +448,7 @@ export function ReportModuleGrid({
                 ariaLabel="Estimated revenue trend chart"
                 buildConfig={revenueChartConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -491,7 +494,7 @@ export function ReportModuleGrid({
               ))}
             </div>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {!hasBranchActivity ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -503,6 +506,7 @@ export function ReportModuleGrid({
                 ariaLabel={`Branch Activity Comparison donut chart showing ${branchMetric}`}
                 buildConfig={branchComparisonConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -526,7 +530,7 @@ export function ReportModuleGrid({
                 : "No incidents recorded"}
             </span>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {branchReliability.length === 0 || totalReliabilityIncidents === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -538,6 +542,7 @@ export function ReportModuleGrid({
                 ariaLabel="Branch Reliability combi chart"
                 buildConfig={reliabilityConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -583,7 +588,7 @@ export function ReportModuleGrid({
               ))}
             </div>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {orderedMachines.length === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -601,6 +606,7 @@ export function ReportModuleGrid({
                 ariaLabel={`Machine performance chart showing ${machineMetric}`}
                 buildConfig={machineConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -625,7 +631,7 @@ export function ReportModuleGrid({
                 : "Completed cycles"}
             </span>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {!hasProgramActivity ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -637,6 +643,7 @@ export function ReportModuleGrid({
                 ariaLabel="Program Mix donut chart"
                 buildConfig={programMixConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -659,7 +666,7 @@ export function ReportModuleGrid({
               {peakHourLabel ? `Peak ${peakHourLabel} MYT` : "Hourly MYT"}
             </span>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {!hasHourly ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -671,6 +678,7 @@ export function ReportModuleGrid({
                 ariaLabel="Peak demand hours bar chart"
                 buildConfig={hourlyConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -769,7 +777,7 @@ export function ReportModuleGrid({
               </div>
             </dl>
           </div>
-          <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
             {!hasIncidents ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -781,6 +789,7 @@ export function ReportModuleGrid({
                 ariaLabel="Incident severity trend chart"
                 buildConfig={incidentChartConfig}
                 themeOverride={chartThemeOverride}
+                printLayout={printLayout}
               />
             )}
           </div>
@@ -814,7 +823,7 @@ export function ReportModuleGrid({
             </div>
           </dl>
         </div>
-        <div className="mt-3 h-52 w-full min-w-0 print:h-44">
+        <div className="mt-3 h-56 w-full min-w-0 print:h-60">
           {!hasComplaints ? (
             <div
               className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -826,6 +835,7 @@ export function ReportModuleGrid({
               ariaLabel="Customer complaints breakdown chart"
               buildConfig={complaintsChartConfig}
               themeOverride={chartThemeOverride}
+              printLayout={printLayout}
             />
           )}
         </div>

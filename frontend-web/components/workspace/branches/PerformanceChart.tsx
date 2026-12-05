@@ -243,9 +243,10 @@ export function buildComplaintsChartConfig(
           position: "bottom",
           labels: {
             color: theme.muted,
-            boxWidth: 12,
-            boxHeight: 12,
-            padding: 12,
+            boxWidth: 10,
+            boxHeight: 10,
+            padding: 8,
+            font: { size: 11 },
           },
         },
       },
@@ -257,7 +258,13 @@ export function buildComplaintsChartConfig(
             text: granularity === "hour" ? "Hourly MYT" : "Daily MYT",
             color: theme.faint,
           },
-          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          ticks: {
+            color: theme.muted,
+            maxRotation: 0,
+            autoSkip: true,
+            autoSkipPadding: 8,
+            font: { size: 11 },
+          },
           grid: { color: theme.rule },
         },
         y: {
@@ -326,13 +333,26 @@ export function buildMachineMetricsChartConfig(
           legend: {
             display: useStackedPrograms,
             position: "bottom",
-            labels: { color: theme.muted, boxWidth: 12, boxHeight: 12, padding: 12 },
+            labels: {
+              color: theme.muted,
+              boxWidth: 10,
+              boxHeight: 10,
+              padding: 8,
+              font: { size: 11 },
+            },
           },
         },
         scales: {
           x: {
             stacked: useStackedPrograms,
-            ticks: { color: theme.muted, font: { size: 11 } },
+            ticks: {
+              color: theme.muted,
+              maxRotation: 25,
+              minRotation: 0,
+              autoSkip: true,
+              autoSkipPadding: 6,
+              font: { size: 11 },
+            },
             grid: { color: theme.rule },
           },
           y: {
@@ -369,7 +389,14 @@ export function buildMachineMetricsChartConfig(
         plugins: { legend: { display: false } },
         scales: {
           x: {
-            ticks: { color: theme.muted, font: { size: 11 } },
+            ticks: {
+              color: theme.muted,
+              maxRotation: 25,
+              minRotation: 0,
+              autoSkip: true,
+              autoSkipPadding: 6,
+              font: { size: 11 },
+            },
             grid: { color: theme.rule },
           },
           y: {
@@ -405,7 +432,14 @@ export function buildMachineMetricsChartConfig(
         plugins: { legend: { display: false } },
         scales: {
           x: {
-            ticks: { color: theme.muted, font: { size: 11 } },
+            ticks: {
+              color: theme.muted,
+              maxRotation: 25,
+              minRotation: 0,
+              autoSkip: true,
+              autoSkipPadding: 6,
+              font: { size: 11 },
+            },
             grid: { color: theme.rule },
           },
           y: {
@@ -441,7 +475,14 @@ export function buildMachineMetricsChartConfig(
       plugins: { legend: { display: false } },
       scales: {
         x: {
-          ticks: { color: theme.muted, font: { size: 11 } },
+          ticks: {
+            color: theme.muted,
+            maxRotation: 25,
+            minRotation: 0,
+            autoSkip: true,
+            autoSkipPadding: 6,
+            font: { size: 11 },
+          },
           grid: { color: theme.rule },
         },
         y: {
@@ -495,7 +536,13 @@ export function buildRevenueLineChartConfig(
                 color: theme.faint,
               }
             : { display: false },
-          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          ticks: {
+            color: theme.muted,
+            maxRotation: 0,
+            autoSkip: true,
+            autoSkipPadding: 8,
+            font: { size: 11 },
+          },
           grid: { color: theme.rule },
         },
         y: {
@@ -535,7 +582,13 @@ export function buildHourlyDemandChartConfig(
       plugins: { legend: { display: false } },
       scales: {
         x: {
-          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          ticks: {
+            color: theme.muted,
+            maxRotation: 0,
+            autoSkip: true,
+            autoSkipPadding: 8,
+            font: { size: 11 },
+          },
           grid: { color: theme.rule },
         },
         y: {
@@ -585,16 +638,23 @@ export function buildIncidentSeverityChartConfig(
           position: "bottom",
           labels: {
             color: theme.muted,
-            boxWidth: 12,
-            boxHeight: 12,
-            padding: 12,
+            boxWidth: 10,
+            boxHeight: 10,
+            padding: 10,
+            font: { size: 11 },
           },
         },
       },
       scales: {
         x: {
           stacked: true,
-          ticks: { color: theme.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
+          ticks: {
+            color: theme.muted,
+            maxRotation: 0,
+            autoSkip: true,
+            autoSkipPadding: 8,
+            font: { size: 11 },
+          },
           grid: { color: theme.rule },
         },
         y: {

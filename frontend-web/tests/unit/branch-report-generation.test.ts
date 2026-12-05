@@ -14,6 +14,10 @@ import {
   ReportModuleGrid,
 } from "@/components/workspace/branches/report/ReportModuleGrid";
 import {
+  REPORT_DARK_CHART_THEME,
+  REPORT_LIGHT_CHART_THEME,
+} from "@/components/workspace/branches/report/reportTheme";
+import {
   BranchReportModal,
   resolveInitialReportPeriod,
 } from "@/components/workspace/branches/report/BranchReportModal";
@@ -305,7 +309,10 @@ describe("Branch analytics executive report generation", () => {
     expect(html).toContain("print:grid-cols-12");
     expect(html).toContain("print:col-span-6");
     expect(html).toContain("print:grid-cols-5");
-    expect(html).toContain("print:h-44");
+    expect(html).toContain("print:h-60");
+    expect(REPORT_DARK_CHART_THEME.canvasBg).toBe("#22252e");
+    expect(REPORT_DARK_CHART_THEME.muted).toBe("#ffffff");
+    expect(REPORT_LIGHT_CHART_THEME.canvasBg).toBe("#f8fafc");
   });
 
   it("renders Generate Report button in /branches PerformanceChart header only when enabled", () => {

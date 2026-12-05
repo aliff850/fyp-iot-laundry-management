@@ -1,7 +1,11 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
+import {
+  buildComplaintsChartConfig,
+  buildMachineMetricsChartConfig,
+  PerformanceChart,
+} from "@/components/workspace/branches/PerformanceChart";
 import {
   BusinessInsightsSections,
   buildBranchComparisonDonutConfig,
@@ -280,6 +284,40 @@ describe("BusinessInsightsSections donut charts and Branch Reliability combi bar
     expect(html).toContain("Machine incidents");
     expect(html).toContain("LPG incidents");
     expect(html).toContain("Program mix");
+
+    const machineCfg = buildMachineMetricsChartConfig(
+      [
+        {
+          source_id: "washer-01",
+          label: "Washer 01",
+          device_type: "washer",
+          completed_cycles: 5,
+          running_seconds: 300,
+          running_minutes: 5,
+          estimated_revenue_myr: "25.00",
+          breakdown_count: 1,
+          cycles_by_program: { quick: 5 },
+        },
+      ],
+      analytics.programs,
+      "cycles",
+      THEME,
+    );
+    expect(machineCfg.options?.scales?.x?.ticks).toMatchObject({
+      maxRotation: 25,
+      autoSkip: true,
+      autoSkipPadding: 6,
+    });
+
+    const complaintsCfg = buildComplaintsChartConfig(
+      analytics.complaints,
+      "day",
+      THEME,
+    );
+    expect(complaintsCfg.options?.scales?.x?.ticks).toMatchObject({
+      autoSkip: true,
+      autoSkipPadding: 8,
+    });
   });
 });
 

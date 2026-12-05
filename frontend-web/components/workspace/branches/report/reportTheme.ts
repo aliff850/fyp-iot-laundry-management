@@ -2,8 +2,26 @@ import type { ResolvedTheme } from "@/components/workspace/branches/ChartCanvas"
 
 export type ReportThemeMode = "dark" | "light";
 
+export const REPORT_DARK_CHART_THEME: Partial<ResolvedTheme> = {
+  surface: "#181a20",
+  canvasBg: "#22252e",
+  ink: "#ffffff",
+  muted: "#ffffff",
+  faint: "#ffffff",
+  line: "#2a2e39",
+  rule: "#222630",
+  accent: "#d62d4c",
+  positive: "#68c9a3",
+  idle: "#9ea7b8",
+  warning: "#e2b763",
+  negative: "#ff8a80",
+  control: "#8b90a0",
+  navySelected: "#8c2038",
+};
+
 export const REPORT_LIGHT_CHART_THEME: Partial<ResolvedTheme> = {
   surface: "#ffffff",
+  canvasBg: "#f8fafc",
   ink: "#0f172a",
   muted: "#334155",
   faint: "#475569",

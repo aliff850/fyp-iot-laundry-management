@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import Chart, { type ChartConfiguration } from "chart.js/auto";
+import Chart, { type ChartConfiguration, type Plugin } from "chart.js/auto";
 
 Chart.defaults.font.family = '"Manrope", sans-serif';
 
 export interface ResolvedTheme {
   surface: string;
+  canvasBg?: string;
   ink: string;
   muted: string;
   faint: string;
@@ -78,11 +79,13 @@ export function ChartCanvas({
   ariaLabel,
   buildConfig,
   themeOverride,
+  printLayout,
   className = "",
 }: {
   ariaLabel: string;
   buildConfig: (theme: ResolvedTheme) => ChartConfiguration;
   themeOverride?: Partial<ResolvedTheme>;
+  printLayout?: "half" | "full";
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -98,8 +101,24 @@ export function ChartCanvas({
     const baseTheme = buildTheme();
     const theme = themeOverride ? { ...baseTheme, ...themeOverride } : baseTheme;
     const config = buildConfig(theme);
+    const plugins: Plugin[] = [...(config.plugins ?? [])];
+    if (theme.canvasBg) {
+      const fillColor = theme.canvasBg;
+      plugins.push({
+        id: "spinsenseCanvasBackground",
+        beforeDraw(chartInstance) {
+          const { ctx, canvas: targetCanvas } = chartInstance;
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = fillColor;
+          ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+          ctx.restore();
+        },
+      });
+    }
     const mergedConfig: ChartConfiguration = {
       ...config,
+      plugins,
       options: {
         ...config.options,
         animation: theme.reducedMotion ? false : config.options?.animation,
@@ -121,27 +140,49 @@ export function ChartCanvas({
     const chart = new Chart(canvas, mergedConfig);
     chartRef.current = chart;
 
-    const handlePrintResize = () => {
-      if (chartRef.current === chart) {
+    const initialResponsive = config.options?.responsive ?? true;
+    const prepareForPrint = () => {
+      if (chartRef.current !== chart) return;
+      chart.options.responsive = false;
+      if (printLayout === "full") {
+        chart.resize(1000, 240);
+      } else if (printLayout === "half") {
+        chart.resize(484, 240);
+      } else {
         chart.resize();
-        chart.update("none");
+      }
+      chart.update("none");
+    };
+    const restoreAfterPrint = () => {
+      if (chartRef.current !== chart) return;
+      chart.options.responsive = initialResponsive;
+      chart.resize();
+      chart.update("none");
+    };
+    const handlePrintMediaChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        prepareForPrint();
+      } else {
+        restoreAfterPrint();
       }
     };
-    window.addEventListener("beforeprint", handlePrintResize);
-    window.addEventListener("afterprint", handlePrintResize);
+    window.addEventListener("spinsense:prepare-print", prepareForPrint);
+    window.addEventListener("beforeprint", prepareForPrint);
+    window.addEventListener("afterprint", restoreAfterPrint);
     const printMediaQuery = window.matchMedia?.("print");
-    printMediaQuery?.addEventListener?.("change", handlePrintResize);
+    printMediaQuery?.addEventListener?.("change", handlePrintMediaChange);
 
     return () => {
-      window.removeEventListener("beforeprint", handlePrintResize);
-      window.removeEventListener("afterprint", handlePrintResize);
-      printMediaQuery?.removeEventListener?.("change", handlePrintResize);
+      window.removeEventListener("spinsense:prepare-print", prepareForPrint);
+      window.removeEventListener("beforeprint", prepareForPrint);
+      window.removeEventListener("afterprint", restoreAfterPrint);
+      printMediaQuery?.removeEventListener?.("change", handlePrintMediaChange);
       chart.destroy();
       if (chartRef.current === chart) {
         chartRef.current = null;
       }
     };
-  }, [buildConfig, themeOverride]);
+  }, [buildConfig, printLayout, themeOverride]);
 
   return (
     <canvas

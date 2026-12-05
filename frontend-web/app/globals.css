@@ -93,13 +93,15 @@ button {
     box-shadow: none !important;
   }
 
-  body.report-modal-open .report-a4-sheet,
-  body.report-modal-open .report-a4-sheet * {
+  body.report-modal-open .report-modal-root,
+  body.report-modal-open .report-modal-root * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
   body.report-modal-open .report-a4-sheet canvas {
+    width: 100% !important;
+    height: 100% !important;
     max-width: 100% !important;
   }
 

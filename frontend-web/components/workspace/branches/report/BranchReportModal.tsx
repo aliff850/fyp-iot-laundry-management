@@ -262,7 +262,7 @@ function BranchReportModalContent({
   };
 
   const handlePrint = () => {
-    window.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new CustomEvent("spinsense:prepare-print"));
     window.print();
   };
 
@@ -600,13 +600,6 @@ function BranchReportModalContent({
                           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgePositive}`}
                         >
                           {report.narrative.model || "Open-source LLM"}
-                        </span>
-                      )}
-                      {report.narrative.source === "rule_based_fallback" && (
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgeNeutral}`}
-                        >
-                          Rule-based fallback
                         </span>
                       )}
                     </div>
