@@ -36,6 +36,39 @@ describe("organization directory boundary", () => {
     expect(await getPublicOrganizations()).toEqual({ status: "ready", organizations: [{ id: "org-a", name: "Laundry A" }] });
   });
 
+  it("preserves safe organization logo_url values and coerces unsafe schemes to null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          organizations: [
+            { id: "org-a", name: "Laundry A", logo_url: "https://cdn.example.com/logos/a.png" },
+            { id: "org-b", name: "Laundry B", logo_url: "/logos/b.png" },
+            { id: "org-c", name: "Laundry C", logo_url: null },
+            { id: "org-d", name: "Laundry D", logo_url: "javascript:alert(1)" },
+          ],
+        }),
+      ),
+    );
+    expect(await getPublicOrganizations()).toEqual({
+      status: "ready",
+      organizations: [
+        { id: "org-a", name: "Laundry A", logo_url: "https://cdn.example.com/logos/a.png" },
+        { id: "org-b", name: "Laundry B", logo_url: "/logos/b.png" },
+        { id: "org-c", name: "Laundry C", logo_url: null },
+        { id: "org-d", name: "Laundry D", logo_url: null },
+      ],
+    });
+  });
+
+  it("treats non-string non-null organization logo_url values as unavailable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ organizations: [{ id: "org-a", name: "Laundry A", logo_url: 12345 }] })),
+    );
+    expect(await getPublicOrganizations()).toEqual({ status: "unavailable", organizations: [] });
+  });
+
   it("rejects malformed JSON contracts instead of coercing them into success", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ organizations: [{ id: 12, name: "Laundry A" }] })));
     expect((await getPublicOrganizations()).status).toBe("unavailable");

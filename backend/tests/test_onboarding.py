@@ -381,3 +381,44 @@ def test_user_auth_singleflight_and_expired_jwt_rejection(monkeypatch):
     assert calls["count"] == 1
     with onboarding._TOKEN_CACHE_LOCK:
         onboarding._TOKEN_CACHE.clear()
+
+
+def test_public_organizations_includes_logo_url_without_private_fields(monkeypatch):
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": ORG_ID,
+            "name": "SpinCo Central",
+            "logo_url": "https://cdn.test/organization-logos/org-1/logo.png",
+        },
+        {
+            "id": "22222222-2222-2222-2222-222222222222",
+            "name": "FreshWash Hub",
+            "logo_url": None,
+        },
+    ]
+
+    @contextmanager
+    def database(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(onboarding, "_database", database)
+    client = TestClient(main.app)
+    resp = client.get("/public/organizations")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "organizations": [
+            {
+                "id": str(ORG_ID),
+                "name": "SpinCo Central",
+                "logo_url": "https://cdn.test/organization-logos/org-1/logo.png",
+            },
+            {
+                "id": "22222222-2222-2222-2222-222222222222",
+                "name": "FreshWash Hub",
+                "logo_url": None,
+            },
+        ]
+    }
+    sql = conn.execute.call_args_list[0].args[0]
+    assert "select id, name, logo_url from public.organizations" in sql

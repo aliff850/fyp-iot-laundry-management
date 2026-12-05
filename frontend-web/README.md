@@ -34,7 +34,7 @@ The default PKCE confirmation redirect (`code`) and the documented email-token c
 
 Signup metadata contains only personal details and an untrusted `onboarding_intent`. FastAPI validates it, freezes the accepted intent and provisions idempotently. No frontend writes `app_metadata.role` or application password records.
 
-The public directory uses `GET /public/organizations` returning `{ organizations: [{ id, name }] }`. Malformed, failed or absent integration is not an empty list. FastAPI exposes only active public identifiers, never private business/staff fields.
+The public directory uses `GET /public/organizations` returning `{ organizations: [{ id, name, logo_url }] }`. Malformed, failed or absent integration is not an empty list. FastAPI exposes only active public identifiers and public logo URLs, never private business/staff fields.
 
 ## Checks
 

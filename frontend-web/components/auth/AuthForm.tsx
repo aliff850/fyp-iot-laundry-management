@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Building2, Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { signIn, signUp, resendConfirmation } from "@/app/auth/actions";
-import { Button, FormField, Input, Select } from "@/components/ui";
+import { Button, FormField, Input } from "@/components/ui";
+import { OrganizationSelect } from "@/components/auth/OrganizationSelect";
 import type { AuthFormState } from "@/lib/auth/validation";
 import type { OrganizationDirectory } from "@/lib/auth/organizations";
 import { textLink } from "@/lib/auth/styles";
@@ -168,19 +169,17 @@ export function AuthForm({ mode, configured, next, directory }: {
               error={errors.organizationId}
               errorId="organization-error"
             >
-              <Select
+              <OrganizationSelect
                 id="organizationId"
                 name="organizationId"
+                organizations={organizations}
                 required
                 value={organizationId}
-                onChange={event => setOrganizationId(event.target.value)}
+                onChange={setOrganizationId}
                 disabled={directoryUnavailable}
                 invalid={Boolean(errors.organizationId)}
-                aria-describedby={errors.organizationId ? "organization-help organization-error" : "organization-help"}
-              >
-                <option value="">Select your organization</option>
-                {organizations.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}
-              </Select>
+                ariaDescribedBy={errors.organizationId ? "organization-help organization-error" : "organization-help"}
+              />
             </FormField>
           )}
           {mode !== "resend" && (
