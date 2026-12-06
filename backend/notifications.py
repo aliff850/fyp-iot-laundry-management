@@ -6,6 +6,8 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
 
 from branches import _membership
 from lpg_operations import (
@@ -27,6 +29,40 @@ router = APIRouter()
 MACHINE_FRESH_WINDOW_SECONDS = 45
 MACHINE_TYPES = ("washer", "dryer", "washer_dryer")
 PERMITTED_ROLES = ("owner", "branch_manager", "machine_maintenance", "lpg_maintenance")
+MAX_READ_MARKERS = 200
+
+
+class MarkNotificationsReadRequest(BaseModel):
+    last_read_at: datetime | None = None
+    read_event_markers: dict[str, str] = Field(default_factory=dict)
+
+
+def _sanitize_read_markers(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_val in raw.items():
+        if len(cleaned) >= MAX_READ_MARKERS:
+            break
+        if not isinstance(raw_key, str) or not isinstance(raw_val, str):
+            continue
+        key = raw_key.strip()[:200]
+        val = raw_val.strip()[:64]
+        if key and val:
+            cleaned[key] = val
+    return cleaned
+
+
+def _load_user_read_state(conn, user_id: UUID) -> tuple[str | None, dict[str, str]]:
+    row = conn.execute(
+        """select last_read_at, read_event_markers
+           from public.user_notification_states
+           where user_id = %s""",
+        (user_id,),
+    ).fetchone()
+    if not isinstance(row, dict):
+        return None, {}
+    return _utc_iso(_utc_dt(row.get("last_read_at"))), _sanitize_read_markers(row.get("read_event_markers"))
 
 
 def _format_program_label(program_id: Any, programs: dict[str, Any] | None = None) -> str | None:
@@ -676,6 +712,7 @@ def get_notifications(
             conn, user["id"], organization_id, role, branch_id
         )
         rolled_schedules: list[tuple[UUID, list[dict[str, Any]]]] = []
+        saved_last_read_at, saved_read_markers = _load_user_read_state(conn, user["id"])
 
         if not target_branch_ids:
             return {
@@ -685,6 +722,8 @@ def get_notifications(
                 "branches": branches,
                 "devices": [],
                 "events": [],
+                "last_read_at": saved_last_read_at,
+                "read_event_markers": saved_read_markers,
             }
 
         devices: list[dict[str, Any]] = []
@@ -918,4 +957,53 @@ def get_notifications(
         "branches": branches,
         "devices": devices,
         "events": events[:limit],
+        "last_read_at": saved_last_read_at,
+        "read_event_markers": saved_read_markers,
+    }
+
+
+@router.post("/notifications/read")
+def mark_notifications_read(body: MarkNotificationsReadRequest, user=Depends(_user)):
+    now = datetime.now(timezone.utc)
+    requested_dt = _utc_dt(body.last_read_at)
+    if requested_dt is None:
+        target_dt = now
+    else:
+        max_allowed = now + timedelta(seconds=5)
+        target_dt = requested_dt if requested_dt <= max_allowed else now
+    clean_markers = _sanitize_read_markers(body.read_event_markers)
+
+    with _database() as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active":
+            raise HTTPException(403, "An active membership is required")
+        role = member["role"]
+        if role not in PERMITTED_ROLES:
+            raise HTTPException(403, f"Action not permitted for role {role}")
+
+        row = conn.execute(
+            """insert into public.user_notification_states
+               (user_id, last_read_at, read_event_markers, updated_at)
+               values (%s, %s, %s, now())
+               on conflict (user_id) do update set
+                   last_read_at = greatest(
+                       coalesce(public.user_notification_states.last_read_at, '-infinity'::timestamptz),
+                       excluded.last_read_at
+                   ),
+                   read_event_markers = excluded.read_event_markers,
+                   updated_at = now()
+               returning last_read_at, read_event_markers""",
+            (user["id"], target_dt, Jsonb(clean_markers)),
+        ).fetchone()
+
+    saved_dt = _utc_iso(_utc_dt(row.get("last_read_at"))) if isinstance(row, dict) else _utc_iso(target_dt)
+    saved_markers = (
+        _sanitize_read_markers(row.get("read_event_markers"))
+        if isinstance(row, dict)
+        else clean_markers
+    )
+    return {
+        "ok": True,
+        "last_read_at": saved_dt,
+        "read_event_markers": saved_markers,
     }

@@ -1813,6 +1813,31 @@ export interface WorkspaceNotificationsPayload {
   branches: NotificationBranchOption[];
   devices: NotificationDeviceSummary[];
   events: WorkspaceNotificationEvent[];
+  last_read_at?: string | null;
+  read_event_markers?: Record<string, string>;
+}
+
+export interface NotificationsReadStateResponse {
+  ok: boolean;
+  last_read_at: string | null;
+  read_event_markers: Record<string, string>;
+}
+
+export async function markNotificationsReadOnServer(payload: {
+  last_read_at?: string | null;
+  read_event_markers?: Record<string, string>;
+}): Promise<Result<NotificationsReadStateResponse>> {
+  const result = await businessRequest<NotificationsReadStateResponse>(
+    "/notifications/read",
+    "POST",
+    {
+      ...(payload.last_read_at ? { last_read_at: payload.last_read_at } : {}),
+      read_event_markers: payload.read_event_markers ?? {},
+    },
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.ok !== "boolean") return invalid();
+  return { ok: true, value: result.value };
 }
 
 export async function getNotifications(params?: {

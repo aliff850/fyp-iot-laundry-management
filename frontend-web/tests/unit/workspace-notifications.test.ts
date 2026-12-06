@@ -8,11 +8,13 @@ import {
   urlBase64ToUint8Array,
 } from "@/components/workspace/notifications/pushClient";
 import {
+  buildActiveReadMarkers,
   computeUnreadNotifications,
   detectNotificationTransitions,
   mergeNotificationEvents,
   notificationHref,
   notificationVisuals,
+  selectDropdownPreviewItems,
 } from "@/components/workspace/notifications/notificationLogic";
 import type {
   NotificationDeviceSummary,
@@ -327,5 +329,71 @@ describe("Push-only service worker & Web Push helpers", () => {
     );
     expect(notificationCenterSrc).toContain("result.status === 401 || result.status === 403");
     expect(notificationCenterSrc).toContain("unsubscribeBrowserPush");
+  });
+
+  it("keeps active low-LPG warning marked read across heartbeats while surfacing escalations and dropdown alerts", () => {
+    const lowLpg: WorkspaceNotificationEvent = {
+      id: `live:${BRANCH_A}:lpg:lpg-node-01:low`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "lpg",
+      kind: "lpg_low",
+      severity: "warning",
+      title: "LPG gas level low",
+      detail: "Main Tank at 11.2% remaining",
+      source_id: "lpg-node-01",
+      device_label: "Main Tank",
+      occurred_at: "2026-12-07T01:00:00Z",
+      active: true,
+    };
+    const newerCycles: WorkspaceNotificationEvent[] = Array.from({ length: 6 }, (_, idx) => ({
+      id: `cycle:${BRANCH_A}:c-${idx}:completed`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "machine_completed",
+      severity: "positive",
+      title: "Cycle completed",
+      detail: `Washer 0${idx + 1} finished Standard`,
+      source_id: `washer-0${idx + 1}`,
+      device_label: `Washer 0${idx + 1}`,
+      occurred_at: `2026-12-07T01:0${idx + 1}:00Z`,
+      active: false,
+    }));
+    const sortedFeed = [...newerCycles].reverse().concat([lowLpg]);
+
+    // Dropdown prioritizes active low-LPG alert ahead of 6 newer cycle logs
+    const dropdownItems = selectDropdownPreviewItems(sortedFeed, 5, "", {});
+    expect(dropdownItems).toHaveLength(5);
+    expect(dropdownItems[0].id).toBe(lowLpg.id);
+
+    // Marking read persists active marker so subsequent telemetry heartbeats stay read
+    const markers = buildActiveReadMarkers(sortedFeed);
+    expect(markers).toEqual({ [lowLpg.id]: "warning" });
+    const laterHeartbeat = { ...lowLpg, occurred_at: "2026-12-07T01:20:00Z" };
+    const afterHeartbeat = computeUnreadNotifications(
+      [laterHeartbeat, ...newerCycles],
+      "2026-12-07T01:10:00Z",
+      markers,
+    );
+    expect(afterHeartbeat.unreadCount).toBe(0);
+
+    // Escalation from low (<15%) to critical (<5%) creates a new unread alert
+    const critLpg: WorkspaceNotificationEvent = {
+      ...lowLpg,
+      id: `live:${BRANCH_A}:lpg:lpg-node-01:critical`,
+      kind: "lpg_critical",
+      severity: "negative",
+      title: "LPG gas critically low",
+      detail: "Main Tank at 3.8% remaining",
+      occurred_at: "2026-12-07T01:25:00Z",
+    };
+    const afterEscalation = computeUnreadNotifications(
+      [critLpg],
+      "2026-12-07T01:10:00Z",
+      markers,
+    );
+    expect(afterEscalation.unreadCount).toBe(1);
+    expect(afterEscalation.hasCriticalUnread).toBe(true);
   });
 });

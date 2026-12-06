@@ -524,3 +524,74 @@ def test_maintenance_due_emits_single_deterministic_notification_and_rolls_overd
     assert rolled_by_id["sched-overdue"]["next_due_date"] == (
         today_myt - timedelta(days=1) + timedelta(days=21)
     ).isoformat()
+
+
+def test_notifications_read_state_persisted_and_low_lpg_warning_emitted(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=10)
+    saved_iso = (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+    low_event_id = f"live:{BRANCH_A}:lpg:lpg-node-01:low"
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        {
+            "last_read_at": datetime.fromisoformat(saved_iso.replace("Z", "+00:00")),
+            "read_event_markers": {low_event_id: "warning"},
+        },
+        {
+            "last_read_at": now,
+            "read_event_markers": {low_event_id: "warning"},
+        },
+    ]
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [],
+        [
+            {
+                "id": DEV_L1,
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-01",
+                "source_kind": "physical",
+                "label": "Main LPG Bank",
+                "capacity_kg": 14.0,
+                "status": "active",
+                "record_id": REC_1,
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"lpg_percent": 11.4},
+                "quality": {"source_time_quality": "device_reported", "weight_valid": True},
+                "active_incident_id": None,
+            }
+        ],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("lpg_maintenance", "active"))
+
+    res = notifications.get_notifications(category="lpg", branch_id=None, limit=100, user={"id": USER})
+    assert res["last_read_at"] == saved_iso
+    assert res["read_event_markers"] == {low_event_id: "warning"}
+    low_events = [ev for ev in res["events"] if ev["kind"] == "lpg_low"]
+    assert len(low_events) == 1
+    assert low_events[0]["id"] == low_event_id
+    assert low_events[0]["severity"] == "warning"
+
+    main.app.dependency_overrides[notifications._user] = lambda: {"id": USER}
+    try:
+        client = TestClient(main.app)
+        mark_resp = client.post(
+            "/notifications/read",
+            json={
+                "last_read_at": now.isoformat(),
+                "read_event_markers": {low_event_id: "warning", "": "ignored"},
+            },
+        )
+        assert mark_resp.status_code == 200
+        body = mark_resp.json()
+        assert body["ok"] is True
+        assert body["read_event_markers"] == {low_event_id: "warning"}
+        assert "insert into public.user_notification_states" in conn.execute.call_args_list[-1].args[0]
+    finally:
+        main.app.dependency_overrides.clear()

@@ -83,7 +83,7 @@ app.include_router(demo_checkouts_router)
 async def retire_unsecured_prototype(request, call_next):
     path = request.url.path
     allowed = (
-        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode", "/edge/demo-checkouts"}
+        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/notifications/read", "/incidents", "/maintenance-tasks", "/maps/geocode", "/edge/demo-checkouts"}
         or path.startswith("/push/")
         or path.startswith("/public/branches/")
         or path.startswith("/public/demo-checkouts/")

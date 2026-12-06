@@ -19,6 +19,7 @@ export function notificationStorageKeys(scope: string) {
   return {
     feed: `${STORAGE_PREFIX}feed.${safeScope}`,
     lastRead: `${STORAGE_PREFIX}lastRead.${safeScope}`,
+    readMarkers: `${STORAGE_PREFIX}readMarkers.${safeScope}`,
     prevState: `${STORAGE_PREFIX}prevState.${safeScope}`,
   };
 }
@@ -466,13 +467,88 @@ function isNewerThan(occurredAt: string | null | undefined, lastReadAt: string):
   return String(occurredAt) > String(lastReadAt);
 }
 
+export function pickNewerNotificationTimestamp(a: string, b: string): string {
+  if (!a) return b || "";
+  if (!b) return a || "";
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    return aMs >= bMs ? a : b;
+  }
+  return String(a) >= String(b) ? a : b;
+}
+
+export function buildActiveReadMarkers(
+  events: WorkspaceNotificationEvent[],
+): Record<string, string> {
+  const markers: Record<string, string> = {};
+  for (const item of events || []) {
+    if (!item?.id || !item.active) continue;
+    markers[item.id] = item.severity || "active";
+    if (Object.keys(markers).length >= 200) break;
+  }
+  return markers;
+}
+
+export function isNotificationUnread(
+  item: WorkspaceNotificationEvent,
+  lastReadAt: string,
+  readEventMarkers: Record<string, string> = {},
+): boolean {
+  if (
+    item.active &&
+    item.id &&
+    readEventMarkers &&
+    readEventMarkers[item.id] === (item.severity || "active")
+  ) {
+    return false;
+  }
+  return isNewerThan(item.occurred_at, lastReadAt);
+}
+
 export function computeUnreadNotifications(
   events: WorkspaceNotificationEvent[],
   lastReadAt: string,
+  readEventMarkers: Record<string, string> = {},
 ) {
-  const unread = (events || []).filter((item) => isNewerThan(item.occurred_at, lastReadAt));
+  const unread = (events || []).filter((item) =>
+    isNotificationUnread(item, lastReadAt, readEventMarkers),
+  );
   return {
     unreadCount: unread.length,
     hasCriticalUnread: unread.some((item) => item.severity === "negative"),
   };
+}
+
+export function selectDropdownPreviewItems(
+  events: WorkspaceNotificationEvent[],
+  limit = 5,
+  lastReadAt = "",
+  readEventMarkers: Record<string, string> = {},
+): WorkspaceNotificationEvent[] {
+  if (!Array.isArray(events) || events.length === 0 || limit <= 0) return [];
+  const activeAlerts = events.filter(
+    (item) =>
+      item?.active &&
+      (item.severity === "negative" || item.severity === "warning"),
+  );
+  const unreadActiveAlerts = activeAlerts.filter((item) =>
+    isNotificationUnread(item, lastReadAt, readEventMarkers),
+  );
+  const prioritized = [...unreadActiveAlerts, ...activeAlerts];
+  const selected: WorkspaceNotificationEvent[] = [];
+  const seen = new Set<string>();
+  for (const item of prioritized) {
+    if (selected.length >= limit) break;
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    selected.push(item);
+  }
+  for (const item of events) {
+    if (selected.length >= limit) break;
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    selected.push(item);
+  }
+  return selected;
 }
