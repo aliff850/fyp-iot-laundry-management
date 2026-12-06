@@ -88,7 +88,8 @@ def create(conn, gateway_id, source_id, program_id, request_id=None, token=None)
 def read(conn, token):
     with conn.cursor() as cursor:
         cursor.execute("""SELECT c.checkout_id,c.gateway_id,c.source_id,c.program_id,c.price_myr,
-            c.expires_at,c.confirmed_at,c.command_id,m.status AS command_status,m.reason AS command_reason
+            c.settings_hash,c.expires_at,c.confirmed_at,c.command_id,
+            m.status AS command_status,m.reason AS command_reason
             FROM demo_checkouts c LEFT JOIN machine_commands m ON m.command_id=c.command_id
             WHERE c.token_hash=%s""", (token_hash(token),))
         return cursor.fetchone()

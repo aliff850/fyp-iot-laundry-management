@@ -189,9 +189,11 @@ def handle_selection(client, message, secret):
                             token,
                             prog_name,
                         )
-                    except ValueError:
+                    except Exception as cloud_err:
                         demo_checkout.cancel_request(conn, current["gateway_id"], SOURCE, request_id)
-                        raise
+                        if isinstance(cloud_err, ValueError):
+                            raise
+                        raise ValueError("Cloud checkout unavailable") from cloud_err
                 result = {"request_id": request_id, "status": "ready",
                           "program_id": row["program_id"], "price_myr": str(row["price_myr"]),
                           "checkout_url": checkout_url_for(token),

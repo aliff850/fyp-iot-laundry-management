@@ -18,6 +18,20 @@ def test_checkout_token_and_program_hash_are_stable():
         {"program_id": "quick", "price_myr": "4.00"})
 
 
+def test_demo_checkout_read_selects_settings_hash_for_cloud_sync():
+    recorded = []
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+        def execute(self, sql, params): recorded.append((sql, params))
+        def fetchone(self): return {"settings_hash": "a" * 64}
+    class Connection:
+        def cursor(self): return Cursor()
+    row = demo_checkout.read(Connection(), "a1b2c3d4e5f60718293a4b5c6d7e8f90")
+    assert row["settings_hash"] == "a" * 64
+    assert "c.settings_hash" in recorded[0][0]
+
+
 def test_demo_start_selects_saved_program_once_and_rejects_stale_price(tmp_path):
     machine = Machine(str(tmp_path / "machine.sqlite"), "washer-sim-01", "washer")
     quick = machine.state["programs"]["quick"]
