@@ -5,9 +5,20 @@ topic read branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/+/cycle-events
 topic write branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/+/cycle-event-acks
 topic read branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/+/presence
 topic write branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/+/telemetry-acks
+topic write branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/+/mode
+topic read local/devices/+/telemetry
+topic read local/devices/+/cycle-events
+topic write local/devices/+/cycle-event-acks
+topic read local/devices/+/presence
+topic write local/devices/+/telemetry-acks
+topic write local/devices/+/mode
 
 user lpg-node-01
 topic write branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/lpg-node-01/telemetry
+topic read branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/lpg-node-01/mode
+topic write local/devices/lpg-node-01/telemetry
+topic read local/devices/lpg-node-01/mode
+topic read local/devices/lpg-node-01/telemetry-acks
 
 user sim-washer-01
 topic write branches/dbf2290f-9cc3-4c9b-85fc-b9496f0840f6/devices/washer-sim-01/telemetry
