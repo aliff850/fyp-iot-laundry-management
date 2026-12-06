@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import Chart, { type ChartConfiguration } from "chart.js/auto";
+import Chart, { type ChartConfiguration, type Plugin } from "chart.js/auto";
 
 Chart.defaults.font.family = '"Manrope", sans-serif';
 
 export interface ResolvedTheme {
   surface: string;
+  canvasBg?: string;
   ink: string;
   muted: string;
   faint: string;
@@ -77,9 +78,15 @@ export function buildTheme(): ResolvedTheme {
 export function ChartCanvas({
   ariaLabel,
   buildConfig,
+  themeOverride,
+  printLayout,
+  className = "",
 }: {
   ariaLabel: string;
   buildConfig: (theme: ResolvedTheme) => ChartConfiguration;
+  themeOverride?: Partial<ResolvedTheme>;
+  printLayout?: "half" | "full";
+  className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -91,18 +98,98 @@ export function ChartCanvas({
       chartRef.current.destroy();
       chartRef.current = null;
     }
-    const theme = buildTheme();
+    const baseTheme = buildTheme();
+    const theme = themeOverride ? { ...baseTheme, ...themeOverride } : baseTheme;
     const config = buildConfig(theme);
-    const chart = new Chart(canvas, config);
+    const plugins: Plugin[] = [...(config.plugins ?? [])];
+    if (theme.canvasBg) {
+      const fillColor = theme.canvasBg;
+      plugins.push({
+        id: "spinsenseCanvasBackground",
+        beforeDraw(chartInstance) {
+          const { ctx, canvas: targetCanvas } = chartInstance;
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = fillColor;
+          ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+          ctx.restore();
+        },
+      });
+    }
+    const mergedConfig: ChartConfiguration = {
+      ...config,
+      plugins,
+      options: {
+        ...config.options,
+        animation: theme.reducedMotion ? false : config.options?.animation,
+        plugins: {
+          ...config.options?.plugins,
+          tooltip: {
+            backgroundColor: theme.surface,
+            borderColor: theme.line,
+            borderWidth: 1,
+            titleColor: theme.ink,
+            bodyColor: theme.muted,
+            padding: 10,
+            cornerRadius: 8,
+            ...config.options?.plugins?.tooltip,
+          },
+        },
+      },
+    };
+    const chart = new Chart(canvas, mergedConfig);
     chartRef.current = chart;
 
+    const initialResponsive = config.options?.responsive ?? true;
+    const prepareForPrint = () => {
+      if (chartRef.current !== chart) return;
+      chart.options.responsive = false;
+      if (printLayout === "full") {
+        chart.resize(1000, 240);
+      } else if (printLayout === "half") {
+        chart.resize(484, 240);
+      } else {
+        chart.resize();
+      }
+      chart.update("none");
+    };
+    const restoreAfterPrint = () => {
+      if (chartRef.current !== chart) return;
+      chart.options.responsive = initialResponsive;
+      chart.resize();
+      chart.update("none");
+    };
+    const handlePrintMediaChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        prepareForPrint();
+      } else {
+        restoreAfterPrint();
+      }
+    };
+    window.addEventListener("spinsense:prepare-print", prepareForPrint);
+    window.addEventListener("beforeprint", prepareForPrint);
+    window.addEventListener("afterprint", restoreAfterPrint);
+    const printMediaQuery = window.matchMedia?.("print");
+    printMediaQuery?.addEventListener?.("change", handlePrintMediaChange);
+
     return () => {
+      window.removeEventListener("spinsense:prepare-print", prepareForPrint);
+      window.removeEventListener("beforeprint", prepareForPrint);
+      window.removeEventListener("afterprint", restoreAfterPrint);
+      printMediaQuery?.removeEventListener?.("change", handlePrintMediaChange);
       chart.destroy();
       if (chartRef.current === chart) {
         chartRef.current = null;
       }
     };
-  }, [buildConfig]);
+  }, [buildConfig, printLayout, themeOverride]);
 
-  return <canvas ref={canvasRef} role="img" aria-label={ariaLabel} className="size-full" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label={ariaLabel}
+      className={`block size-full ${className}`.trim()}
+    />
+  );
 }

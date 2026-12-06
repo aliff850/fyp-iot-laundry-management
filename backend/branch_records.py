@@ -155,29 +155,42 @@ def _query_telemetry_records(
     page: int,
     page_size: int,
 ) -> tuple[int, int, int, list[dict[str, Any]]]:
-    effective_expr = """
-        case
-            when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                 and o.source_recorded_at is not null
-                 and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-            then least(o.source_recorded_at, o.gateway_receipt_at)
-            else o.gateway_receipt_at
-        end
-    """
-    where_sql = """
-        where o.organization_id = %s
-          and o.branch_id = %s
-          and d.device_type = 'lpg_edge_node'
-    """
-    params: list[Any] = [organization_id, branch_id]
+    device_rows = conn.execute(
+        """select id, label
+           from public.devices
+           where organization_id = %s
+             and branch_id = %s
+             and device_type = 'lpg_edge_node'""",
+        (organization_id, branch_id),
+    ).fetchall()
+    if not device_rows:
+        return 0, 1, 1, []
+
+    device_ids = [row["id"] for row in device_rows]
+    device_labels = {row["id"]: row.get("label") for row in device_rows}
+
+    if len(device_ids) == 1:
+        where_sql = """
+            where o.organization_id = %s
+              and o.branch_id = %s
+              and o.device_id = %s
+        """
+        params: list[Any] = [organization_id, branch_id, device_ids[0]]
+    else:
+        where_sql = """
+            where o.organization_id = %s
+              and o.branch_id = %s
+              and o.device_id = any(%s)
+        """
+        params = [organization_id, branch_id, device_ids]
+
     if since_utc is not None:
-        where_sql += f" and ({effective_expr}) >= %s"
+        where_sql += " and o.effective_at >= %s"
         params.append(since_utc)
 
     count_row = conn.execute(
         f"""select count(*) as total
             from public.telemetry_observations o
-            join public.devices d on d.id = o.device_id
             {where_sql}""",
         tuple(params),
     ).fetchone()
@@ -189,17 +202,22 @@ def _query_telemetry_records(
 
     offset = (clamped_page - 1) * page_size
     rows = conn.execute(
-        f"""select o.record_id, o.source_id, d.label as device_label, o.source_kind,
-                   o.gateway_receipt_at, ({effective_expr}) as effective_at,
+        f"""select o.device_id, o.record_id, o.source_id, o.source_kind,
+                   o.gateway_receipt_at, o.effective_at,
                    o.payload, o.quality
             from public.telemetry_observations o
-            join public.devices d on d.id = o.device_id
             {where_sql}
-            order by ({effective_expr}) desc, o.id desc
+            order by o.effective_at desc, o.id desc
             limit %s offset %s""",
         tuple([*params, page_size, offset]),
     ).fetchall()
-    return total, total_pages, clamped_page, [_project_telemetry_record(row, scope) for row in rows]
+    return total, total_pages, clamped_page, [
+        _project_telemetry_record(
+            {**row, "device_label": device_labels.get(row.get("device_id")) or row["source_id"]},
+            scope,
+        )
+        for row in rows
+    ]
 
 
 def _query_machine_cycle_records(

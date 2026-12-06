@@ -489,9 +489,18 @@ class OrganizationUpdate(BaseModel):
 def public_organizations():
     with _database() as conn:
         rows = conn.execute(
-            "select id, name from public.organizations where state = 'active' order by name, id limit 1000"
+            "select id, name, logo_url from public.organizations where state = 'active' order by name, id limit 1000"
         ).fetchall()
-    return {"organizations": [{"id": str(row["id"]), "name": row["name"]} for row in rows]}
+    return {
+        "organizations": [
+            {
+                "id": str(row["id"]),
+                "name": row["name"],
+                "logo_url": row.get("logo_url"),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/me")

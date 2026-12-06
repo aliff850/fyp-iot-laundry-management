@@ -159,3 +159,92 @@ def test_telemetry_ack_publishes_to_local_and_legacy_topics_on_duplicate_integri
         expected_ack,
         1,
     ) in published
+
+
+def test_apply_lpg_edge_state_publishes_retained_tare_and_capacity_updates():
+    worker = ingestion_worker.EdgeIngestionWorker.__new__(ingestion_worker.EdgeIngestionWorker)
+    worker.gateway_id = "gw-1"
+    worker.branch_id = "dbf2290f-9cc3-4c9b-85fc-b9496f0840f6"
+    worker.is_active = True
+    worker.hysteresis_tracker = ingestion_worker.lpg_interpreter.HysteresisStateTracker()
+    worker._last_lpg_mode_by_source = {}
+    worker._last_lpg_boot_id_by_source = {}
+    worker.client = MagicMock()
+
+    state = {
+        "cfg": {
+            "mq6_vcc_v": 5.0,
+            "mq6_rl_kohm": 20.0,
+            "mq6_divider_ratio": 1.0,
+            "mq6_ro_kohm": 10.0,
+            "mq6_baseline_v": 0.45,
+            "gas_warn_ppm": 20.0,
+            "gas_crit_ppm": 80.0,
+            "cylinder_tare_kg": 15.2,
+            "rated_capacity_kg": 14.0,
+        },
+        "maint": {"session_id": "sess-1", "session_kind": "tank_swap"},
+        "dev": {"capacity_kg": 14.0},
+    }
+
+    class _LpgCursor:
+        def __init__(self):
+            self._row = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, sql, params=None):
+            if "FROM lpg_node_config" in sql:
+                self._row = state["cfg"]
+            elif "FROM lpg_maintenance_sessions" in sql:
+                self._row = state["maint"]
+            elif "FROM device_registry" in sql:
+                self._row = state["dev"]
+            else:
+                self._row = None
+
+        def fetchone(self):
+            return self._row
+
+    conn = _FakeConnection(lambda _r: _LpgCursor())
+
+    # 1. Initial publish sends mode, paused, tare_kg, and rated_capacity_kg (retained, QoS 1)
+    sensor_data = {"gross_weight_kg": 22.2, "voltage": 0.45}
+    quality = {}
+    worker.apply_lpg_edge_state(conn, "lpg-node-01", sensor_data, quality)
+    assert sensor_data["lpg_weight_kg"] == 7.0
+    assert sensor_data["lpg_percent"] == 50.0
+    assert worker.client.publish.call_count == 2
+    first_payload = json.loads(worker.client.publish.call_args_list[0].args[1])
+    assert first_payload == {
+        "mode": "maintenance",
+        "paused": True,
+        "tare_kg": 15.2,
+        "rated_capacity_kg": 14.0,
+    }
+    assert worker.client.publish.call_args_list[0].kwargs.get("retain") is True
+    assert worker.client.publish.call_args_list[0].kwargs.get("qos") == 1
+
+    # 2. Unchanged state suppresses redundant publish
+    worker.client.publish.reset_mock()
+    worker.apply_lpg_edge_state(conn, "lpg-node-01", {"gross_weight_kg": 22.2, "voltage": 0.45}, {})
+    assert worker.client.publish.call_count == 0
+
+    # 3. Updating tare/capacity while STILL in maintenance mode triggers fresh retained publish
+    state["cfg"] = {**state["cfg"], "cylinder_tare_kg": 0.4, "rated_capacity_kg": 5.0}
+    updated_data = {"gross_weight_kg": 2.9, "voltage": 0.45}
+    worker.apply_lpg_edge_state(conn, "lpg-node-01", updated_data, {})
+    assert updated_data["lpg_weight_kg"] == 2.5
+    assert updated_data["lpg_percent"] == 50.0
+    assert worker.client.publish.call_count == 2
+    second_payload = json.loads(worker.client.publish.call_args_list[0].args[1])
+    assert second_payload == {
+        "mode": "maintenance",
+        "paused": True,
+        "tare_kg": 0.4,
+        "rated_capacity_kg": 5.0,
+    }

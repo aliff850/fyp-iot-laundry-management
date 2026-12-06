@@ -568,8 +568,11 @@ export async function getRemoteMachines(branchId: string): Promise<Result<Remote
   return { ok: true, value: result.value.machines };
 }
 
-export async function getRemoteMachineStatistics<T>(branchId: string, sourceId: string,
-  period: "day" | "week" | "month"): Promise<Result<T>> {
+export async function getRemoteMachineStatistics<T>(
+  branchId: string,
+  sourceId: string,
+  period: "day" | "week" | "month" | "all",
+): Promise<Result<T>> {
   return businessRequest<T>(`/branches/${branchId}/machines/${encodeURIComponent(sourceId)}/statistics?period=${period}`);
 }
 
@@ -615,19 +618,29 @@ export async function deleteMachineImage(
   return { ok: true, value: { source_id: sourceId, image_url: null } };
 }
 
-export async function updateMachineLabel(
-  branchId: string,
-  sourceId: string,
+async function updateDeviceLabel(
+  path: string,
   label: string,
 ): Promise<Result<{ source_id: string; label: string }>> {
   const result = await businessRequest<{ source_id: string; label: string }>(
-    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}`,
+    path,
     "PATCH",
     { label },
   );
   if (!result.ok) return result;
   if (!result.value || typeof result.value.label !== "string") return invalid();
   return { ok: true, value: result.value };
+}
+
+export async function updateMachineLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+): Promise<Result<{ source_id: string; label: string }>> {
+  return updateDeviceLabel(
+    `/branches/${encodeURIComponent(branchId)}/machines/${encodeURIComponent(sourceId)}`,
+    label,
+  );
 }
 
 export async function getBranchMaintenanceSchedules(
@@ -890,6 +903,61 @@ export interface LpgSafetySnapshot {
   summary: LpgSafetySummary;
 }
 
+export type LpgStatisticsPeriod = "day" | "week" | "month" | "all";
+
+export interface LpgStatisticsSeriesRow {
+  bucket: string;
+  label: string;
+  sample_count: number;
+  avg_gas_ppm: number | null;
+  avg_lpg_weight_kg: number | null;
+  avg_lpg_percent: number | null;
+  avg_temperature: number | null;
+  avg_humidity: number | null;
+}
+
+export interface LpgStatisticsSummary {
+  sample_count: number;
+  latest_gas_ppm: number | null;
+  latest_lpg_weight_kg: number | null;
+  latest_lpg_percent: number | null;
+  latest_temperature: number | null;
+  latest_humidity: number | null;
+  avg_gas_ppm: number | null;
+  peak_gas_ppm: number | null;
+  avg_lpg_weight_kg: number | null;
+  avg_temperature: number | null;
+  avg_humidity: number | null;
+}
+
+export interface LpgStatisticsPayload {
+  source_id: string;
+  period: LpgStatisticsPeriod;
+  granularity: string;
+  timezone: string;
+  summary: LpgStatisticsSummary;
+  series: LpgStatisticsSeriesRow[];
+}
+
+export async function getBranchLpgDeviceStatistics(
+  branchId: string,
+  sourceId: string,
+  period: LpgStatisticsPeriod = "day",
+): Promise<Result<LpgStatisticsPayload>> {
+  const safePeriod: LpgStatisticsPeriod =
+    period === "day" || period === "week" || period === "month" || period === "all"
+      ? period
+      : "day";
+  const result = await businessRequest<LpgStatisticsPayload>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/statistics?period=${encodeURIComponent(safePeriod)}`,
+  );
+  if (!result.ok) return result;
+  if (!result.value || !result.value.summary || !Array.isArray(result.value.series)) {
+    return invalid();
+  }
+  return { ok: true, value: result.value };
+}
+
 export async function getBranchLpgSafety(branchId: string): Promise<Result<LpgSafetySnapshot>> {
   const result = await businessRequest<LpgSafetySnapshot>(`/branches/${branchId}/lpg-safety`);
   if (!result.ok) return result;
@@ -1042,6 +1110,17 @@ export async function setLpgTareWeight(
   if (!result.ok) return result;
   if (!result.value || typeof result.value.command_id !== "string") return invalid();
   return { ok: true, value: result.value };
+}
+
+export async function updateLpgNodeLabel(
+  branchId: string,
+  sourceId: string,
+  label: string,
+): Promise<Result<{ source_id: string; label: string }>> {
+  return updateDeviceLabel(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}`,
+    label,
+  );
 }
 
 export async function getLpgCommandStatus(
@@ -1319,6 +1398,7 @@ export interface OverviewMachineMetric {
   running_seconds: number;
   running_minutes: number;
   estimated_revenue_myr: string;
+  breakdown_count?: number;
   cycles_by_program: Record<string, number>;
 }
 
@@ -1378,6 +1458,15 @@ export interface OverviewBranchBreakdown {
   revenue_share_pct: number | null;
 }
 
+export interface OverviewBranchReliabilityRow {
+  branch_id: string;
+  branch_name: string;
+  machine_incidents: number;
+  lpg_incidents: number;
+  total_incidents: number;
+  unresolved_incidents?: number;
+}
+
 export interface OverviewProgramBreakdown {
   program_id: string;
   label: string;
@@ -1419,6 +1508,7 @@ export interface OverviewIncidentMetrics {
   resolved_count: number;
   warning_count: number;
   critical_count: number;
+  unresolved_critical_count?: number;
   machine_count: number;
   lpg_count: number;
   avg_acknowledge_minutes: number | null;
@@ -1431,6 +1521,7 @@ export interface OverviewIncidentMetrics {
 export interface BranchOverviewAnalytics {
   branch_count?: number;
   branch_breakdown?: OverviewBranchBreakdown[];
+  branch_reliability?: OverviewBranchReliabilityRow[];
   program_breakdown?: OverviewProgramBreakdown[];
   cycle_outcomes?: OverviewCycleOutcomes;
   hourly_demand?: OverviewHourlyDemandPoint[];
@@ -1500,6 +1591,81 @@ export async function getBranchOverviewAnalytics(
     return invalid();
   }
   return { ok: true, value: result.value };
+}
+
+export type ReportPeriod = "week" | "month" | "all";
+export type BranchHealthTier =
+  | "healthy"
+  | "fair"
+  | "needs_attention"
+  | "critical"
+  | "insufficient_data";
+
+export interface BranchHealthFactor {
+  key: string;
+  label: string;
+  score: number | null;
+  max_score: number;
+  detail: string;
+}
+
+export interface BranchHealthScore {
+  score: number | null;
+  tier: BranchHealthTier;
+  label: string;
+  data_sufficiency: "sufficient" | "insufficient_data";
+  formula_summary: string;
+  factors: BranchHealthFactor[];
+}
+
+export interface ReportNarrative {
+  summary: string;
+  source: "llm" | "rule_based" | "rule_based_fallback";
+  model: string | null;
+  fallback_reason: string | null;
+}
+
+export interface BranchReportPayload {
+  organization_name: string;
+  scope: string;
+  scope_label: string;
+  period: ReportPeriod;
+  period_label: string;
+  generated_at: string;
+  health: BranchHealthScore;
+  narrative: ReportNarrative;
+  analytics: BranchOverviewAnalytics;
+}
+
+export async function generateBranchReport(
+  branchId: string = "all",
+  period: ReportPeriod = "month",
+  useLlm: boolean = false
+): Promise<Result<BranchReportPayload>> {
+  const safePeriod: ReportPeriod =
+    period === "week" || period === "month" || period === "all" ? period : "month";
+  const safeBranchId = branchId.trim() || "all";
+  const result = await businessRequest<BranchReportPayload>(
+    "/organization/reports/generate",
+    "POST",
+    { branch_id: safeBranchId, period: safePeriod, use_llm: Boolean(useLlm) }
+  );
+  if (!result.ok) return result;
+  const payload = result.value;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !payload.health ||
+    !Array.isArray(payload.health.factors) ||
+    !payload.narrative ||
+    typeof payload.narrative.summary !== "string" ||
+    !payload.analytics ||
+    !payload.analytics.summary ||
+    !Array.isArray(payload.analytics.machines)
+  ) {
+    return invalid();
+  }
+  return { ok: true, value: payload };
 }
 
 export type BranchRecordsScope = "lpg" | "env" | "machines";

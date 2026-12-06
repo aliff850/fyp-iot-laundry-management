@@ -17,12 +17,24 @@ export type ChartTokenName =
 
 export interface ChartDataset {
   label: string;
-  data: number[];
+  data: (number | null)[];
   token?: ChartTokenName;
   color?: string;
   fill?: boolean;
   backgroundColor?: string;
   borderColor?: string;
+  yAxisID?: string;
+  spanGaps?: boolean;
+}
+
+export interface ChartYAxisConfig {
+  id: string;
+  position: "left" | "right";
+  unit: string;
+  title?: string;
+  precision?: number;
+  beginAtZero?: boolean;
+  suggestedMax?: number;
 }
 
 export interface MachineStatisticsChartProps {
@@ -35,6 +47,7 @@ export interface MachineStatisticsChartProps {
   precision?: number;
   labels: string[];
   datasets: ChartDataset[];
+  yAxes?: ChartYAxisConfig[];
   height?: number;
   footerNote?: string;
   ariaLabel?: string;
@@ -66,6 +79,7 @@ export function MachineStatisticsChart({
   precision,
   labels,
   datasets,
+  yAxes,
   footerNote = "Exact values are available in the table below.",
   ariaLabel,
 }: MachineStatisticsChartProps) {
@@ -108,12 +122,92 @@ export function MachineStatisticsChart({
         tension: 0.2,
         fill: ds.fill ?? false,
         borderRadius: isBar ? 3 : 0,
-        pointRadius: isBar ? 0 : 4,
-        pointHoverRadius: isBar ? 0 : 6,
+        pointRadius: isBar ? 0 : 3.5,
+        pointHoverRadius: isBar ? 0 : 5.5,
+        spanGaps: isBar ? false : (ds.spanGaps ?? true),
+        ...(ds.yAxisID ? { yAxisID: ds.yAxisID } : {}),
       };
     });
 
     const displayLegend = showLegend ?? (isBar || datasets.length > 1);
+
+    const buildAxisTicksAndGrid = (
+      axisUnit: string,
+      axisPrecision: number | undefined,
+      drawGrid = true,
+    ) => ({
+      ticks: {
+        color: mutedColor,
+        precision: axisPrecision ?? (isBar ? 0 : 1),
+        font: {
+          family: "Manrope, ui-sans-serif, system-ui, sans-serif",
+          size: 11,
+        },
+        callback: (value: string | number) => {
+          if (axisUnit === "MYR") return `RM ${value}`;
+          return `${value}`;
+        },
+      },
+      grid: {
+        display: drawGrid,
+        color: lineColor,
+      },
+    });
+
+    const scales: NonNullable<ChartConfiguration<"line" | "bar">["options"]>["scales"] = {
+      x: {
+        stacked: isBar && stacked,
+        ticks: {
+          color: mutedColor,
+          maxRotation: 0,
+          autoSkip: true,
+          maxTicksLimit: 10,
+          font: {
+            family: "Manrope, ui-sans-serif, system-ui, sans-serif",
+            size: 11,
+          },
+        },
+        grid: {
+          display: false,
+        },
+      },
+    };
+
+    if (yAxes && yAxes.length > 0) {
+      for (const axis of yAxes) {
+        const axisOptions = buildAxisTicksAndGrid(
+          axis.unit,
+          axis.precision ?? precision,
+          axis.position === "left",
+        );
+        scales[axis.id] = {
+          type: "linear",
+          position: axis.position,
+          beginAtZero: axis.beginAtZero ?? false,
+          ...(axis.suggestedMax !== undefined ? { suggestedMax: axis.suggestedMax } : {}),
+          ...(axis.title
+            ? {
+                title: {
+                  display: true,
+                  text: axis.title,
+                  color: mutedColor,
+                  font: {
+                    family: "Manrope, ui-sans-serif, system-ui, sans-serif",
+                    size: 11,
+                  },
+                },
+              }
+            : {}),
+          ...axisOptions,
+        };
+      }
+    } else {
+      scales.y = {
+        stacked: isBar && stacked,
+        beginAtZero: true,
+        ...buildAxisTicksAndGrid(unit, precision, true),
+      };
+    }
 
     const config: ChartConfiguration<"line" | "bar"> = {
       type,
@@ -125,41 +219,7 @@ export function MachineStatisticsChart({
         responsive: true,
         maintainAspectRatio: false,
         animation: reduceMotion ? false : { duration: 250 },
-        scales: {
-          x: {
-            stacked: isBar && stacked,
-            ticks: {
-              color: mutedColor,
-              maxRotation: 0,
-              font: {
-                family: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                size: 11,
-              },
-            },
-            grid: {
-              display: false,
-            },
-          },
-          y: {
-            stacked: isBar && stacked,
-            beginAtZero: true,
-            ticks: {
-              color: mutedColor,
-              precision: precision ?? (isBar ? 0 : 1),
-              font: {
-                family: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                size: 11,
-              },
-              callback: (value) => {
-                if (unit === "MYR") return `RM ${value}`;
-                return `${value}`;
-              },
-            },
-            grid: {
-              color: lineColor,
-            },
-          },
-        },
+        scales,
         plugins: {
           legend: {
             display: displayLegend,
@@ -183,16 +243,23 @@ export function MachineStatisticsChart({
             callbacks: {
               label: (context) => {
                 const val = context.parsed.y;
-                if (val === null || val === undefined) {
+                if (val === null || val === undefined || !Number.isFinite(val)) {
                   return `${context.dataset.label}: —`;
                 }
-                if (unit === "MYR") {
+                const dsMeta = datasets[context.datasetIndex];
+                const axisUnit =
+                  (dsMeta?.yAxisID && yAxes?.find((a) => a.id === dsMeta.yAxisID)?.unit) ||
+                  unit;
+                if (axisUnit === "MYR") {
                   return `${context.dataset.label}: RM ${val.toFixed(2)}`;
                 }
-                if (unit === "min") {
+                if (axisUnit === "min") {
                   return `${context.dataset.label}: ${val.toFixed(1)} min`;
                 }
-                return `${context.dataset.label}: ${val}${unit ? ` ${unit}` : ""}`;
+                if (axisUnit === "%") {
+                  return `${context.dataset.label}: ${val.toFixed(1)}%`;
+                }
+                return `${context.dataset.label}: ${val}${axisUnit ? ` ${axisUnit}` : ""}`;
               },
             },
           },
@@ -208,7 +275,7 @@ export function MachineStatisticsChart({
         chartInstanceRef.current = null;
       }
     };
-  }, [type, stacked, showLegend, precision, labels, datasets, unit]);
+  }, [type, stacked, showLegend, precision, labels, datasets, yAxes, unit]);
 
   return (
     <figure className="space-y-4 rounded-lg border border-rule bg-raised p-4">
@@ -239,11 +306,16 @@ export function MachineStatisticsChart({
               {labels.map((lbl, idx) => (
                 <tr key={lbl}>
                   <td>{lbl}</td>
-                  {datasets.map((ds) => (
-                    <td key={ds.label}>
-                      {ds.data[idx]} {unit}
-                    </td>
-                  ))}
+                  {datasets.map((ds) => {
+                    const axisUnit =
+                      (ds.yAxisID && yAxes?.find((a) => a.id === ds.yAxisID)?.unit) || unit;
+                    const cell = ds.data[idx];
+                    return (
+                      <td key={ds.label}>
+                        {cell === null || cell === undefined ? "—" : `${cell} ${axisUnit}`.trim()}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

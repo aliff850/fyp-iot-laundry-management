@@ -75,7 +75,8 @@ class EdgeIngestionWorker:
         self.is_active = False
         self._subscribed_branch: Optional[str] = None
         self.hysteresis_tracker = lpg_interpreter.HysteresisStateTracker()
-        self._last_lpg_mode_by_source: Dict[str, str] = {}
+        self._last_lpg_mode_by_source: Dict[str, Tuple[Any, ...]] = {}
+        self._last_lpg_boot_id_by_source: Dict[str, Any] = {}
 
         # Setup MQTT Client
         if mqtt is not None:
@@ -287,6 +288,7 @@ class EdgeIngestionWorker:
             return None, None
         cfg_row: Optional[Dict[str, Any]] = None
         maint_row: Optional[Dict[str, Any]] = None
+        device_capacity_kg: Optional[float] = None
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
@@ -307,6 +309,14 @@ class EdgeIngestionWorker:
                 mrow = cursor.fetchone()
                 if isinstance(mrow, dict):
                     maint_row = mrow
+                cursor.execute(
+                    """SELECT capacity_kg FROM device_registry
+                       WHERE gateway_id=%s AND source_id=%s""",
+                    (self.gateway_id, source_id),
+                )
+                drow = cursor.fetchone()
+                if isinstance(drow, dict):
+                    device_capacity_kg = lpg_interpreter.finite_float(drow.get("capacity_kg"))
         except Exception as err:
             # Table may not exist yet before migration 009; fail safe on read without dropping telemetry
             logger.debug("Optional LPG config/maintenance lookup skipped for %s: %s", source_id, type(err).__name__)
@@ -318,11 +328,15 @@ class EdgeIngestionWorker:
             quality["alerts_paused"] = True
 
         norm_cfg = lpg_interpreter.normalize_node_config(cfg_row)
+        effective_tare_kg = norm_cfg.get("cylinder_tare_kg")
+        effective_cap_kg = norm_cfg.get("rated_capacity_kg")
+        if effective_cap_kg is None and device_capacity_kg is not None and device_capacity_kg > 0:
+            effective_cap_kg = device_capacity_kg
         if quality.get("weight_valid") is not False:
             recomputed = lpg_interpreter.recompute_fuel_metrics(
                 sensor_data.get("gross_weight_kg"),
-                norm_cfg.get("cylinder_tare_kg"),
-                norm_cfg.get("rated_capacity_kg"),
+                effective_tare_kg,
+                effective_cap_kg,
             )
             if recomputed is not None:
                 sensor_data["lpg_weight_kg"], sensor_data["lpg_percent"] = recomputed
@@ -343,10 +357,21 @@ class EdgeIngestionWorker:
         else:
             node_mode = "online"
         quality["operating_mode"] = node_mode
-        if self.branch_id and self.client is not None and self._last_lpg_mode_by_source.get(source_id) != node_mode:
-            self._last_lpg_mode_by_source[source_id] = node_mode
+        tare_wire = round(float(effective_tare_kg), 3) if effective_tare_kg is not None else None
+        cap_wire = round(float(effective_cap_kg), 3) if effective_cap_kg is not None else None
+        state_signature = (node_mode, bool(quality.get("maintenance_mode")), tare_wire, cap_wire)
+        if self.branch_id and self.client is not None and self._last_lpg_mode_by_source.get(source_id) != state_signature:
+            self._last_lpg_mode_by_source[source_id] = state_signature
             try:
-                mode_payload = json.dumps({"mode": node_mode, "paused": bool(quality.get("maintenance_mode"))})
+                mode_payload_obj: Dict[str, Any] = {
+                    "mode": node_mode,
+                    "paused": bool(quality.get("maintenance_mode")),
+                }
+                if tare_wire is not None:
+                    mode_payload_obj["tare_kg"] = tare_wire
+                if cap_wire is not None:
+                    mode_payload_obj["rated_capacity_kg"] = cap_wire
+                mode_payload = json.dumps(mode_payload_obj)
                 self.client.publish(f"local/devices/{source_id}/mode", mode_payload, qos=1, retain=True)
                 self.client.publish(
                     f"branches/{self.branch_id}/devices/{source_id}/mode",
@@ -624,6 +649,14 @@ class EdgeIngestionWorker:
             gas_info: Optional[Dict[str, Any]] = None
             norm_cfg: Optional[Dict[str, Any]] = None
             if msg.topic != TOPIC_LEGACY and approved:
+                boot_tracker = getattr(self, "_last_lpg_boot_id_by_source", None)
+                if boot_tracker is None:
+                    boot_tracker = {}
+                    self._last_lpg_boot_id_by_source = boot_tracker
+                if boot_id and boot_tracker.get(source_id) != boot_id:
+                    boot_tracker[source_id] = boot_id
+                    if isinstance(getattr(self, "_last_lpg_mode_by_source", None), dict):
+                        self._last_lpg_mode_by_source.pop(source_id, None)
                 gas_info, norm_cfg = self.apply_lpg_edge_state(conn, source_id, sensor_data, quality)
             source_time_quality = self.source_time_quality(parsed.get("recorded_at") or parsed.get("timestamp"))
             is_legacy = msg.topic == TOPIC_LEGACY

@@ -335,6 +335,7 @@ def test_incident_metrics_aggregation_deduplicates_and_computes_mtta_mttr():
     assert metrics["acknowledged_count"] == 1
     assert metrics["resolved_count"] == 1
     assert metrics["critical_count"] == 1
+    assert metrics["unresolved_critical_count"] == 0
     assert metrics["warning_count"] == 2
     assert metrics["machine_count"] == 2
     assert metrics["lpg_count"] == 1
@@ -486,3 +487,190 @@ def test_all_time_period_aggregates_history_older_than_30_days():
     assert result["summary"]["estimated_revenue_myr"] == "12.00"
     assert result["revenue_series"][0]["bucket"] == "2026-09-15"
     assert result["revenue_series"][-1]["bucket"] == "2026-11-29"
+
+
+def test_branch_reliability_counts_machine_and_lpg_incidents_per_branch():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id="all",
+        period="week",
+        now_utc=now_utc,
+        branches=[
+            {"id": str(BRANCH_A), "name": "MSU Shah Alam"},
+            {"id": str(BRANCH_B), "name": "Subang SS15"},
+        ],
+        machines=[],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        incident_rows=[
+            {
+                "id": "inc-1",
+                "branch_id": str(BRANCH_A),
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-2",
+                "branch_id": str(BRANCH_A),
+                "domain": "lpg",
+                "severity": "critical",
+                "workflow_state": "acknowledged",
+                "opened_at": datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-3",
+                "branch_id": str(BRANCH_A),
+                "domain": "lpg",
+                "condition_key": "lpg_fuel",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 7, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "inc-4",
+                "branch_id": str(BRANCH_A),
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "resolved",
+                "opened_at": datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc),
+            },
+        ],
+    )
+
+    reliability = result["branch_reliability"]
+    assert [row["branch_name"] for row in reliability] == ["MSU Shah Alam", "Subang SS15"]
+    assert reliability[0] == {
+        "branch_id": str(BRANCH_A),
+        "branch_name": "MSU Shah Alam",
+        "machine_incidents": 2,
+        "lpg_incidents": 1,
+        "total_incidents": 3,
+        "unresolved_incidents": 2,
+    }
+    assert reliability[1] == {
+        "branch_id": str(BRANCH_B),
+        "branch_name": "Subang SS15",
+        "machine_incidents": 0,
+        "lpg_incidents": 0,
+        "total_incidents": 0,
+        "unresolved_incidents": 0,
+    }
+
+
+def test_per_machine_breakdown_count_tracks_machine_incidents_only():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="week",
+        now_utc=now_utc,
+        machines=[
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "washer-01",
+                "label": "Washer 01",
+                "device_type": "washer",
+                "state_payload": None,
+            },
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "dryer-01",
+                "label": "Dryer 01",
+                "device_type": "dryer",
+                "state_payload": None,
+            },
+        ],
+        lpg_nodes=[],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[],
+        incident_rows=[
+            {
+                "id": "m-1",
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "m-1",  # duplicate id should only count once
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "warning",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "m-2",
+                "branch_id": str(BRANCH_A),
+                "source_id": "washer-01",
+                "domain": "machine",
+                "severity": "critical",
+                "workflow_state": "resolved",
+                "opened_at": datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc),
+            },
+            {
+                "id": "lpg-1",
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "domain": "lpg",
+                "severity": "critical",
+                "workflow_state": "open",
+                "opened_at": datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc),
+            },
+        ],
+    )
+
+    by_source = {m["source_id"]: m for m in result["machines"]}
+    assert by_source["washer-01"]["breakdown_count"] == 2
+    assert by_source["dryer-01"]["breakdown_count"] == 0
+
+
+def test_branch_analytics_merges_pre_aggregated_sql_gas_buckets():
+    now_utc = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+    result = branch_analytics.aggregate_branch_overview_analytics(
+        branch_id=str(BRANCH_A),
+        period="all",
+        now_utc=now_utc,
+        machines=[],
+        lpg_nodes=[
+            {
+                "branch_id": str(BRANCH_A),
+                "branch_name": "MSU Shah Alam",
+                "source_id": "lpg-01",
+                "label": "Main LPG",
+                "calibrated": True,
+            },
+        ],
+        cycle_rows=[],
+        daily_runtime_rows=[],
+        telemetry_rows=[
+            {
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "effective_at": datetime(2026, 12, 2, 16, 0, tzinfo=timezone.utc),  # 2026-12-03 00:00 MYT
+                "sample_count": 3,
+                "sum_ppm": 30.0,
+            },
+            {
+                "branch_id": str(BRANCH_A),
+                "source_id": "lpg-01",
+                "effective_at": datetime(2026, 12, 3, 16, 0, tzinfo=timezone.utc),  # 2026-12-04 00:00 MYT
+                "sample_count": 1,
+                "sum_ppm": 18.0,
+            },
+        ],
+    )
+
+    assert result["summary"]["avg_gas_ppm"] == 12.0  # (30 + 18) / 4
+    assert [pt["bucket"] for pt in result["gas_series"]["series"]] == ["2026-12-03", "2026-12-04"]
+    assert result["gas_series"]["series"][0]["avg_ppm"] == 10.0
+    assert result["gas_series"]["series"][1]["avg_ppm"] == 18.0

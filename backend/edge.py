@@ -16,6 +16,8 @@ from onboarding import _database
 
 router = APIRouter(prefix="/edge", tags=["edge"])
 logger = logging.getLogger(__name__)
+_MACHINE_DEVICE_TYPES = frozenset({"washer", "dryer", "washer_dryer"})
+_LAST_TELEMETRY_PRUNE_AT: datetime | None = None
 
 
 def _effective_observation_time(
@@ -292,7 +294,13 @@ def get_gateway_configuration(gw=Depends(_gateway)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Gateway is not active (current status: {gw['status']})")
 
     with _database() as conn:
-        conn.execute("update public.gateways set last_contact_at=now() where id=%s", (gw["id"],))
+        conn.execute(
+            """update public.gateways
+               set last_contact_at=now()
+               where id=%s
+                 and (last_contact_at is null or last_contact_at < now() - interval '15 seconds')""",
+            (gw["id"],),
+        )
 
         rows = conn.execute(
             """select id, source_id, device_type, source_kind, label, status, capacity_kg, capabilities
@@ -457,12 +465,22 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
     accepted_ids: List[int] = []
     rejected: List[Dict[str, Any]] = []
 
+    global _LAST_TELEMETRY_PRUNE_AT
+
     from push_notifications import deferred_push_delivery, dispatch_post_commit_async
 
     with deferred_push_delivery() as push_plan:
         with _database() as conn:
             conn.execute(
-                "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
+                """update public.gateways
+                   set last_contact_at=now(), last_sync_at=now()
+                   where id=%s
+                     and (
+                         last_contact_at is null
+                         or last_contact_at < now() - interval '15 seconds'
+                         or last_sync_at is null
+                         or last_sync_at < now() - interval '15 seconds'
+                     )""",
                 (gw["id"],),
             )
 
@@ -476,6 +494,7 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
             ).fetchall()
             device_map = {d["source_id"]: d for d in devices}
             latest_lpg_by_device: Dict[Any, tuple[datetime, str, Dict[str, Any], EdgeTelemetryRecord]] = {}
+            persisted_any = False
 
             for record in batch.records:
                 src_id = record.source_id or record.device_id
@@ -489,13 +508,23 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
                     continue
 
                 dev = device_map[src_id]
+                if dev.get("device_type") in _MACHINE_DEVICE_TYPES:
+                    # Machine state and cycle history live in machine_latest and machine_cycles.
+                    accepted_ids.append(record.edge_id)
+                    continue
+
+                effective_ts = _effective_observation_time(
+                    record.source_recorded_at,
+                    record.gateway_receipt_at,
+                    record.quality,
+                )
 
                 inserted = conn.execute(
                     """insert into public.telemetry_observations
                        (organization_id, branch_id, gateway_id, record_id, device_id, source_id,
                         source_kind, boot_id, sequence, gateway_receipt_at, source_recorded_at,
-                        payload, quality)
-                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        effective_at, payload, quality)
+                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                        on conflict (gateway_id, record_id) do nothing returning id""",
                     (
                         gw["organization_id"],
@@ -509,6 +538,7 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
                         record.sequence,
                         record.gateway_receipt_at,
                         record.source_recorded_at,
+                        effective_ts,
                         Jsonb(record.payload),
                         Jsonb(record.quality),
                     ),
@@ -523,19 +553,27 @@ def sync_telemetry_batch(batch: EdgeSyncBatch, gw=Depends(_gateway)):
                         rejected.append({"record_id": str(record.record_id), "edge_id": record.edge_id,
                                          "reason": "Conflicting record identity", "retryable": False})
                         continue
+                persisted_any = True
                 accepted_ids.append(record.edge_id)
                 if dev.get("device_type") == "lpg_edge_node":
-                    effective_ts = _effective_observation_time(
-                        record.source_recorded_at,
-                        record.gateway_receipt_at,
-                        record.quality,
-                    )
                     rec_key = str(record.record_id)
                     prev_best = latest_lpg_by_device.get(dev["id"])
                     if prev_best is None or (effective_ts, rec_key) >= (prev_best[0], prev_best[1]):
                         latest_lpg_by_device[dev["id"]] = (effective_ts, rec_key, dev, record)
 
             _upsert_lpg_latest_and_dispatch(conn, gw, latest_lpg_by_device)
+
+            prune_now = datetime.now(timezone.utc)
+            if persisted_any and (
+                _LAST_TELEMETRY_PRUNE_AT is None
+                or prune_now - _LAST_TELEMETRY_PRUNE_AT >= timedelta(hours=24)
+            ):
+                try:
+                    with conn.transaction():
+                        conn.execute("select public.prune_old_lpg_telemetry(90)")
+                    _LAST_TELEMETRY_PRUNE_AT = prune_now
+                except Exception as exc:
+                    logger.warning("Telemetry retention prune skipped (%s)", type(exc).__name__)
 
     dispatch_post_commit_async(push_plan)
     return {
@@ -562,7 +600,15 @@ def sync_lpg_presence_batch(batch: EdgeLpgPresenceBatch, gw=Depends(_gateway)):
     with deferred_push_delivery() as push_plan:
         with _database() as conn:
             conn.execute(
-                "update public.gateways set last_contact_at=now(), last_sync_at=now() where id=%s",
+                """update public.gateways
+                   set last_contact_at=now(), last_sync_at=now()
+                   where id=%s
+                     and (
+                         last_contact_at is null
+                         or last_contact_at < now() - interval '15 seconds'
+                         or last_sync_at is null
+                         or last_sync_at < now() - interval '15 seconds'
+                     )""",
                 (gw["id"],),
             )
             if not batch.nodes:

@@ -88,6 +88,8 @@ export default async function BranchesPage() {
             branches={directory.value.branches}
             showMachineMetrics={false}
             showBusinessInsights={true}
+            showReportGenerator={true}
+            organizationName={member.value.organization?.name ?? "Organization"}
             initialAnalytics={analyticsRes?.ok ? analyticsRes.value : null}
             initialError={analyticsRes && !analyticsRes.ok ? analyticsRes.message : null}
             onFetchPeriod={fetchBranchesAnalytics}

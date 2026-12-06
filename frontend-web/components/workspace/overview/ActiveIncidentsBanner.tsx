@@ -1,8 +1,8 @@
 import React from "react";
-import Link from "next/link";
 import { AlertTriangle, ArrowRight, Clock } from "lucide-react";
 import type { BranchOverviewIncident } from "@/lib/auth/business";
 import { formatMytDateTime } from "@/lib/formatDate";
+import { LinkButton } from "@/components/ui";
 
 export interface ActiveIncidentsBannerProps {
   branchId: string;
@@ -134,13 +134,15 @@ export function ActiveIncidentsBanner({
                 </div>
 
                 <div className="flex shrink-0 items-center">
-                  <Link
+                  <LinkButton
                     href={`/branches/${branchId}/incidents/${inc.id}`}
-                    className="inline-flex min-h-11 sm:min-h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+                    variant="primary"
+                    size="sm"
+                    fullWidthOnMobile
                   >
                     <span>Inspect Incident</span>
                     <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-                  </Link>
+                  </LinkButton>
                 </div>
               </div>
             </article>
@@ -149,13 +151,15 @@ export function ActiveIncidentsBanner({
       </div>
 
       <div className="mt-4 flex justify-end border-t border-negative/25 pt-3">
-        <Link
+        <LinkButton
           href={`/branches/${branchId}/incidents`}
-          className="inline-flex min-h-11 sm:min-h-9 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control bg-navy px-4 py-1.5 text-xs font-semibold text-ink transition-all duration-150 ease-out motion-safe:active:scale-95 hover:border-accent/60 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
+          variant="primary"
+          size="sm"
+          fullWidthOnMobile
         >
           <span>View all incidents</span>
           <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-        </Link>
+        </LinkButton>
       </div>
     </section>
   );

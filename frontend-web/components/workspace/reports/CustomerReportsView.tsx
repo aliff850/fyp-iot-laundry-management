@@ -20,6 +20,7 @@ import {
   CustomerReportTriageModal,
   type ReportsOperatorRole,
 } from "@/components/workspace/reports/CustomerReportTriageModal";
+import { Button } from "@/components/ui";
 
 interface CustomerReportsViewProps {
   initialData: CustomerReportsBranchData;
@@ -188,21 +189,18 @@ export function CustomerReportsView({
             {ongoingFilterButtons.map(btn => {
               const isSelected = ongoingFilter === btn.id;
               return (
-                <button
+                <Button
                   key={btn.id}
-                  type="button"
+                  variant={isSelected ? "primary" : "subtle"}
+                  size="sm"
                   onClick={() => setOngoingFilter(btn.id)}
                   aria-pressed={isSelected}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
-                    ? "border-line bg-navy-selected font-semibold text-ink"
-                    : "border-transparent bg-navy text-muted hover:bg-navy-hover hover:text-ink"
-                    }`}
                 >
                   <span>{btn.label}</span>
-                  <span className="rounded-lg bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
+                  <span className="rounded-full bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
                     {btn.count}
                   </span>
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -266,21 +264,18 @@ export function CustomerReportsView({
             {historyFilterButtons.map(btn => {
               const isSelected = historyFilter === btn.id;
               return (
-                <button
+                <Button
                   key={btn.id}
-                  type="button"
+                  variant={isSelected ? "primary" : "subtle"}
+                  size="sm"
                   onClick={() => setHistoryFilter(btn.id)}
                   aria-pressed={isSelected}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected
-                    ? "border-line bg-navy-selected font-semibold text-ink"
-                    : "border-transparent bg-navy text-muted hover:bg-navy-hover hover:text-ink"
-                    }`}
                 >
                   <span>{btn.label}</span>
-                  <span className="rounded-lg bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
+                  <span className="rounded-full bg-canvas/50 px-1.5 py-0.5 text-xs tabular-nums text-ink">
                     {btn.count}
                   </span>
-                </button>
+                </Button>
               );
             })}
           </div>

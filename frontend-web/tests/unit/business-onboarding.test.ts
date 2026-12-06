@@ -6,6 +6,7 @@ import {
   businessRequest,
   getJoinRequests,
   getMembership,
+  updateLpgNodeLabel,
   updateOrganizationDetails,
   updateOwnProfile,
 } from "@/lib/auth/business";
@@ -237,6 +238,34 @@ describe("FastAPI onboarding boundary", () => {
     expect(fetcher).toHaveBeenCalledWith(
       "http://localhost:8000/organization",
       expect.objectContaining({ method: "PATCH" }),
+    );
+  });
+
+  it("renames an approved LPG edge node via PATCH /branches/{branchId}/lpg/{sourceId}", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        source_id: "lpg-node-02",
+        label: "Reserve LPG Bank",
+      }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await updateLpgNodeLabel(
+      "44444444-4444-4444-4444-444444444444",
+      "lpg-node-02",
+      "Reserve LPG Bank",
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: { source_id: "lpg-node-02", label: "Reserve LPG Bank" },
+    });
+    expect(fetcher).toHaveBeenCalledWith(
+      "http://localhost:8000/branches/44444444-4444-4444-4444-444444444444/lpg/lpg-node-02",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ label: "Reserve LPG Bank" }),
+      }),
     );
   });
 

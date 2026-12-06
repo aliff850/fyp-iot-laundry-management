@@ -1,6 +1,27 @@
-export type PublicOrganization = { id: string; name: string };
+export type PublicOrganization = { id: string; name: string; logo_url?: string | null };
 export type OrganizationDirectory = { status: "ready" | "unavailable"; organizations: PublicOrganization[] };
 export type EmailRegistrationCheck = { status: "ok"; registered: boolean } | { status: "unavailable" };
+
+function sanitizeOrganizationLogoUrl(raw: unknown): string | null | "invalid" {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") return "invalid";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") return trimmed;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]")
+    ) {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export async function getPublicOrganizations(): Promise<OrganizationDirectory> {
   const base = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
@@ -13,7 +34,14 @@ export async function getPublicOrganizations(): Promise<OrganizationDirectory> {
     const organizations: PublicOrganization[] = [];
     for (const row of body.organizations) {
       if (!row || typeof row !== "object" || typeof row.id !== "string" || !row.id || row.id.length > 128 || typeof row.name !== "string" || !row.name || row.name.length > 120) return { status: "unavailable", organizations: [] };
-      organizations.push({ id: row.id, name: row.name });
+      const record = row as Record<string, unknown>;
+      if ("logo_url" in record) {
+        const sanitizedLogo = sanitizeOrganizationLogoUrl(record.logo_url);
+        if (sanitizedLogo === "invalid") return { status: "unavailable", organizations: [] };
+        organizations.push({ id: row.id, name: row.name, logo_url: sanitizedLogo });
+      } else {
+        organizations.push({ id: row.id, name: row.name });
+      }
     }
     return { status: "ready", organizations };
   } catch {

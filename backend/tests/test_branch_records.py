@@ -196,3 +196,80 @@ def test_owner_gets_machines_with_price_myr_and_clamped_pagination(monkeypatch):
     assert res["page"] == 3
     assert res["items"][0]["price_myr"] == "5.00"
     assert res["items"][0]["program_label"] == "Quick Dry"
+
+
+def test_lpg_records_query_uses_materialized_effective_at_and_device_lookup(monkeypatch):
+    conn = MagicMock()
+    dev_id = UUID("77777777-7777-7777-7777-777777777777")
+    membership_cursor = MagicMock()
+    membership_cursor.fetchone.return_value = {
+        "organization_id": ORG,
+        "role": "owner",
+        "state": "active",
+        "active": True,
+        "organization_state": "active",
+    }
+    branch_cursor = MagicMock()
+    branch_cursor.fetchone.return_value = {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG}
+    devices_cursor = MagicMock()
+    devices_cursor.fetchall.return_value = [{"id": dev_id, "label": "Primary Scale"}]
+    count_cursor = MagicMock()
+    count_cursor.fetchone.return_value = {"total": 1}
+    rows_cursor = MagicMock()
+    rows_cursor.fetchall.return_value = [
+        {
+            "device_id": dev_id,
+            "record_id": UUID("99999999-9999-9999-9999-999999999999"),
+            "source_id": "lpg-node-01",
+            "source_kind": "physical",
+            "gateway_receipt_at": datetime(2026, 12, 5, 1, 0, 2, tzinfo=timezone.utc),
+            "effective_at": datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc),
+            "payload": {"lpg_percent": 68.5, "lpg_weight_kg": 9.6, "gross_weight_kg": 24.6, "estimated_ppm": 8.1},
+            "quality": {"source_time_quality": "device_reported", "weight_valid": True, "gas_condition": "normal"},
+        }
+    ]
+    conn.execute.side_effect = [membership_cursor, branch_cursor, devices_cursor, count_cursor, rows_cursor]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(records, "_database", db)
+    res = records.get_branch_records(BRANCH, scope="lpg", period="all", page=1, page_size=10, user={"id": OWNER})
+
+    assert res["total"] == 1
+    assert res["items"][0]["device_label"] == "Primary Scale"
+    assert res["items"][0]["lpg_percent"] == 68.5
+    count_sql = conn.execute.call_args_list[3].args[0].lower()
+    rows_sql = conn.execute.call_args_list[4].args[0].lower()
+    assert "join public.devices" not in count_sql
+    assert "o.device_id = %s" in count_sql
+    assert "order by o.effective_at desc, o.id desc" in rows_sql
+
+
+def test_lpg_records_returns_empty_without_telemetry_scan_when_no_nodes(monkeypatch):
+    conn = MagicMock()
+    membership_cursor = MagicMock()
+    membership_cursor.fetchone.return_value = {
+        "organization_id": ORG,
+        "role": "owner",
+        "state": "active",
+        "active": True,
+        "organization_state": "active",
+    }
+    branch_cursor = MagicMock()
+    branch_cursor.fetchone.return_value = {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG}
+    devices_cursor = MagicMock()
+    devices_cursor.fetchall.return_value = []
+    conn.execute.side_effect = [membership_cursor, branch_cursor, devices_cursor]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(records, "_database", db)
+    res = records.get_branch_records(BRANCH, scope="lpg", period="all", page=1, page_size=10, user={"id": OWNER})
+
+    assert res["total"] == 0
+    assert res["items"] == []
+    assert len(conn.execute.call_args_list) == 3

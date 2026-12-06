@@ -206,46 +206,35 @@ export function RemoteMachineFleet({
                   <span>Type:</span>
                 </span>
 
-                <button
-                  type="button"
+                <Button
+                  variant={typeFilter === "all" ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={typeFilter === "all"}
                   onClick={() => setTypeFilter("all")}
-                  className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:col-auto sm:gap-2 sm:px-3.5 sm:text-sm ${
-                    typeFilter === "all"
-                      ? "border border-ink bg-ink font-semibold text-surface"
-                      : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
-                  }`}
+                  className="col-span-2 sm:col-auto"
                 >
                   <span>All Equipment ({totalCount})</span>
-                </button>
+                </Button>
 
-                <button
-                  type="button"
+                <Button
+                  variant={typeFilter === "washer" ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={typeFilter === "washer"}
                   onClick={() => setTypeFilter("washer")}
-                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
-                    typeFilter === "washer"
-                      ? "border border-ink bg-ink font-semibold text-surface"
-                      : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
-                  }`}
                 >
                   <WashingMachine className="size-3.5 shrink-0 sm:size-4" aria-hidden="true" />
                   <span>Washers ({washerCount})</span>
-                </button>
+                </Button>
 
-                <button
-                  type="button"
+                <Button
+                  variant={typeFilter === "dryer" ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={typeFilter === "dryer"}
                   onClick={() => setTypeFilter("dryer")}
-                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3.5 sm:text-sm ${
-                    typeFilter === "dryer"
-                      ? "border border-ink bg-ink font-semibold text-surface"
-                      : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
-                  }`}
                 >
                   <Wind className="size-3.5 shrink-0 sm:size-4" aria-hidden="true" />
                   <span>Dryers ({dryerCount})</span>
-                </button>
+                </Button>
               </div>
 
               {/* Status Sub-Filters Row */}
@@ -272,19 +261,15 @@ export function RemoteMachineFleet({
                   ).map(([key, label, count]) => {
                     const active = statusFilter === key;
                     return (
-                      <button
+                      <Button
                         key={key}
-                        type="button"
+                        variant={active ? "primary" : "subtle"}
+                        size="sm"
                         aria-pressed={active}
                         onClick={() => setStatusFilter(key)}
-                        className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-3 sm:text-sm ${
-                          active
-                            ? "border border-control bg-navy-selected font-semibold text-ink"
-                            : "border border-line bg-raised/40 font-medium text-muted hover:border-control hover:bg-raised hover:text-ink"
-                        }`}
                       >
                         {label} ({count})
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -389,7 +374,6 @@ export function RemoteMachineFleet({
           return result.value;
         }}
         onOpenServiceModal={(machine) => {
-          setSelectedId(null);
           setServiceSourceId(machine.source_id);
         }}
         onClose={() => setSelectedId(null)}

@@ -469,3 +469,263 @@ def test_latest_sql_migrations_permit_all_runtime_lpg_actions_and_log_kinds():
     allowed_log_kinds = set(re.findall(r"'([^']+)'", latest_log_kind_check))
     expected_log_kinds = set(get_args(maintenance_logs.MaintenanceLogCreateRequest.model_fields["log_kind"].annotation))
     assert expected_log_kinds.issubset(allowed_log_kinds)
+
+
+def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
+    # Role guard: machine_maintenance denied
+    conn_denied = MagicMock()
+    conn_denied.execute.return_value.fetchone.return_value = _member("machine_maintenance", "active")
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_denied))
+    with pytest.raises(HTTPException) as denied_exc:
+        lpg.get_lpg_device_statistics(BRANCH, "lpg-node-02", "day", {"id": USER})
+    assert denied_exc.value.status_code == 403
+
+    # Allowed specialist (lpg_maintenance) on arbitrary LPG node source_id
+    from zoneinfo import ZoneInfo
+
+    fixed_now = (
+        datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
+        .replace(hour=0, minute=10, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+    )
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {"id": DEVICE, "gateway_id": UUID("77777777-7777-7777-7777-777777777777"), "source_id": "lpg-node-02", "label": "Reserve Tank", "capacity_kg": 14.0, "status": "active", "gateway_status": "active"},
+    ]
+    conn_ok.execute.return_value.fetchall.return_value = [
+        {
+            "gateway_receipt_at": fixed_now - timedelta(minutes=2),
+            "source_recorded_at": None,
+            "payload": {
+                "estimated_ppm": 12.0,
+                "lpg_weight_kg": 10.0,
+                "lpg_percent": 71.4,
+                "temperature": 29.0,
+                "humidity": 65.0,
+            },
+            "quality": {
+                "source_time_quality": "gateway_receipt_only",
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+                "weight_valid": True,
+                "temperature_valid": True,
+                "humidity_valid": True,
+            },
+        },
+        {
+            "gateway_receipt_at": fixed_now - timedelta(minutes=2) + timedelta(seconds=20),
+            "source_recorded_at": None,
+            "payload": {
+                "estimated_ppm": 16.0,
+                "lpg_weight_kg": 99.0,  # Ignored when maintenance_mode=True
+                "lpg_percent": 99.0,
+                "temperature": 31.0,
+                "humidity": 120.0,  # Invalid > 100
+            },
+            "quality": {
+                "source_time_quality": "gateway_receipt_only",
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+                "maintenance_mode": True,
+                "temperature_valid": True,
+                "humidity_valid": True,
+            },
+        },
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+
+    res = lpg.get_lpg_device_statistics(BRANCH, "lpg-node-02", "day", {"id": USER})
+    assert res["source_id"] == "lpg-node-02"
+    assert res["period"] == "day"
+    assert res["granularity"] == "minute"
+    assert res["summary"]["sample_count"] == 2
+    assert len(res["series"]) == 1
+    assert res["series"][0]["avg_gas_ppm"] == 14.0
+    assert res["series"][0]["avg_lpg_weight_kg"] == 10.0
+    assert res["series"][0]["avg_temperature"] == 30.0
+    assert res["series"][0]["avg_humidity"] == 65.0
+
+    # All-time daily bucketing with uncalibrated gas exclusion
+    fixed_all_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)
+    all_res = lpg.aggregate_lpg_device_statistics(
+        source_id="lpg-node-02",
+        period="all",
+        now_utc=fixed_all_now,
+        rows=[
+            {
+                "gateway_receipt_at": datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc),
+                "source_recorded_at": None,
+                "payload": {"estimated_ppm": 25.0, "lpg_weight_kg": 11.5, "temperature": 28.0, "humidity": 60.0},
+                "quality": {"ppm_calibrated": False, "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
+            },
+            {
+                "gateway_receipt_at": fixed_all_now,
+                "source_recorded_at": None,
+                "payload": {"estimated_ppm": 18.0, "lpg_weight_kg": 10.5, "temperature": 29.0, "humidity": 70.0},
+                "quality": {"ppm_calibrated": True, "gas_condition": "warning", "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
+            },
+        ],
+    )
+    assert all_res["period"] == "all"
+    assert all_res["granularity"] == "day"
+    assert [pt["bucket"] for pt in all_res["series"]] == ["2026-12-02", "2026-12-03", "2026-12-04"]
+    assert all_res["series"][0]["avg_gas_ppm"] is None
+    assert all_res["series"][0]["avg_lpg_weight_kg"] == 11.5
+    assert all_res["series"][1]["sample_count"] == 0
+    assert all_res["series"][2]["avg_gas_ppm"] == 18.0
+
+
+def test_update_lpg_node_label_validates_bounds_and_permissions(monkeypatch):
+    # Role enforcement: machine_maintenance cannot access LPG node rename
+    conn_denied = MagicMock()
+    conn_denied.execute.return_value.fetchone.return_value = _member("machine_maintenance", "active")
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_denied))
+    with pytest.raises(HTTPException) as exc_role:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="Reserve Bank"), {"id": USER})
+    assert exc_role.value.status_code == 403
+
+    # Unassigned lpg_maintenance cannot rename another branch's LPG node
+    conn_unassigned = MagicMock()
+    conn_unassigned.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_unassigned))
+    with pytest.raises(HTTPException) as exc_unassigned:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="Reserve Bank"), {"id": USER})
+    assert exc_unassigned.value.status_code == 403
+
+    # Blank / whitespace-only label and invalid source_id rejected with 422
+    with pytest.raises(HTTPException) as exc_blank:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-02", lpg.LpgLabelUpdate(label="   \t "), {"id": USER})
+    assert exc_blank.value.status_code == 422
+    with pytest.raises(HTTPException) as exc_src:
+        lpg.update_lpg_node_label(BRANCH, "bad/id", lpg.LpgLabelUpdate(label="Valid"), {"id": USER})
+    assert exc_src.value.status_code == 422
+
+    # Missing / non-LPG / retired node yields 404
+    conn_missing = MagicMock()
+    conn_missing.execute.return_value.fetchone.side_effect = [
+        _member("owner", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_missing))
+    with pytest.raises(HTTPException) as exc_missing:
+        lpg.update_lpg_node_label(BRANCH, "lpg-node-99", lpg.LpgLabelUpdate(label="Bank Z"), {"id": USER})
+    assert exc_missing.value.status_code == 404
+
+    # Happy path normalizes extra whitespace and returns updated source_id + label
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {"source_id": "lpg-node-02", "label": "Reserve Bank B"},
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+    updated = lpg.update_lpg_node_label(
+        BRANCH,
+        "lpg-node-02",
+        lpg.LpgLabelUpdate(label="  Reserve   Bank   B "),
+        {"id": USER},
+    )
+    assert updated == {"source_id": "lpg-node-02", "label": "Reserve Bank B"}
+    update_params = conn_ok.execute.call_args_list[-1].args[1]
+    assert update_params == ("Reserve Bank B", BRANCH, ORG, "lpg-node-02")
+
+
+def test_lpg_device_statistics_merges_sql_bucket_aggregates():
+    fixed_now = datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)
+    agg_res = lpg.aggregate_lpg_device_statistics(
+        source_id="lpg-node-02",
+        period="all",
+        now_utc=fixed_now,
+        rows=[
+            {
+                "bucket_at": datetime(2026, 12, 1, 16, 0, tzinfo=timezone.utc),  # 2026-12-02 MYT
+                "latest_sample_at": datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc),
+                "sample_count": 2,
+                "sum_gas_ppm": None,
+                "cnt_gas_ppm": 0,
+                "peak_gas_ppm": None,
+                "sum_lpg_weight_kg": 23.0,
+                "cnt_lpg_weight_kg": 2,
+                "sum_lpg_percent": 160.0,
+                "cnt_lpg_percent": 2,
+                "sum_temperature": 56.0,
+                "cnt_temperature": 2,
+                "sum_humidity": 120.0,
+                "cnt_humidity": 2,
+                "latest_gas_ppm": None,
+                "latest_lpg_weight_kg": 11.5,
+                "latest_lpg_percent": 80.0,
+                "latest_temperature": 28.0,
+                "latest_humidity": 60.0,
+            },
+            {
+                "bucket_at": datetime(2026, 12, 3, 16, 0, tzinfo=timezone.utc),  # 2026-12-04 MYT
+                "latest_sample_at": fixed_now,
+                "sample_count": 1,
+                "sum_gas_ppm": 18.0,
+                "cnt_gas_ppm": 1,
+                "peak_gas_ppm": 18.0,
+                "sum_lpg_weight_kg": 10.5,
+                "cnt_lpg_weight_kg": 1,
+                "sum_lpg_percent": 75.0,
+                "cnt_lpg_percent": 1,
+                "sum_temperature": 29.0,
+                "cnt_temperature": 1,
+                "sum_humidity": 70.0,
+                "cnt_humidity": 1,
+                "latest_gas_ppm": 18.0,
+                "latest_lpg_weight_kg": 10.5,
+                "latest_lpg_percent": 75.0,
+                "latest_temperature": 29.0,
+                "latest_humidity": 70.0,
+            },
+        ],
+    )
+    assert agg_res["summary"]["sample_count"] == 3
+    assert agg_res["summary"]["avg_gas_ppm"] == 18.0
+    assert agg_res["summary"]["peak_gas_ppm"] == 18.0
+    assert agg_res["summary"]["latest_lpg_weight_kg"] == 10.5
+    assert [pt["bucket"] for pt in agg_res["series"]] == ["2026-12-02", "2026-12-03", "2026-12-04"]
+
+
+def test_lpg_maintenance_status_skips_history_query_when_presence_samples_exist(monkeypatch):
+    now = datetime.now(timezone.utc)
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {
+            "id": DEVICE,
+            "gateway_id": GW,
+            "source_id": "lpg-01",
+            "label": "Tank 01",
+            "capacity_kg": 14.0,
+            "status": "active",
+            "gateway_status": "active",
+            "latest_gateway_receipt_at": now - timedelta(seconds=2),
+            "latest_payload": {"gross_weight_kg": 30.5},
+            "latest_quality": {
+                "recent_samples": [
+                    {"gross_weight_kg": 30.50, "sample_at": (now - timedelta(seconds=2)).isoformat(), "weight_valid": True},
+                    {"gross_weight_kg": 30.52, "sample_at": (now - timedelta(seconds=6)).isoformat(), "weight_valid": True},
+                    {"gross_weight_kg": 30.48, "sample_at": (now - timedelta(seconds=10)).isoformat(), "weight_valid": True},
+                ]
+            },
+        },
+        {"cylinder_tare_kg": 16.5, "cfg_rated_capacity_kg": 14.0, "stability_tolerance_kg": 0.25},
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn))
+    res = lpg.get_lpg_maintenance_status(BRANCH, "lpg-01", {"id": USER})
+    assert res["stability"]["stable"] is True
+    assert not any("telemetry_observations" in c.args[0] for c in conn.execute.call_args_list)

@@ -302,9 +302,11 @@ export function BranchDetailsForm({
                       openTime === preset.open &&
                       closeTime === preset.close;
                   return (
-                    <button
+                    <Button
                       key={preset.label}
-                      type="button"
+                      variant={active ? "primary" : "subtle"}
+                      size="sm"
+                      aria-pressed={active}
                       onClick={() => {
                         setIs24Hours(preset.is24h);
                         if (!preset.is24h) {
@@ -312,14 +314,9 @@ export function BranchDetailsForm({
                           setCloseTime(preset.close);
                         }
                       }}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? "border-accent bg-accent/15 text-accent"
-                          : "border-line bg-surface text-muted hover:text-ink"
-                      }`}
                     >
                       {preset.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -390,8 +387,9 @@ export function BranchDetailsForm({
                     >
                       <div className="flex items-center gap-3">
                         <span className="w-10 text-xs font-semibold text-ink">{label}</span>
-                        <button
-                          type="button"
+                        <Button
+                          variant={isDayOpen ? "primary" : "subtle"}
+                          size="sm"
                           aria-pressed={isDayOpen}
                           onClick={() => {
                             setWeeklyHours((prev) => ({
@@ -399,14 +397,9 @@ export function BranchDetailsForm({
                               [key]: isDayOpen ? [] : [{ open: "07:00", close: "23:00" }],
                             }));
                           }}
-                          className={`min-h-11 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                            isDayOpen
-                              ? "border-navy-selected bg-navy-selected text-ink"
-                              : "border-control bg-canvas text-muted"
-                          }`}
                         >
                           {isDayOpen ? "Open" : "Closed"}
-                        </button>
+                        </Button>
                       </div>
 
                       {isDayOpen && (

@@ -5,18 +5,39 @@
   <p>
     Multi-tenant, organization-isolated IoT laundry platform built around <strong>end-to-end incident response</strong> and <strong>LPG fuel &amp; safety continuity</strong>, with multi-branch fleet management and anonymous public customer availability.
   </p>
+  <p>
+    <img src="https://img.shields.io/badge/Next.js-16.4.6-000000?style=for-the-badge&amp;logo=nextdotjs&amp;logoColor=white" alt="Next.js 16.4.6" />
+    <img src="https://img.shields.io/badge/React-19.2.8-20232A?style=for-the-badge&amp;logo=react&amp;logoColor=61DAFB" alt="React 19.2.8" />
+    <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&amp;logo=typescript&amp;logoColor=white" alt="TypeScript 5" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&amp;logo=tailwindcss&amp;logoColor=white" alt="Tailwind CSS v4" />
+    <img src="https://img.shields.io/badge/Chart.js-4.6-FF6384?style=for-the-badge&amp;logo=chartdotjs&amp;logoColor=white" alt="Chart.js 4.6" />
+    <img src="https://img.shields.io/badge/Leaflet-1.9-199900?style=for-the-badge&amp;logo=leaflet&amp;logoColor=white" alt="Leaflet 1.9" />
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/FastAPI-0.162-009688?style=for-the-badge&amp;logo=fastapi&amp;logoColor=white" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&amp;logo=python&amp;logoColor=white" alt="Python 3.11+" />
+    <img src="https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&amp;logo=pydantic&amp;logoColor=white" alt="Pydantic v2" />
+    <img src="https://img.shields.io/badge/Supabase-Auth_%26_Storage-3ECF8E?style=for-the-badge&amp;logo=supabase&amp;logoColor=white" alt="Supabase" />
+    <img src="https://img.shields.io/badge/PostgreSQL-RLS-4169E1?style=for-the-badge&amp;logo=postgresql&amp;logoColor=white" alt="PostgreSQL" />
+    <img src="https://img.shields.io/badge/Groq-GPT_OSS_20B_LLM-F55036?style=for-the-badge" alt="Groq GPT OSS 20B LLM" />
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Flutter-3.41.9-02569B?style=for-the-badge&amp;logo=flutter&amp;logoColor=white" alt="Flutter 3.41.9" />
+    <img src="https://img.shields.io/badge/Dart-3.11-0175C2?style=for-the-badge&amp;logo=dart&amp;logoColor=white" alt="Dart" />
+    <img src="https://img.shields.io/badge/Raspberry_Pi_5-Edge_Gateway-A22846?style=for-the-badge&amp;logo=raspberrypi&amp;logoColor=white" alt="Raspberry Pi 5" />
+    <img src="https://img.shields.io/badge/Mosquitto-MQTT_ACLs-3C5280?style=for-the-badge&amp;logo=eclipsemosquitto&amp;logoColor=white" alt="Mosquitto MQTT" />
+    <img src="https://img.shields.io/badge/MariaDB-11.x-003545?style=for-the-badge&amp;logo=mariadb&amp;logoColor=white" alt="MariaDB" />
+    <img src="https://img.shields.io/badge/Flask-Waitress-000000?style=for-the-badge&amp;logo=flask&amp;logoColor=white" alt="Flask &amp; Waitress" />
+    <img src="https://img.shields.io/badge/ESP32-PlatformIO-E7352C?style=for-the-badge&amp;logo=espressif&amp;logoColor=white" alt="ESP32 PlatformIO" />
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Vercel-Web_%26_PWA-000000?style=for-the-badge&amp;logo=vercel&amp;logoColor=white" alt="Vercel" />
+    <img src="https://img.shields.io/badge/Render-FastAPI_Cloud-46E3B7?style=for-the-badge&amp;logo=render&amp;logoColor=black" alt="Render" />
+    <img src="https://img.shields.io/badge/Pytest-Backend_%26_Edge-0A9EDC?style=for-the-badge&amp;logo=pytest&amp;logoColor=white" alt="Pytest" />
+    <img src="https://img.shields.io/badge/Vitest-Web_Unit-6E9F18?style=for-the-badge&amp;logo=vitest&amp;logoColor=white" alt="Vitest" />
+    <img src="https://img.shields.io/badge/Playwright-E2E-2EAD33?style=for-the-badge&amp;logo=playwright&amp;logoColor=white" alt="Playwright" />
+  </p>
 </div>
-
-### Tech Stack
-
-| Layer | Technologies |
-|---|---|
-| **Embedded Hardware (`firmware/`)** | ESP32 (`esp32dev`), PlatformIO / Arduino C++, HX711 Load Cell, MQ-6 Gas Sensor, DHT22, SSD1306 OLED, ST7789V SPI TFT, LittleFS, `PubSubClient`, `ArduinoJson` |
-| **Edge Gateway (`pi5/`)** | Raspberry Pi 5 (`10.42.0.1/24` AP), Python 3.11+, Mosquitto 2.x (authenticated MQTT + topic ACLs), MariaDB 11.x (`edge_iot` InnoDB), Flask + Waitress, Tailwind CSS v4 |
-| **Cloud Backend (`backend/`)** | FastAPI, Pydantic v2, `psycopg` 3, HTTPX, `pywebpush` (VAPID), Supabase Auth, Supabase PostgreSQL (32 tables with RLS), Supabase Storage, Render |
-| **Operator Web & PWA (`frontend-web/`)** | Next.js 16.4.6 (App Router), React 19.2.8, TypeScript 5, Tailwind CSS v4, `@supabase/ssr`, Chart.js 4.6, Leaflet 1.9 + OpenStreetMap / Photon, Lucide React, Vercel |
-| **Customer Mobile App (`mobile-app/`)** | Flutter 3.41.9 (Dart `^3.11.5`), `flutter_map`, `geolocator`, `url_launcher`, `google_fonts`, `flutter_svg`, GitHub Actions Android APK CI |
-| **Testing & QA** | `pytest`, Vitest, Playwright, Node `node:test`, `flutter analyze` & `flutter test` |
 
 > **Source-of-truth documents:**
 > - Product requirements, module IDs, and evaluation criteria: [docs/PRD.md](docs/PRD.md)
@@ -57,7 +78,7 @@ SpinSense addresses this through an explicit physical-to-cloud evidence pipeline
 
 | Role | Client | Access Scope & Responsibilities |
 |---|---|---|
-| **Owner** | Next.js Web / PWA | Creates organization, uploads public logo, approves/rejects staff join requests, assigns roles/branches, creates/edits/publishes branches, pairs gateways & approves devices, views all-branch analytics & estimated revenue, triages customer reports & incidents. |
+| **Owner** | Next.js Web / PWA | Creates organization, uploads public logo, approves/rejects staff join requests, assigns roles/branches, creates/edits/publishes branches, pairs gateways & approves devices, views all-branch analytics & estimated revenue, generates executive Landscape A4 reports (with deterministic health score & optional LLM summary), triages customer reports & incidents. |
 | **Branch Manager** | Next.js Web / PWA | Operates assigned branches: overview, machine & LPG controls, customer-report triage, incident resolution, assigned-branch analytics, and **view-only** branch personnel. Cannot manage organization settings, staffing, or hardware pairing. |
 | **Machine Maintenance** | Next.js Web / PWA | Inspects and services `washer`, `dryer`, and `washer_dryer` units in assigned branches; runs test cycle controls (`start`/`pause`/`resume`/`stop` with safety confirmation); logs manual repairs (`Complete Service & Return Online` auto-resolves active machine breakdown incidents). No financial/pricing writes or LPG access. |
 | **LPG Maintenance** | Next.js Web / PWA | Inspects and services LPG cylinders & safety nodes in assigned branches (`Gas Calibration`, `Set Tare Weight`, `Swap Tank`, general maintenance pause/resume, manual service logs, and clearance-gated LPG incident resolution). No financial views or machine controls. |
@@ -86,10 +107,11 @@ flowchart LR
     end
 
     subgraph Cloud["Cloud Backend (FastAPI on Render + Supabase)"]
-        API["FastAPI Business API\n(17 Domain Routers)"]
+        API["FastAPI Business API\n(16 Domain Routers)"]
         AUTH["Supabase Auth\n(Identity & Email Confirmation)"]
-        PG[("Supabase PostgreSQL\n(32 Tables + RLS)")]
+        PG[("Supabase PostgreSQL\n(Migrations 001–019 + RLS)")]
         STORE["Supabase Storage\n(organization-logos, branch-images)"]
+        LLM["Open-Source LLM API\n(Optional Groq / OpenRouter / Ollama)"]
     end
 
     subgraph Clients["User Clients"]
@@ -109,6 +131,7 @@ flowchart LR
     API <--> PG
     API <--> AUTH
     API <--> STORE
+    API -. "Aggregate Facts\n(Zero PII)" .-> LLM
     WEB <-- "SSR Auth + REST\n(Verified JWT)" --> API
     WEB <-- "Supabase Auth SDK" --> AUTH
     API -- "VAPID Web Push" --> WEB
@@ -199,7 +222,7 @@ flowchart LR
 
 | Path | Role & Contents |
 |---|---|
-| `backend/` | FastAPI application (`main.py`), 18 domain/helper modules, `pyproject.toml`, `requirements*.txt`, PostgreSQL migrations (`migrations/001`–`016`), manual DB/rehearsal scripts (`scripts/`), and pytest suites (`tests/`). |
+| `backend/` | FastAPI application (`main.py`), 21 domain/helper modules (`branch_reports.py`, `maintenance_schedules.py`, `customer_notifications.py`, etc.), `pyproject.toml`, `requirements*.txt`, PostgreSQL migrations (`migrations/001`–`019`), manual DB/rehearsal scripts (`scripts/`), and 19 pytest suites (`tests/`). |
 | `frontend-web/` | Next.js 16 App Router operator web & PWA (`app/`, `components/`, `lib/`, `types/`, `public/sw.js`), Tailwind CSS v4 theme (`app/globals.css`), resilient Leaflet OSM tile loader (`lib/maps/tileLayer.ts`), Vitest unit suites (`tests/unit/`), and Playwright E2E specs (`tests/e2e/`). |
 | `mobile-app/mobile-app/` | Flutter 3 customer-only app (`lib/screens/`, `lib/widgets/`, `lib/services/`, `lib/models/`, `lib/theme/`, `lib/config/`), brand assets (`assets/spinsense.svg` + Android mipmap launcher icons), and 6 widget/API/service test suites (`test/`). |
 | `pi5/` | Raspberry Pi 5 edge workers (`ingestion_worker.py`, `sync_worker.py`, `lpg_interpreter.py`, `gateway_config.py`, `machine_dispatcher.py`, `machine_simulator.py`, `simulator_core.py`, `demo_checkout.py`, `demo_terminal_bridge.py`), local Flask/Waitress dashboard (`dashboard/` with `local_auth.py`, `setup.html`, `login.html`), Mosquitto ACL template (`spinsense.acl.local`), MariaDB migrations (`migrations/001`–`014`), systemd cutover templates (`cutover/`), deployment runbook (`DEPLOYMENT.md`), maintenance scripts (`scripts/`), and pytest + Node UI tests (`tests/`). |
@@ -290,26 +313,27 @@ Built with **FastAPI**, **Pydantic v2**, **psycopg 3** (PostgreSQL connection po
 | `gateways.py` | `POST/GET /branches/{id}/gateway-claims*`, `POST .../cancel`, `POST .../confirm`, `GET /branches/{id}/gateways`, `POST .../revoke`, `GET /branches/{id}/device-discoveries`, `POST .../approve`, `POST /branches/{id}/devices/{id}/retire` | Short-lived base32 pairing code lifecycle, fingerprint verification, atomic gateway cutover/revocation, and pending device approval/retirement. |
 | `edge.py` | `POST /edge/claim`, `GET /edge/claim-status`, `GET /edge/config`, `POST /edge/discoveries`, `POST /edge/sync`, `POST /edge/lpg-presence` | Gateway bearer-token authentication (derived branch/org scope), idempotent batch telemetry ingestion, discovery staging, and presence updates. |
 | `machine_operations.py` | `POST /edge/machine-cycles/batch`, `POST /edge/machine-state`, `GET /edge/machine-commands`, `POST /edge/machine-command-results`, `GET /branches/{id}/machine-state`, `POST/GET /branches/{id}/machine-commands/{source_id}`, `GET /branches/{id}/machines/{source_id}/statistics` | Cloud machine fleet state (including per-asset `active_incidents_count`), TTL-enforced async remote commands (`202`), correlated command results, cycle history backfill, and per-machine statistics. |
-| `lpg_operations.py` | `GET /branches/{id}/lpg-safety`, `GET /branches/{id}/lpg`, `GET/POST .../maintenance-status`, `.../tare-weight`, `.../gas-baseline`, `.../service-maintenance/*`, `.../tank-swap/*`, `GET /edge/lpg-commands`, `POST /edge/lpg-command-results`, `POST /edge/lpg-state` | Live LPG tank & gas/temp/humidity projections (including per-node `active_incidents_count`), unified maintenance lifecycle, scale stability polling, clean-air gas baseline calibration, tare/capacity updates, and gateway-confirmed tank swaps. |
+| `lpg_operations.py` | `GET /branches/{id}/lpg-safety`, `GET /branches/{id}/lpg`, `PATCH /branches/{id}/lpg/{sourceId}`, `GET /branches/{id}/lpg/{sourceId}/statistics`, `GET/POST .../maintenance-status`, `.../tare-weight`, `.../gas-baseline`, `.../service-maintenance/*`, `.../tank-swap/*`, `GET /edge/lpg-commands`, `POST /edge/lpg-command-results`, `POST /edge/lpg-state` | Live LPG tank & gas/temp/humidity projections (`active_incidents_count`), editable LPG edge node names, per-node recorded telemetry series (`day`/`week`/`month`/`all`), unified maintenance lifecycle, scale stability polling, clean-air gas baseline calibration, tare/capacity updates, and gateway-confirmed tank swaps. |
 | `fault_catalog.py` | Shared helper (`explain_fault`) | Maps machine fault codes (`E01`–`E05`, `SIM_WATER`, `SIM_DOOR`, `SIM_HEAT`, `SIM_INTERRUPTED`) and SpinSense LPG/thermal rules (`GAS_WARNING`, `GAS_CRITICAL`, `HIGH_TEMP`) to structured troubleshooting guidance; labels unrecognized vendor codes explicitly as `unverified_vendor_code`. |
-| `incidents.py` | `POST /edge/incidents`, `GET /branches/{id}/active-incidents-summary`, `GET /incidents`, `GET /incidents/{id}`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/resolve`, `GET/POST/PATCH /maintenance-tasks*` | Idempotent edge incident transition ingestion (excluding `lpg_fuel` reminders), domain-scoped incident inbox/detail (`machine` vs `lpg`) with resolver name/role projection (`resolved_by_name`, `resolved_by_role`), clearance-gated LPG resolution, and hardware-confirmed machine incident auto-resolution (`auto_resolve_machine_incident_from_log` & `reconcile_cleared_machine_incident`). |
-| `maintenance_logs.py` | `GET /branches/{id}/maintenance-logs`, `POST /branches/{id}/machines/{source_id}/maintenance-logs`, `POST /branches/{id}/devices/{source_id}/maintenance-logs` | Manual-only maintenance log timeline (`maintenance`, `incident_resolution`, `tank_swap`, `inspection`, `gas_calibration`, `set_tare_weight`); routine preventive maintenance stays unlinked, while completing a machine breakdown repair log automatically clears and resolves the active `machine_fault` incident once the gateway confirms `idle`. |
-| `branch_analytics.py` | `GET /organization/analytics`, `GET /branches/{id}/overview/analytics` | Organization and branch-level `day`/`week`/`month` cycle counts, hourly/daily estimated revenue (`Asia/Kuala_Lumpur`), multi-node gas PPM trends, and incident metrics (excluding `lpg_fuel`); never exposed to maintenance specialists. |
+| `incidents.py` | `POST /edge/incidents`, `GET /branches/{id}/active-incidents-summary`, `GET /incidents`, `GET /incidents/{id}`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/resolve`, `GET/POST/PATCH /maintenance-tasks*` | Idempotent edge incident transition ingestion (supporting multiple unresolved episodes and excluding `lpg_fuel` reminders), domain-scoped incident inbox/detail (`machine` vs `lpg`) with resolver name/role projection (`resolved_by_name`, `resolved_by_role`), clearance-gated LPG resolution, and hardware-confirmed machine incident auto-resolution (`auto_resolve_machine_incident_from_log` & `reconcile_cleared_machine_incident`). |
+| `maintenance_logs.py` & `maintenance_schedules.py` | `GET /branches/{id}/maintenance-logs`, `POST /branches/{id}/machines/{source_id}/maintenance-logs`, `POST /branches/{id}/devices/{source_id}/maintenance-logs`, `GET/POST/PATCH/DELETE /branches/{id}/maintenance-schedules` | Manual-only maintenance log timeline (`maintenance`, `incident_resolution`, `tank_swap`, `inspection`, `gas_calibration`, `set_tare_weight`) with hardware-confirmed `machine_fault` incident auto-resolution, plus recurring branch maintenance schedules (`Every 1–12 weeks`). |
+| `branch_analytics.py` | `GET /organization/analytics`, `GET /branches/{id}/overview/analytics` | Organization and branch-level `day`/`week`/`month`/`all` (All-Time) cycle counts, per-machine `breakdown_count`, `program_breakdown` (Program Mix), `cycle_outcomes`, `hourly_demand`, `branch_breakdown`, `branch_reliability`, multi-node gas PPM trends, `incident_metrics`, and category-stacked `complaints`; never exposed to maintenance specialists. |
+| `branch_reports.py` | `POST /organization/reports/generate` | Owner-only executive report endpoint across `all` or single branch (`week`/`month`/`all`) computing a deterministic 4-factor weighted linear health score (`0–100%` or `Insufficient Data`), defaulting to a deterministic `Standard` executive summary (`use_llm: false`), or optionally synthesizing a PII-free single-paragraph `AI Summary` via an OpenAI-compatible open-source LLM (`REPORT_LLM_API_BASE_URL` / `openai/gpt-oss-20b`) with automatic fallback. |
 | `branch_records.py` | `GET /branches/{id}/records` | Paginated, timezone-filtered historical records partitioned by `scope` (`lpg`, `env`, `machines`), enforcing domain isolation and redacting `price_myr` for `machine_maintenance`. |
-| `notifications.py` & `push_notifications.py` | `GET /notifications`, `GET /push/public-key`, `POST/DELETE /push/subscriptions` | Role- and domain-scoped notification inbox plus VAPID Web Push subscription storage and edge-transition dispatch with retry/attempt tracking. |
+| `notifications.py`, `push_notifications.py` & `customer_notifications.py` | `GET /notifications`, `GET /push/public-key`, `POST/DELETE /push/subscriptions`, `GET/PATCH /push/preferences`, `POST /push/test` | Role- and domain-scoped notification inbox, VAPID Web Push subscription storage (with same-browser cross-user cleanup), retry queue + opt-in operator email alert fallback, live device test push, and optional Resend/SMTP email or Twilio SMS closed-ticket notifications to consented customers. |
 | `public_customer.py` & `customer_reports.py` | `POST/DELETE /organization/logo`, `GET /public/branches`, `GET /public/branches/{id}/availability`, `POST /public/branches/{id}/machines/{id}/reports` | Cursor-paginated cross-organization public directory, privacy-safe 90-day relative `peak_hours` occupancy profile, freshness-gated availability, rate-limited UUID-idempotent guest report intake, and PII-redacted report projections for specialists. |
 
-### 8.2 Cloud PostgreSQL Migrations (`backend/migrations/001`–`016`)
+### 8.2 Cloud PostgreSQL Migrations (`backend/migrations/001`–`019`)
 
 All tables enable Row-Level Security (RLS) and revoke direct `anon` and `authenticated` table grants:
 
 - `001_onboarding.sql` – `003_personnel_roles.sql`: `organizations`, `profiles`, `memberships`, `join_requests`, `join_request_decisions`, `branches`, `branch_assignments`, and role state constraints.
 - `004_gateway_device_onboarding.sql`: `gateways`, `gateway_claims`, `gateway_claim_attempts`, `devices`, `device_discoveries`, `telemetry_observations`.
 - `005_machine_remote_commands.sql` – `006_machine_cycle_statistics.sql`, `013_machine_delete_program.sql`: `machine_latest`, `machine_commands`, `machine_cycles`, `machine_cycle_daily_runtime`.
-- `007_notifications_and_push.sql`: `push_subscriptions`, `device_notification_states`, `push_delivery_attempts`.
+- `007_notifications_and_push.sql`, `019_push_delivery_retries_and_email_fallback.sql`: `push_subscriptions`, `device_notification_states`, `push_delivery_attempts`, push retry queue, and opt-in email alert fallback preferences.
 - `008_lpg_tank_swap.sql`, `014_lpg_latest_and_telemetry_indexes.sql` – `016_lpg_tare_and_log_kind_constraints.sql`: `lpg_node_config`, `lpg_maintenance_sessions`, `lpg_commands`, `lpg_latest`, unified maintenance session kinds, and `set_tare_weight` / `gas_calibration` constraints.
 - `009_public_customer_portal.sql` – `010_branch_images.sql`: `customer_reports`, `customer_report_history`, `customer_report_rate_limits`, `branch_images`, branch publication/schedule columns, and organization logo paths.
-- `011_incidents_and_tasks.sql` – `012_machine_maintenance_logs.sql`: `incidents`, `incident_events`, `maintenance_tasks`, and `machine_maintenance_logs`.
+- `011_incidents_and_tasks.sql` – `012_machine_maintenance_logs.sql`, `017_branch_maintenance_schedules.sql` – `018_incidents_allow_multiple_unresolved_episodes.sql`: `incidents`, `incident_events`, `maintenance_tasks`, `machine_maintenance_logs`, branch recurring `maintenance_schedules`, and multiple unresolved incident episode support.
 
 ### 8.3 Security & Multi-Tenant Isolation Model
 
@@ -327,12 +351,12 @@ Built with **Next.js 16.4.6** (App Router), **React 19.2.8**, **TypeScript 5**, 
 ### 9.1 Canonical Routes
 
 - **Public & Auth Flow:** `/`, `/login`, `/register`, `/register/owner`, `/register/personnel`, `/check-email`, `/auth/confirm`, `/membership-status`.
-- **Organization Workspace:** `/branches` (streamlined 3-column organization overview KPIs — `Branches`, `Approved personnel`, `Pending requests` — directory, resilient OpenStreetMap `BranchMap`, and owner all-branch `PerformanceChart`), `/branches/new` (branch setup with Leaflet + Photon address picker), `/personnel` (owner-only organization settings, public logo upload, join-request review, staff roles & branch assignments), `/account` (own profile, password update, and Web Push toggle).
+- **Organization Workspace:** `/branches` (streamlined 3-column organization overview KPIs — `Branches`, `Approved personnel`, `Pending requests` — directory, resilient OpenStreetMap `BranchMap`, owner all-branch `PerformanceChart` with `BusinessInsightsSections` donuts/reliability combi charts, `Program Mix`, `Peak demand hours`, `Cycle reliability`, `Customer complaints`, and the **"Generate Report"** button opening the full-page Landscape A4 `BranchReportModal` with left radial `HealthScoreMeter`, right LLM single-paragraph breakdown, toggleable auto-reflowing statistic cards, Dark/Light sheet theme toggle, and A4 Print/PDF support), `/branches/new` (branch setup with Leaflet + Photon address picker), `/personnel` (owner-only organization settings, public logo upload, join-request review, staff roles & branch assignments), `/account` (own profile, password update, Web Push toggle, test push diagnostics, and opt-in email alert fallback).
 - **Per-Branch Workspace (`/branches/[branchId]/...`):**
   - Header (`BranchWorkspaceShell`) displays branch identity, open/closed status, and explicit **Published / Unpublished** customer-app visibility badge.
-  - `overview`: 3-column `Infrastructure` KPI row (`Total machines`, `LPG cylinders`, `Branch personnel`), `ActiveIncidentsBanner`, unified `PerformanceChart` (cycles, runtime, estimated revenue, environmental gas PPM, and merged **Incident metrics**), `LpgTankLevelsChart`, and `BranchRecordsTable` (owner / assigned manager).
-  - `machines`: Separated Washer, Dryer, and Washer/Dryer cards (`MachineCard` with red **`Attention!`** badge when an incident is active, `MachineDetailModal` with editable machine name, active-incident warning banner, State & Diagnostics, Machine Testing cycle controls, Programs catalog, Parameters, recurring maintenance scheduling + rule-based maintenance advisor, and single-step `Put under maintenance` → `Complete Service & Return Online` auto-resolving active `machine_fault` incidents).
-  - `lpg`: Per-node fuel cylinder cards (`LpgCylinderCard` with **`Attention!`** badge when an LPG hazard is active), shared MQ-6 & DHT22 environmental safety panel, unified maintenance modal (`Gas Calibration`, `Set Tare Weight`, `Swap Tank`, general maintenance).
+  - `overview`: 3-column `Infrastructure` KPI row (`Total machines`, `LPG cylinders`, `Branch personnel`), `ActiveIncidentsBanner`, unified `PerformanceChart` (`Today`/`7 days`/`30 days`/`All-Time`, per-machine `Number of breakdowns` ranking, `Program Mix`, hourly/daily estimated revenue, merged `Incident metrics`, and stacked `Customer complaints`), `LpgTankLevelsChart` (live tank levels + real-time per-node `Gas PPM`), and `BranchRecordsTable` (owner / assigned manager).
+  - `machines`: Separated Washer, Dryer, and Washer/Dryer cards (`MachineCard` with red **`Attention!`** badge when an incident is active, `MachineDetailModal` with shared `EditableDeviceTitle`, per-machine breakdowns/cycles/runtime/revenue chart, active-incident warning banner, State & Diagnostics, Machine Testing cycle controls, Programs catalog, Parameters, recurring maintenance scheduling + rule-based maintenance advisor, and single-step `Put under maintenance` → `Complete Service & Return Online` auto-resolving active `machine_fault` incidents).
+  - `lpg`: Per-node fuel cylinder cards (`LpgCylinderCard` with **`Attention!`** badge when an LPG hazard is active), `LpgDetailModal` (editable LPG edge node name, default `Gas Level (kg)` view, `Gas PPM` & `Temperature & Humidity` series), shared MQ-6 & DHT22 environmental safety panel, and unified maintenance modal (`Gas Calibration`, `Set Tare Weight`, `Swap Tank`, general maintenance).
   - `maintenance`: Manual-only domain-filtered maintenance log timeline.
   - `incidents` & `incidents/[incidentId]`: Fault catalog diagnostics, event timeline, **`Resolved by <Staff Name>`** + role badge, `Go to Machines` workflow for machine breakdowns, and clearance-gated resolution for LPG hazards.
   - `customer-reports`: Ongoing Reports & Report History triage with operator response notes, incident linking, and PII protection.
@@ -344,7 +368,7 @@ Built with **Next.js 16.4.6** (App Router), **React 19.2.8**, **TypeScript 5**, 
 
 - **PWA (`app/manifest.ts` & `public/sw.js`):** Standalone manifest (`start_url: "/branches"`, `background_color: "#171719"`, `theme_color: "#14243a"`) and a **push-only Service Worker** that handles VAPID `push` notifications and `notificationclick` deep-link routing while performing **zero** caching of protected APIs, auth sessions, or map tiles.
 - **Resilient OpenStreetMap Tiles (`lib/maps/tileLayer.ts`):** Both `BranchMap` and `BranchLocationPicker` use standard `https://tile.openstreetmap.org/{z}/{x}/{y}.png` as primary and automatically fall back to CARTO Voyager (`basemaps.cartocdn.com`) if consecutive tile errors occur with zero successful loads.
-- **Visual Language (`docs/DESIGN.md` & `app/globals.css`):** Charcoal-dark palette (`canvas: #171719`, `surface: #131217`, `raised: #212023`, `navy: #14243a`, `ink: #f2f2f3`, `accent: #ef6268`, `positive: #79c5a6`, `warning: #dfb463`, `negative: #ef8798`), Manrope typography, minimum `44px` (`min-h-11 min-w-11`) mobile-first touch targets, and bottom-left floating `ActionToast` notifications.
+- **Visual Language (`docs/DESIGN.md` & `app/globals.css`):** Charcoal-dark palette (`canvas: #121318`, `surface: #181a20`, `raised: #22252e`, `navy: #aa2a46`, `ink: #ffffff`, `accent: #d62d4c`, `positive: #68c9a3`, `warning: #e2b763`, `negative: #ff8a80`), Manrope / Michroma typography, minimum `44px` (`min-h-11 min-w-11`) mobile-first touch targets, and bottom-left floating `ActionToast` notifications (plus toggleable Light/Dark presentation sheet support inside `BranchReportModal`).
 
 ---
 
@@ -382,7 +406,7 @@ Key design choices, alternatives considered, and architectural trade-offs are do
 - **Python** `3.11+` virtual environment at `backend/.venv-phase2`
 - **Flutter SDK** (`^3.11.5` Dart SDK) for the mobile app
 - **PlatformIO Core** (`6.2+`) for compiling ESP32 firmware
-- Configured **Supabase project** with `backend/migrations/001`–`016` applied and Storage buckets `organization-logos` & `branch-images` created
+- Configured **Supabase project** with `backend/migrations/001`–`019` applied and Storage buckets `organization-logos` & `branch-images` created
 
 ### One-Time Dependency Installation
 
@@ -437,7 +461,7 @@ Never commit populated `.env`, `.env.local`, `device_config.h`, `terminal_config
 
 | Component | Env File / Location | Required Variables |
 |---|---|---|
-| **Backend (`backend/`)** | Ignored `backend/.env` or Render env settings | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `OPERATOR_ORIGINS`; optional: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `GEOCODING_PROVIDER` (`photon` default, `locationiq`, `geoapify`, `nominatim`), `LOCATIONIQ_API_KEY`, `GEOAPIFY_API_KEY`, `GEOCODING_USER_AGENT`, `GEOCODING_CONTACT_EMAIL`. |
+| **Backend (`backend/`)** | Ignored `backend/.env` or Render env settings | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `OPERATOR_ORIGINS`; optional: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `REPORT_LLM_API_BASE_URL` (e.g., `https://api.groq.com/openai/v1`), `REPORT_LLM_API_KEY`, `REPORT_LLM_MODEL` (`openai/gpt-oss-20b` default), `REPORT_LLM_TIMEOUT_SECONDS`, `GEOCODING_PROVIDER` (`photon` default, `locationiq`, `geoapify`, `nominatim`), `LOCATIONIQ_API_KEY`, `GEOAPIFY_API_KEY`, `GEOCODING_USER_AGENT`, `GEOCODING_CONTACT_EMAIL`, `RESEND_API_KEY`, `SMTP_*`, `TWILIO_*`. |
 | **Web (`frontend-web/`)** | Ignored `frontend-web/.env.local` (from `.env.example`) | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SITE_URL` (`http://localhost:3000` in dev), `NEXT_PUBLIC_API_URL` (`http://127.0.0.1:8000` in dev). |
 | **Pi 5 (`pi5/`)** | Mode `0600` env file outside repo (from `pi5/.env.example`) | `SPINSENSE_DB_HOST`, `SPINSENSE_DB_USER`, `SPINSENSE_DB_PASSWORD`, `SPINSENSE_DB_NAME`, `SPINSENSE_CLOUD_BASE` (HTTPS), `SPINSENSE_CREDENTIALS_FILE`, `MQTT_BROKER` (`10.42.0.1`), `MQTT_PORT`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `SPINSENSE_DASHBOARD_BIND`, `SPINSENSE_SETUP_*`, `SPINSENSE_STAFF_*`, `SPINSENSE_COMMAND_MQTT_*`, `SPINSENSE_TERMINAL_*`. |
 | **Flutter (`mobile-app/`)** | Build-time `--dart-define` (`lib/config/app_config.dart`) | `SPINSENSE_API_URL`, optional `OSM_TILE_URL_TEMPLATE`, `OSM_TILE_USER_AGENT`. |
@@ -456,10 +480,10 @@ Never commit populated `.env`, `.env.local`, `device_config.h`, `terminal_config
 
 | Subsystem | Command | Scope & Coverage |
 |---|---|---|
-| **Backend (`backend/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest backend -q` | 18 pytest suites (`126 passed, 2 skipped` locally) covering onboarding, branches, gateways, machine/LPG operations, fault catalog (`SCALE_FAULT`), incidents, maintenance logs & schedules, analytics, records, notifications, Web Push (`Urgency: high`), public customer APIs, and gateway DB/migration checks (live DB checks skip unless `TEST_DATABASE_URL` is set). |
-| **Pi 5 Edge (`pi5/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest pi5 -q` | 12 pytest suites covering `lpg_interpreter` (including `SCALE_FAULT`), `sync_worker`, `ingestion_worker`, `machine_dispatcher`, `simulator_core`, `demo_checkout`, dashboard views/setup, installer login modal (`test_installer_login_modal.py`), branch-agnostic MQTT topics (`test_local_mqtt_topics.py`), LPG history filtering, and AP watchdog. |
-| **Pi 5 Dashboard UI** | `node --test pi5/tests/dashboard/notifications.test.mjs pi5/tests/dashboard/overview_analytics.test.mjs` | Node test suites for Pi dashboard notification toasts and overview analytics charts. |
-| **Web Unit (`frontend-web/`)** | `npm --prefix frontend-web test` | 9 Vitest unit suites (`80 passed`) focused on auth actions/boundaries, onboarding, confirmation, provider boundaries, resilient OSM tile loader, workspace polling routes, notifications / `sw.js` / VAPID key matching, and sign-out race safety. |
+| **Backend (`backend/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest backend -q` | 19 pytest suites (`146 passed, 2 skipped` locally) covering telemetry/ASGI config, onboarding, branches, gateways, machine/LPG operations, fault catalog (`SCALE_FAULT`), incidents, maintenance logs & schedules, analytics, executive reports (`branch_reports`), records, notifications, Web Push (`Urgency: high`), public customer APIs, and gateway DB/migration checks (live DB checks skip unless `TEST_DATABASE_URL` is set). |
+| **Pi 5 Edge (`pi5/tests/`)** | `backend/.venv-phase2/Scripts/python.exe -m pytest pi5 -q` | 12 pytest suites covering `lpg_interpreter` (including `SCALE_FAULT`), `sync_worker`, `ingestion_worker`, `machine_dispatcher`, `simulator_core`, `demo_checkout`, dashboard views/setup (`test_dashboard_setup.py` requires live gateway config or mocks), installer login modal (`test_installer_login_modal.py`), branch-agnostic MQTT topics (`test_local_mqtt_topics.py`), LPG history filtering, and AP watchdog. |
+| **Pi 5 Dashboard UI** | `node --test pi5/tests/dashboard/notifications.test.mjs pi5/tests/dashboard/overview_analytics.test.mjs` | Node test suites (`12` passing assertions) for Pi dashboard notification toasts and overview analytics charts. |
+| **Web Unit (`frontend-web/`)** | `npm --prefix frontend-web test` | 12 Vitest unit suites (`97 passed`) covering auth actions/boundaries, onboarding, confirmation, provider boundaries, resilient OSM tile loader, workspace polling routes, notifications / `sw.js` / VAPID key matching, analytics insights, LPG node detail/rename, executive report generation, and sign-out race safety. |
 | **Web E2E & Static** | `npm --prefix frontend-web run test:e2e`, `npm --prefix frontend-web run lint`, `npx --no-install tsc --noEmit --incremental false` | Playwright specs (`auth.spec.ts`, `unconfigured.spec.ts`), ESLint, TypeScript check, and production `next build --webpack`. |
 | **Flutter (`mobile-app/mobile-app/`)** | `flutter analyze` and `flutter test` | Static analysis (`0` issues on Flutter `3.41.9`) and 6 test suites (`26 passed`: `widget_test`, `discovery_widget_test`, `branch_availability_widget_test`, `report_problem_widget_test`, `public_api_service_test`, `location_service_test`). |
 

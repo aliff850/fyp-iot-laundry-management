@@ -8,7 +8,7 @@ import {
 } from "@/app/branches/[branchId]/lpg/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { LpgNodeConfig, SafetyNodeDevice } from "@/lib/auth/business";
-import { Input } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
 
 export interface LpgTareWeightModuleProps {
   branchId: string;
@@ -27,12 +27,6 @@ const POLL_TIMEOUT_MS = 45000;
 
 const INPUT_CLASS =
   "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-
-const PRIMARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-ink bg-ink px-3.5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted sm:w-auto";
-
-const SECONDARY_BTN_CLASS =
-  "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted sm:w-auto";
 
 function randomRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -273,8 +267,10 @@ export function LpgTareWeightModule({
       </div>
 
       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
+          fullWidthOnMobile
           disabled={controlsLocked || liveGross === null}
           onClick={() => {
             if (liveGross !== null) {
@@ -282,19 +278,19 @@ export function LpgTareWeightModule({
               requestIdRef.current = randomRequestId();
             }
           }}
-          className={SECONDARY_BTN_CLASS}
         >
           Use live scale as tare
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
+          fullWidthOnMobile
           disabled={controlsLocked}
           onClick={() => void handleSaveTare()}
-          className={PRIMARY_BTN_CLASS}
         >
           {submitting ? "Saving…" : "Save tare & capacity"}
-        </button>
+        </Button>
       </div>
     </section>
   );

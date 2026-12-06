@@ -272,26 +272,22 @@ export function BranchRecordsTable({
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {allowedScopes.length > 1 ? (
           <div
-            className="grid w-full grid-cols-2 gap-2 sm:inline-grid sm:w-auto"
+            className="flex flex-wrap gap-2"
             role="group"
             aria-label="Select record category"
           >
             {allowedScopes.map((scopeOption) => {
               const active = scopeOption === activeScope;
               return (
-                <button
+                <Button
                   key={scopeOption}
-                  type="button"
+                  variant={active ? "primary" : "subtle"}
+                  size="sm"
                   aria-pressed={active}
                   onClick={() => handleScopeChange(scopeOption)}
-                  className={
-                    active
-                      ? "min-h-11 whitespace-nowrap rounded-lg border border-navy-selected bg-navy-selected px-4 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                      : "min-h-11 whitespace-nowrap rounded-lg border border-control bg-canvas px-4 text-xs font-semibold text-muted transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  }
                 >
                   {SCOPE_LABELS[scopeOption]}
-                </button>
+                </Button>
               );
             })}
           </div>

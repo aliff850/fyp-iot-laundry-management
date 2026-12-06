@@ -7,16 +7,14 @@ import { LpgCylinderCard } from "./LpgCylinderCard";
 export interface LpgSafetyPanelProps {
   devices: SafetyNodeDevice[];
   branchId?: string;
-  defaultActorName?: string | null;
-  onRefresh?: () => Promise<void> | void;
+  onOpenDetails?: (device: SafetyNodeDevice) => void;
   errorMessage?: string | null;
 }
 
 export function LpgSafetyPanel({
   devices,
   branchId,
-  defaultActorName,
-  onRefresh,
+  onOpenDetails,
   errorMessage,
 }: LpgSafetyPanelProps) {
   return (
@@ -52,8 +50,7 @@ export function LpgSafetyPanel({
                 key={device.source_id}
                 device={device}
                 branchId={branchId}
-                defaultActorName={defaultActorName}
-                onRefresh={onRefresh}
+                onOpenDetails={onOpenDetails}
               />
             ))}
           </div>

@@ -5,9 +5,11 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
+  Flame,
   ImageOff,
   Pencil,
   Repeat,
+  Scale,
   Trash2,
   Upload,
   X,
@@ -26,6 +28,7 @@ import {
   type RemoteMachine,
   type RemoteMachineCommand,
 } from "@/app/branches/[branchId]/machines/actions";
+import { saveLpgNodeLabel } from "@/app/branches/[branchId]/lpg/actions";
 import {
   formatDateLabel,
   getMachineStatusBadge,
@@ -49,6 +52,16 @@ import {
   type VendorGroupKey,
 } from "@/components/workspace/machines/vendorParameters";
 import { Button, Input, LinkButton, Select } from "@/components/ui";
+import {
+  TimeframeSelect,
+  type TimeframeOption,
+} from "@/components/workspace/common/TimeframeSelect";
+import type { LpgMaintenanceOption } from "@/components/workspace/common/ServiceAndIncidentModal";
+import type {
+  LpgStatisticsPayload,
+  LpgStatisticsPeriod,
+  SafetyNodeDevice,
+} from "@/lib/auth/business";
 
 export interface MachineStatisticsSummary {
   completed_cycles: number;
@@ -79,7 +92,7 @@ export interface MachineStatisticsEvent {
 
 export interface MachineStatisticsPayload {
   source_id: string;
-  period: "day" | "week" | "month";
+  period: "day" | "week" | "month" | "all";
   summary: MachineStatisticsSummary;
   series: MachineStatisticsSeriesRow[];
   events: MachineStatisticsEvent[];
@@ -96,7 +109,7 @@ export interface MachineDetailModalProps {
   schedules?: MaintenanceScheduleItem[];
   onFetchStatistics?: (
     sourceId: string,
-    period: "day" | "week" | "month",
+    period: "day" | "week" | "month" | "all",
   ) => Promise<MachineStatisticsPayload | null>;
   onOpenServiceModal?: (machine: RemoteMachine) => void;
   onClose: () => void;
@@ -119,7 +132,7 @@ const COMMAND_ACTIONS = [
 
 type HistoryPeriod = "today" | "week" | "month" | "all";
 type StatsMetric = "cycles" | "running" | "revenue";
-type StatsPeriod = "day" | "week" | "month";
+type StatsPeriod = "day" | "week" | "month" | "all";
 
 const CHART_PALETTE: ChartTokenName[] = [
   "accent",
@@ -239,6 +252,175 @@ function generateCustomProgramId(): string {
   return `p_${hex}`;
 }
 
+interface EditableDeviceTitleProps {
+  titleId: string;
+  sourceId: string;
+  label: string;
+  toastPrefix: string;
+  successSubject: string;
+  badge?: React.ReactNode;
+  onSave: (cleanedLabel: string) => Promise<
+    | { ok: true; value: { source_id: string; label: string } }
+    | { ok: false; message: string }
+  >;
+  onSaved?: (savedLabel: string) => void;
+}
+
+function EditableDeviceTitle({
+  titleId,
+  sourceId,
+  label,
+  toastPrefix,
+  successSubject,
+  badge,
+  onSave,
+  onSaved,
+}: EditableDeviceTitleProps) {
+  const { notify } = useActionToast();
+  const [labelOverride, setLabelOverride] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(label);
+  const [savingLabel, setSavingLabel] = useState(false);
+
+  const displayedLabel = labelOverride ?? label;
+
+  const handleStartEditLabel = () => {
+    setDraftLabel(displayedLabel);
+    setEditingLabel(true);
+  };
+
+  const handleCancelEditLabel = () => {
+    if (savingLabel) return;
+    setDraftLabel(displayedLabel);
+    setEditingLabel(false);
+  };
+
+  const handleSaveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (savingLabel) return;
+    const cleaned = draftLabel.trim().replace(/\s+/g, " ");
+    if (!cleaned) {
+      notify({
+        kind: "error",
+        title: "Invalid device name",
+        message: "Device name cannot be blank.",
+      });
+      return;
+    }
+    if (cleaned === displayedLabel) {
+      setEditingLabel(false);
+      return;
+    }
+
+    const toastId = `${toastPrefix}-${sourceId}`;
+    setSavingLabel(true);
+    notify({
+      id: toastId,
+      kind: "info",
+      title: "Saving device name",
+      message: `Updating name to ${cleaned}…`,
+    });
+    try {
+      const res = await onSave(cleaned);
+      if (!res.ok) {
+        notify({
+          id: toastId,
+          kind: "error",
+          title: "Rename failed",
+          message: res.message,
+        });
+        return;
+      }
+      setLabelOverride(res.value.label);
+      setDraftLabel(res.value.label);
+      setEditingLabel(false);
+      notify({
+        id: toastId,
+        kind: "success",
+        title: "Device name updated",
+        message: `Renamed ${successSubject} to ${res.value.label}.`,
+      });
+      onSaved?.(res.value.label);
+    } catch {
+      notify({
+        id: toastId,
+        kind: "error",
+        title: "Rename failed",
+        message: "Could not save the device name.",
+      });
+    } finally {
+      setSavingLabel(false);
+    }
+  };
+
+  if (editingLabel) {
+    return (
+      <form
+        onSubmit={handleSaveLabel}
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+      >
+        <Input
+          value={draftLabel}
+          onChange={(e) => setDraftLabel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              handleCancelEditLabel();
+            }
+          }}
+          maxLength={120}
+          disabled={savingLabel}
+          autoFocus
+          aria-label="Device name"
+          className="min-w-0 w-full flex-1 sm:max-w-md px-2.5 py-1 text-xl font-bold leading-tight tracking-tight text-ink"
+        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={savingLabel}
+          >
+            {savingLabel ? "Saving..." : "Save"}
+          </Button>
+          <Button
+            type="button"
+            variant="subtle"
+            size="sm"
+            disabled={savingLabel}
+            onClick={handleCancelEditLabel}
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2
+        id={titleId}
+        className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
+      >
+        {displayedLabel}
+      </h2>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={handleStartEditLabel}
+        aria-label="Edit device name"
+        title="Edit device name"
+      >
+        <Pencil className="size-4 text-muted" aria-hidden="true" />
+      </Button>
+      {badge}
+    </div>
+  );
+}
+
 export function MachineDetailModal({
   machine,
   branchId,
@@ -257,81 +439,6 @@ export function MachineDetailModal({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const postCommandTimersRef = useRef<number[]>([]);
   const [tab, setTab] = useState<MachineModalTab>(initialTab);
-  const [labelOverride, setLabelOverride] = useState<string | null>(null);
-  const [editingLabel, setEditingLabel] = useState(false);
-  const [draftLabel, setDraftLabel] = useState(machine?.label ?? "");
-  const [savingLabel, setSavingLabel] = useState(false);
-
-  const displayedLabel = labelOverride ?? machine?.label ?? "";
-
-  const handleStartEditLabel = () => {
-    setDraftLabel(displayedLabel);
-    setEditingLabel(true);
-  };
-
-  const handleCancelEditLabel = () => {
-    if (savingLabel) return;
-    setDraftLabel(displayedLabel);
-    setEditingLabel(false);
-  };
-
-  const handleSaveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (savingLabel || !machine) return;
-    const cleaned = draftLabel.trim().replace(/\s+/g, " ");
-    if (!cleaned) {
-      notify({
-        kind: "error",
-        title: "Invalid device name",
-        message: "Device name cannot be blank.",
-      });
-      return;
-    }
-    if (cleaned === displayedLabel) {
-      setEditingLabel(false);
-      return;
-    }
-
-    const toastId = `machine-rename-${machine.source_id}`;
-    setSavingLabel(true);
-    notify({
-      id: toastId,
-      kind: "info",
-      title: "Saving device name",
-      message: `Updating name to ${cleaned}…`,
-    });
-    try {
-      const res = await saveMachineLabel(branchId, machine.source_id, cleaned);
-      if (!res.ok) {
-        notify({
-          id: toastId,
-          kind: "error",
-          title: "Rename failed",
-          message: res.message,
-        });
-        return;
-      }
-      setLabelOverride(res.value.label);
-      setDraftLabel(res.value.label);
-      setEditingLabel(false);
-      notify({
-        id: toastId,
-        kind: "success",
-        title: "Device name updated",
-        message: `Renamed machine to ${res.value.label}.`,
-      });
-      onCommandSent?.();
-    } catch {
-      notify({
-        id: toastId,
-        kind: "error",
-        title: "Rename failed",
-        message: "Could not save the device name.",
-      });
-    } finally {
-      setSavingLabel(false);
-    }
-  };
   const [imageOverride, setImageOverride] = useState<string | null | undefined>(undefined);
   const [imageBusy, setImageBusy] = useState(false);
   const [selectedStartProgram, setSelectedStartProgram] = useState("");
@@ -919,67 +1026,15 @@ export function MachineDetailModal({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            {editingLabel ? (
-              <form
-                onSubmit={handleSaveLabel}
-                className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
-              >
-                <Input
-                  value={draftLabel}
-                  onChange={(e) => setDraftLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleCancelEditLabel();
-                    }
-                  }}
-                  maxLength={120}
-                  disabled={savingLabel}
-                  autoFocus
-                  aria-label="Device name"
-                  className="min-w-0 flex-1 max-w-md px-2.5 py-1 text-xl font-bold leading-tight tracking-tight text-ink"
-                />
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={savingLabel}
-                  >
-                    {savingLabel ? "Saving..." : "Save"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    size="sm"
-                    disabled={savingLabel}
-                    onClick={handleCancelEditLabel}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2
-                  id={`parameters-title-${machine.source_id}`}
-                  className="truncate text-xl font-bold leading-tight tracking-tight text-ink"
-                >
-                  {displayedLabel}
-                </h2>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleStartEditLabel}
-                  aria-label="Edit device name"
-                  title="Edit device name"
-                >
-                  <Pencil className="size-4 text-muted" aria-hidden="true" />
-                </Button>
-              </div>
-            )}
+            <EditableDeviceTitle
+              titleId={`parameters-title-${machine.source_id}`}
+              sourceId={machine.source_id}
+              label={machine.label}
+              toastPrefix="machine-rename"
+              successSubject="machine"
+              onSave={(cleaned) => saveMachineLabel(branchId, machine.source_id, cleaned)}
+              onSaved={() => onCommandSent?.()}
+            />
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted">
               <span>{machine.type.replaceAll("_", " ")}</span>
               <span className="font-semibold tabular-nums text-ink">
@@ -1705,6 +1760,7 @@ export function MachineDetailModal({
                 <option value="day">Today</option>
                 <option value="week">Past 7 days</option>
                 <option value="month">Past 30 days</option>
+                <option value="all">All time</option>
               </Select>
             </div>
 
@@ -1928,20 +1984,16 @@ export function MachineDetailModal({
               {VENDOR_PARAMETER_GROUPS.map(([gKey, gLabel]) => {
                 const active = activeParamGroup === gKey;
                 return (
-                  <button
+                  <Button
                     key={gKey}
-                    type="button"
+                    variant={active ? "primary" : "subtle"}
+                    size="sm"
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveParamGroup(gKey)}
-                    className={
-                      active
-                        ? "min-h-11 rounded-full border border-accent bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                        : "min-h-11 rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-navy/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                    }
                   >
                     {gLabel}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -2086,6 +2138,641 @@ export function MachineDetailModal({
           </div>
         </div>
       )}
+    </dialog>
+  );
+}
+
+export type LpgStatsMetric = "gas_ppm" | "fuel_kg" | "environment";
+export type LpgStatsPeriod = LpgStatisticsPeriod;
+
+export interface LpgDetailModalProps {
+  device: SafetyNodeDevice | null;
+  branchId: string;
+  onFetchStatistics?: (
+    sourceId: string,
+    period: LpgStatisticsPeriod,
+  ) => Promise<LpgStatisticsPayload | null>;
+  onOpenServiceModal?: (
+    device: SafetyNodeDevice,
+    initialOption?: LpgMaintenanceOption,
+  ) => void;
+  onDeviceRenamed?: (sourceId: string, label: string) => void;
+  onClose: () => void;
+}
+
+const LPG_METRIC_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsMetric>> = [
+  { value: "fuel_kg", label: "Gas Level (kg)" },
+  { value: "gas_ppm", label: "Gas Concentration (PPM)" },
+  { value: "environment", label: "Temperature & Humidity" },
+];
+
+const LPG_PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsPeriod>> = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "Past 7 days" },
+  { value: "month", label: "Past 30 days" },
+  { value: "all", label: "All time" },
+];
+
+function formatLpgMetric(value: number | null | undefined, digits = 1): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-GB", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+export function LpgDetailModal({
+  device,
+  branchId,
+  onFetchStatistics,
+  onOpenServiceModal,
+  onDeviceRenamed,
+  onClose,
+}: LpgDetailModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [metric, setMetric] = useState<LpgStatsMetric>("fuel_kg");
+  const [period, setPeriod] = useState<LpgStatsPeriod>("day");
+  const [statsData, setStatsData] = useState<LpgStatisticsPayload | null>(null);
+  const [statsState, setStatsState] = useState<"loading" | "ready" | "unavailable">("loading");
+
+  const deviceSourceId = device?.source_id ?? null;
+  const latestRecordId = device?.observation?.record_id ?? null;
+
+  useEffect(() => {
+    const node = dialogRef.current;
+    if (!deviceSourceId) {
+      if (node?.open) node.close();
+      return;
+    }
+    if (node && !node.open) {
+      node.showModal();
+    }
+  }, [deviceSourceId]);
+
+  useEffect(() => {
+    if (!deviceSourceId) return;
+    let cancelled = false;
+    async function loadLpgStatistics() {
+      if (!deviceSourceId || !onFetchStatistics) {
+        setStatsData(null);
+        setStatsState("unavailable");
+        return;
+      }
+      try {
+        const payload = await onFetchStatistics(deviceSourceId, period);
+        if (cancelled) return;
+        if (!payload) {
+          setStatsData(null);
+          setStatsState("unavailable");
+        } else {
+          setStatsData(payload);
+          setStatsState("ready");
+        }
+      } catch {
+        if (cancelled) return;
+        setStatsData(null);
+        setStatsState("unavailable");
+      }
+    }
+    void loadLpgStatistics();
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceSourceId, period, latestRecordId, onFetchStatistics]);
+
+  if (!device) {
+    return <dialog ref={dialogRef} className="hidden" />;
+  }
+
+  const observation = device.observation;
+  const isFresh = observation?.freshness === "fresh";
+  const isMaintenance = Boolean(
+    device.operating_mode === "maintenance" ||
+      device.maintenance_mode ||
+      device.status === "maintenance",
+  );
+  const maintSession = device.maintenance_session ?? null;
+  const isTankSwapSession =
+    !maintSession?.session_kind || maintSession.session_kind === "tank_swap";
+  const activeIncidentsCount =
+    typeof device.active_incidents_count === "number"
+      ? device.active_incidents_count
+      : 0;
+
+  const operatingMode =
+    device.operating_mode ??
+    (isMaintenance
+      ? "maintenance"
+      : isFresh &&
+          typeof observation?.values.lpg_percent === "number" &&
+          observation.values.lpg_percent < 15
+        ? "low"
+        : isFresh
+          ? "online"
+          : "offline");
+
+  const statusMeta =
+    operatingMode === "maintenance"
+      ? {
+          label: "Maintenance",
+          className: "border-warning/30 bg-raised text-warning",
+        }
+      : operatingMode === "low"
+        ? {
+            label: "Low — Replace soon",
+            className: "border-warning/40 bg-warning/10 text-warning",
+          }
+        : operatingMode === "online"
+          ? {
+              label: "Online",
+              className: "border-positive/30 bg-positive/10 text-positive",
+            }
+          : {
+              label: "Offline",
+              className: "border-line bg-raised text-muted",
+            };
+
+  const gasInfo = device.gas_interpretation;
+  const liveGasPpm =
+    isFresh && typeof observation?.values.estimated_ppm === "number"
+      ? observation.values.estimated_ppm
+      : isFresh && typeof gasInfo?.estimated_ppm === "number"
+        ? gasInfo.estimated_ppm
+        : null;
+  const liveFuelKg =
+    isFresh && typeof observation?.values.lpg_weight_kg === "number"
+      ? observation.values.lpg_weight_kg
+      : null;
+  const liveFuelPct =
+    isFresh && typeof observation?.values.lpg_percent === "number"
+      ? observation.values.lpg_percent
+      : null;
+  const liveTemp =
+    isFresh && typeof observation?.values.temperature === "number"
+      ? observation.values.temperature
+      : null;
+  const liveHumidity =
+    isFresh && typeof observation?.values.humidity === "number"
+      ? observation.values.humidity
+      : null;
+
+  const gasTileClass =
+    gasInfo?.gas_condition === "critical"
+      ? "text-negative"
+      : gasInfo?.gas_condition === "warning"
+        ? "text-warning"
+        : "text-ink";
+
+  const populatedRows = (statsData?.series ?? []).filter((row) => row.sample_count > 0);
+  const chartLabels = (statsData?.series ?? []).map((row) => row.label);
+
+  const chartView = (() => {
+    const seriesRows = statsData?.series ?? [];
+    if (seriesRows.length === 0) return null;
+
+    if (metric === "gas_ppm") {
+      const values = seriesRows.map((row) => row.avg_gas_ppm);
+      const hasData = values.some((v) => v !== null);
+      return {
+        hasData,
+        emptyMessage: !gasInfo?.ppm_calibrated
+          ? "Gas baseline calibration is required before estimated PPM history can be plotted."
+          : "No calibrated gas PPM readings recorded in this period.",
+        title: "Estimated gas concentration",
+        unit: "ppm",
+        precision: 1,
+        showLegend: false,
+        yAxes: undefined,
+        datasets: [
+          {
+            label: "Estimated LPG (ppm)",
+            data: values,
+            token: "accent" as ChartTokenName,
+            fill: true,
+            spanGaps: true,
+          },
+        ],
+      };
+    }
+
+    if (metric === "fuel_kg") {
+      const values = seriesRows.map((row) => row.avg_lpg_weight_kg);
+      const hasData = values.some((v) => v !== null);
+      return {
+        hasData,
+        emptyMessage: "No verified fuel weight readings recorded in this period.",
+        title: "Reported LPG fuel level",
+        unit: "kg",
+        precision: 2,
+        showLegend: false,
+        yAxes: undefined,
+        datasets: [
+          {
+            label: "Reported fuel (kg)",
+            data: values,
+            token: "positive" as ChartTokenName,
+            fill: true,
+            spanGaps: true,
+          },
+        ],
+      };
+    }
+
+    const tempValues = seriesRows.map((row) => row.avg_temperature);
+    const humValues = seriesRows.map((row) => row.avg_humidity);
+    const hasData =
+      tempValues.some((v) => v !== null) || humValues.some((v) => v !== null);
+    return {
+      hasData,
+      emptyMessage: "No verified temperature or humidity readings recorded in this period.",
+      title: "Temperature & humidity",
+      unit: "°C",
+      precision: 1,
+      showLegend: true,
+      yAxes: [
+        {
+          id: "yTemp",
+          position: "left" as const,
+          unit: "°C",
+          title: "Temp (°C)",
+          precision: 1,
+          beginAtZero: false,
+        },
+        {
+          id: "yHum",
+          position: "right" as const,
+          unit: "%",
+          title: "Humidity (%)",
+          precision: 1,
+          beginAtZero: true,
+          suggestedMax: 100,
+        },
+      ],
+      datasets: [
+        {
+          label: "Temperature (°C)",
+          data: tempValues,
+          token: "warning" as ChartTokenName,
+          yAxisID: "yTemp",
+          spanGaps: true,
+        },
+        {
+          label: "Humidity (%)",
+          data: humValues,
+          token: "positive" as ChartTokenName,
+          yAxisID: "yHum",
+          spanGaps: true,
+        },
+      ],
+    };
+  })();
+
+  return (
+    <dialog
+      ref={dialogRef}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) {
+          onClose();
+        }
+      }}
+      onClose={onClose}
+      aria-labelledby={`lpg-detail-title-${device.source_id}`}
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+    >
+      {/* Modal Header */}
+      <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
+            <Flame className="size-6 text-warning" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <EditableDeviceTitle
+              titleId={`lpg-detail-title-${device.source_id}`}
+              sourceId={device.source_id}
+              label={device.label}
+              toastPrefix="lpg-rename"
+              successSubject="LPG node"
+              badge={
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-lg border px-2.5 py-0.5 text-xs font-medium ${statusMeta.className}`}
+                >
+                  {statusMeta.label}
+                </span>
+              }
+              onSave={(cleaned) => saveLpgNodeLabel(branchId, device.source_id, cleaned)}
+              onSaved={(savedLabel) => onDeviceRenamed?.(device.source_id, savedLabel)}
+            />
+            <dl className="mt-1.5 grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-muted sm:grid-cols-2">
+              <div className="min-w-0">
+                <dt className="sr-only">Device type</dt>
+                <dd className="truncate">lpg edge node</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="sr-only">Hardware ID</dt>
+                <dd className="truncate font-semibold tabular-nums text-ink">
+                  ID: {device.source_id}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label="Close modal"
+        >
+          <X className="size-5" aria-hidden="true" />
+        </Button>
+      </div>
+
+      {activeIncidentsCount > 0 && (
+        <div
+          role="alert"
+          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
+            <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
+            <span>
+              Device has {activeIncidentsCount} active{" "}
+              {activeIncidentsCount === 1 ? "incident" : "incidents"}.
+            </span>
+          </div>
+          <LinkButton
+            href={`/branches/${branchId}/incidents`}
+            variant="primary"
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
+          >
+            <span>View Incidents</span>
+            <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+          </LinkButton>
+        </div>
+      )}
+
+      {/* Modal Body */}
+      <div className="mt-4 min-h-0 flex-1 space-y-5 overflow-y-auto">
+        {/* Live Readings Summary KPI Tiles */}
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg border border-line bg-raised/40 p-4">
+            <dt className="text-xs text-muted">Estimated gas</dt>
+            <dd className={`mt-1.5 text-2xl font-semibold leading-tight tabular-nums ${gasTileClass}`}>
+              {!gasInfo?.ppm_calibrated
+                ? "Baseline needed"
+                : liveGasPpm !== null
+                  ? `${formatLpgMetric(liveGasPpm, liveGasPpm < 100 ? 1 : 0)} ppm`
+                  : "—"}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-line bg-raised/40 p-4">
+            <dt className="text-xs text-muted">Reported fuel level</dt>
+            <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
+              {isMaintenance
+                ? isTankSwapSession
+                  ? "Paused (Tank swap)"
+                  : "Paused"
+                : liveFuelKg !== null
+                  ? `${formatLpgMetric(liveFuelKg, 2)} kg${
+                      liveFuelPct !== null ? ` (${formatLpgMetric(liveFuelPct, 1)}%)` : ""
+                    }`
+                  : "—"}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-line bg-raised/40 p-4">
+            <dt className="text-xs text-muted">Temperature</dt>
+            <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
+              {liveTemp !== null ? `${formatLpgMetric(liveTemp, 1)} °C` : "—"}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-line bg-raised/40 p-4">
+            <dt className="text-xs text-muted">Humidity</dt>
+            <dd className="mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink">
+              {liveHumidity !== null ? `${formatLpgMetric(liveHumidity, 1)}%` : "—"}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Statistics & Telemetry Charts */}
+        <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <TimeframeSelect
+                ariaLabel="Reading series"
+                value={metric}
+                options={LPG_METRIC_OPTIONS}
+                onChange={setMetric}
+              />
+              <TimeframeSelect
+                ariaLabel="Chart timeframe"
+                value={period}
+                options={LPG_PERIOD_OPTIONS}
+                onChange={(nextPeriod) => {
+                  setStatsState("loading");
+                  setPeriod(nextPeriod);
+                }}
+              />
+            </div>
+
+            {statsState === "ready" && statsData && (
+              <dl className="grid grid-cols-2 gap-4 text-xs sm:flex sm:items-center">
+                <div className="min-w-0">
+                  <dt className="text-muted">Samples</dt>
+                  <dd className="font-semibold tabular-nums text-ink">
+                    {statsData.summary.sample_count}
+                  </dd>
+                </div>
+                {metric === "gas_ppm" && (
+                  <div className="min-w-0">
+                    <dt className="text-muted">Peak gas</dt>
+                    <dd className="font-semibold tabular-nums text-ink">
+                      {statsData.summary.peak_gas_ppm !== null
+                        ? `${formatLpgMetric(statsData.summary.peak_gas_ppm, 1)} ppm`
+                        : "—"}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+          </div>
+
+          <div aria-live="polite" className="space-y-4">
+            {statsState === "loading" && (
+              <p className="text-sm text-muted">Loading telemetry readings</p>
+            )}
+
+            {statsState === "unavailable" && (
+              <p className="rounded-lg border border-warning bg-raised p-4 text-sm text-warning">
+                Recorded telemetry statistics unavailable
+              </p>
+            )}
+
+            {statsState === "ready" && statsData && (
+              <>
+                {!chartView || !chartView.hasData ? (
+                  <p className="rounded-lg border border-rule bg-raised p-4 text-sm text-muted">
+                    {chartView?.emptyMessage ?? "No recorded readings in this period"}
+                  </p>
+                ) : (
+                  <MachineStatisticsChart
+                    title={chartView.title}
+                    unit={chartView.unit}
+                    type="line"
+                    showLegend={chartView.showLegend}
+                    precision={chartView.precision}
+                    labels={chartLabels}
+                    datasets={chartView.datasets}
+                    yAxes={chartView.yAxes}
+                  />
+                )}
+
+                {populatedRows.length > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-rule">
+                    <table className="w-full min-w-96 text-sm">
+                      <thead className="border-b border-rule bg-raised/40 text-xs font-medium text-muted">
+                        <tr>
+                          <th className="px-4 py-3 text-left font-medium">
+                            Time (Malaysia)
+                          </th>
+                          <th className="px-4 py-3 text-right font-medium">
+                            Avg Gas (ppm)
+                          </th>
+                          <th className="px-4 py-3 text-right font-medium">
+                            Avg Fuel (kg)
+                          </th>
+                          <th className="px-4 py-3 text-right font-medium">
+                            Avg Temp (°C)
+                          </th>
+                          <th className="px-4 py-3 text-right font-medium">
+                            Avg Humidity (%)
+                          </th>
+                          <th className="px-4 py-3 text-right font-medium">
+                            Samples
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-rule">
+                        {[...populatedRows].reverse().slice(0, 30).map((row) => (
+                          <tr key={row.bucket} className="bg-surface">
+                            <td className="px-4 py-3 tabular-nums text-ink">
+                              {row.label}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
+                              {formatLpgMetric(row.avg_gas_ppm, 1)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
+                              {formatLpgMetric(row.avg_lpg_weight_kg, 2)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
+                              {formatLpgMetric(row.avg_temperature, 1)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
+                              {formatLpgMetric(row.avg_humidity, 1)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink">
+                              {row.sample_count}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Dedicated Maintenance / Log Service Section */}
+        <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-base font-semibold leading-snug text-ink">
+              Maintenance / Log Service
+            </h3>
+            {onOpenServiceModal && (
+              <Button
+                variant={isMaintenance ? "primary" : "secondary"}
+                size="sm"
+                fullWidthOnMobile
+                onClick={() =>
+                  onOpenServiceModal(
+                    device,
+                    maintSession?.session_kind === "tank_swap" ? "swap_tank" : undefined,
+                  )
+                }
+              >
+                <Wrench className="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {isMaintenance
+                    ? "Complete maintenance & log"
+                    : "Maintenance / Log service"}
+                </span>
+              </Button>
+            )}
+          </div>
+
+          {isMaintenance && (
+            <div
+              role="status"
+              className="rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm"
+            >
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted">Maintenance state</dt>
+                  <dd className="mt-1 font-semibold text-warning">
+                    {isTankSwapSession ? "Paused (Tank swap)" : "Paused (Maintenance)"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted">Started by</dt>
+                  <dd className="mt-1 truncate font-semibold text-ink">
+                    {maintSession?.started_by || "Local staff"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted">Service note</dt>
+                  <dd className="mt-1 truncate text-ink">
+                    {maintSession?.service_note || "Telemetry alerts paused"}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {onOpenServiceModal && (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <Button
+                variant="subtle"
+                size="sm"
+                fullWidthOnMobile
+                onClick={() => onOpenServiceModal(device, "swap_tank")}
+              >
+                <Wrench className="size-4 shrink-0 text-warning" aria-hidden="true" />
+                <span>Tank swap</span>
+              </Button>
+              <Button
+                variant="subtle"
+                size="sm"
+                fullWidthOnMobile
+                onClick={() => onOpenServiceModal(device, "gas_calibration")}
+              >
+                <Flame className="size-4 shrink-0 text-accent" aria-hidden="true" />
+                <span>Gas calibration</span>
+              </Button>
+              <Button
+                variant="subtle"
+                size="sm"
+                fullWidthOnMobile
+                onClick={() => onOpenServiceModal(device, "set_tare_weight")}
+              >
+                <Scale className="size-4 shrink-0 text-positive" aria-hidden="true" />
+                <span>Set tare weight</span>
+              </Button>
+            </div>
+          )}
+        </section>
+      </div>
     </dialog>
   );
 }

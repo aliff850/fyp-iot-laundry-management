@@ -393,12 +393,12 @@ def _create_device_maintenance_log(
                             })
                     if not stability_rows:
                         stability_rows = conn.execute(
-                            """select gateway_receipt_at, source_recorded_at, payload, quality
+                            """select effective_at, gateway_receipt_at, source_recorded_at, payload, quality
                                from public.telemetry_observations
-                               where device_id = %s and branch_id = %s and organization_id = %s
-                               order by gateway_receipt_at desc, id desc
+                               where organization_id = %s and branch_id = %s and device_id = %s
+                               order by effective_at desc, id desc
                                limit 10""",
-                            (device["id"], branch_id, member["organization_id"]),
+                            (member["organization_id"], branch_id, device["id"]),
                         ).fetchall()
                     stability = _evaluate_swap_stability_from_observations(
                         stability_rows,

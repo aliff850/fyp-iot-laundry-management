@@ -128,6 +128,7 @@ def _aggregate_incident_metrics(
     resolved_count = 0
     warning_count = 0
     critical_count = 0
+    unresolved_critical_count = 0
     machine_count = 0
     lpg_count = 0
     ack_durations_min: list[float] = []
@@ -163,6 +164,8 @@ def _aggregate_incident_metrics(
         if severity == "critical":
             critical_count += 1
             bucket_stats[bucket_key]["critical"] += 1
+            if workflow_state in ("open", "acknowledged"):
+                unresolved_critical_count += 1
         elif severity == "warning":
             warning_count += 1
             bucket_stats[bucket_key]["warning"] += 1
@@ -192,6 +195,7 @@ def _aggregate_incident_metrics(
         "resolved_count": resolved_count,
         "warning_count": warning_count,
         "critical_count": critical_count,
+        "unresolved_critical_count": unresolved_critical_count,
         "machine_count": machine_count,
         "lpg_count": lpg_count,
         "avg_acknowledge_minutes": round(sum(ack_durations_min) / len(ack_durations_min), 1)
@@ -400,6 +404,83 @@ def _build_branch_breakdown(
     return rows
 
 
+def _build_branch_reliability_breakdown(
+    incident_rows: list[dict[str, Any]],
+    *,
+    branches: list[dict[str, Any]] | None,
+    machines: list[dict[str, Any]],
+    lpg_nodes: list[dict[str, Any]],
+    buckets: list[dict[str, str]],
+    granularity: Literal["hour", "day"],
+    zone: ZoneInfo,
+) -> list[dict[str, Any]]:
+    bucket_keys = {entry["bucket"] for entry in buckets}
+    rollup: dict[str, dict[str, Any]] = {}
+
+    def ensure_branch(bid: str, name: str | None = None) -> dict[str, Any]:
+        entry = rollup.setdefault(
+            bid,
+            {
+                "branch_id": bid,
+                "branch_name": name or bid,
+                "machine_incidents": 0,
+                "lpg_incidents": 0,
+                "total_incidents": 0,
+                "unresolved_incidents": 0,
+            },
+        )
+        if name and entry["branch_name"] == bid:
+            entry["branch_name"] = name
+        return entry
+
+    for branch in branches or []:
+        bid = str(branch.get("id") or "").strip()
+        if bid:
+            ensure_branch(bid, branch.get("name"))
+    for row in [*machines, *lpg_nodes]:
+        bid = str(row.get("branch_id") or "").strip()
+        if bid:
+            ensure_branch(bid, row.get("branch_name"))
+
+    seen_ids: set[str] = set()
+    for row in incident_rows:
+        if str(row.get("condition_key") or "").strip().lower() == "lpg_fuel":
+            continue
+        raw_id = row.get("id")
+        if raw_id is None:
+            continue
+        inc_id = str(raw_id).strip()
+        if not inc_id or inc_id in seen_ids:
+            continue
+        opened_dt = _as_utc_dt(row.get("opened_at"))
+        if opened_dt is None or _bucket_key_for_dt(opened_dt, granularity, zone) not in bucket_keys:
+            continue
+        seen_ids.add(inc_id)
+        bid = str(row.get("branch_id") or "").strip()
+        if not bid:
+            continue
+        target = ensure_branch(bid)
+        domain = str(row.get("domain") or "").strip().lower()
+        if domain == "machine":
+            target["machine_incidents"] += 1
+        elif domain == "lpg":
+            target["lpg_incidents"] += 1
+        target["total_incidents"] += 1
+        workflow_state = str(row.get("workflow_state") or "open").strip().lower()
+        if workflow_state in ("open", "acknowledged"):
+            target["unresolved_incidents"] += 1
+
+    rows = list(rollup.values())
+    rows.sort(
+        key=lambda item: (
+            -item["total_incidents"],
+            -item["unresolved_incidents"],
+            str(item["branch_name"]).lower(),
+        )
+    )
+    return rows
+
+
 def _cycle_alloc_key(row: dict[str, Any]) -> tuple[str, str]:
     return (str(row.get("gateway_id") or ""), str(row.get("cycle_id") or ""))
 
@@ -496,6 +577,7 @@ def aggregate_branch_overview_analytics(
             "completed_cycles": 0,
             "running_seconds": 0,
             "estimated_revenue_myr": Decimal("0.00"),
+            "breakdown_count": 0,
             "cycles_by_program": {},
         }
         if m.get("branch_id") is not None:
@@ -597,6 +679,21 @@ def aggregate_branch_overview_analytics(
         node_key = (t_branch, source_id)
         if node_key not in lpg_by_key:
             continue
+        if "sum_ppm" in row and "sample_count" in row:
+            cnt = int(row.get("sample_count") or 0)
+            sum_ppm = _finite_non_negative(row.get("sum_ppm"))
+            if cnt <= 0 or sum_ppm is None:
+                continue
+            calibrated_node_keys_seen.add(node_key)
+            bucket_key = _bucket_key_for_dt(row.get("effective_at"), granularity, zone)
+            if bucket_key not in bucket_keys:
+                continue
+            node_acc = bucket_node_sums[bucket_key].setdefault(node_key, [0.0, 0])
+            node_acc[0] += sum_ppm
+            node_acc[1] += cnt
+            node_totals[node_key][0] += sum_ppm
+            node_totals[node_key][1] += cnt
+            continue
         payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
         quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
         if quality.get("ppm_calibrated") is not True:
@@ -686,6 +783,25 @@ def aggregate_branch_overview_analytics(
         else None
     )
 
+    seen_machine_incident_ids: set[str] = set()
+    for row in incident_rows or []:
+        if str(row.get("condition_key") or "").strip().lower() == "lpg_fuel":
+            continue
+        if str(row.get("domain") or "").strip().lower() != "machine":
+            continue
+        raw_id = row.get("id")
+        inc_id = str(raw_id).strip() if raw_id is not None else ""
+        if not inc_id or inc_id in seen_machine_incident_ids:
+            continue
+        opened_dt = _as_utc_dt(row.get("opened_at"))
+        if opened_dt is None or _bucket_key_for_dt(opened_dt, granularity, zone) not in bucket_keys:
+            continue
+        seen_machine_incident_ids.add(inc_id)
+        i_branch = str(row.get("branch_id") or branch_id)
+        i_source = row.get("source_id")
+        if isinstance(i_source, str) and (i_branch, i_source) in machine_stats:
+            machine_stats[(i_branch, i_source)]["breakdown_count"] += 1
+
     programs_catalog = _resolve_program_labels(machines, observed_program_ids)
     machine_list: list[dict[str, Any]] = []
     for item in machine_stats.values():
@@ -697,6 +813,7 @@ def aggregate_branch_overview_analytics(
             "running_seconds": item["running_seconds"],
             "running_minutes": round(item["running_seconds"] / 60.0, 1),
             "estimated_revenue_myr": str(item["estimated_revenue_myr"].quantize(Decimal("0.01"))),
+            "breakdown_count": item["breakdown_count"],
             "cycles_by_program": dict(item["cycles_by_program"]),
         }
         if "branch_id" in item:
@@ -753,6 +870,15 @@ def aggregate_branch_overview_analytics(
         granularity=granularity,
         zone=zone,
     )
+    branch_reliability = _build_branch_reliability_breakdown(
+        incident_rows or [],
+        branches=branches,
+        machines=machines,
+        lpg_nodes=lpg_nodes,
+        buckets=buckets,
+        granularity=granularity,
+        zone=zone,
+    )
     complaints_metrics = _aggregate_customer_complaints(
         customer_report_rows or [],
         buckets=buckets,
@@ -781,6 +907,7 @@ def aggregate_branch_overview_analytics(
         "programs": programs_catalog,
         "machines": machine_list,
         "branch_breakdown": branch_breakdown,
+        "branch_reliability": branch_reliability,
         "program_breakdown": program_breakdown,
         "cycle_outcomes": cycle_outcomes,
         "hourly_demand": hourly_demand,
@@ -925,48 +1052,52 @@ def _fetch_analytics_for_branches(
 
     lpg_device_ids = [row["id"] for row in lpg_nodes]
     if lpg_device_ids:
+        trunc_unit = "hour" if period == "day" else "day"
+        ppm_filter = """
+            and o.quality->>'ppm_calibrated' = 'true'
+            and o.payload ? 'estimated_ppm'
+            and (o.payload->>'estimated_ppm') ~ '^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+        """
         if period == "all":
             telemetry_rows = conn.execute(
-                """select o.source_id, o.branch_id,
-                          case
-                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                                   and o.source_recorded_at is not null
-                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-                              then least(o.source_recorded_at, o.gateway_receipt_at)
-                              else o.gateway_receipt_at
-                          end as effective_at,
-                          o.payload,
-                          o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = any(%s)
-                     and o.organization_id = %s
-                     and o.device_id = any(%s)
-                     and o.quality->>'ppm_calibrated' = 'true'
-                     and o.payload ? 'estimated_ppm'
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_ids, org_id, lpg_device_ids),
+                f"""with pts as materialized (
+                        select o.source_id, o.branch_id,
+                               (date_trunc(%s, o.effective_at at time zone 'Asia/Kuala_Lumpur') at time zone 'Asia/Kuala_Lumpur') as effective_at,
+                               (o.payload->>'estimated_ppm')::double precision as ppm
+                        from public.telemetry_observations o
+                        where o.organization_id = %s
+                          and o.branch_id = any(%s)
+                          and o.device_id = any(%s)
+                          {ppm_filter}
+                    )
+                    select source_id, branch_id, effective_at,
+                           count(*)::int as sample_count,
+                           sum(ppm) as sum_ppm
+                    from pts
+                    group by 1, 2, 3
+                    order by 3, 1""",
+                (trunc_unit, org_id, branch_ids, lpg_device_ids),
             ).fetchall()
         else:
             telemetry_rows = conn.execute(
-                """select o.source_id, o.branch_id,
-                          case
-                              when coalesce(o.quality->>'source_time_quality', '') in ('device_reported', 'assumed_utc')
-                                   and o.source_recorded_at is not null
-                                   and o.source_recorded_at <= o.gateway_receipt_at + interval '60 seconds'
-                              then least(o.source_recorded_at, o.gateway_receipt_at)
-                              else o.gateway_receipt_at
-                          end as effective_at,
-                          o.payload,
-                          o.quality
-                   from public.telemetry_observations o
-                   where o.branch_id = any(%s)
-                     and o.organization_id = %s
-                     and o.device_id = any(%s)
-                     and o.gateway_receipt_at >= %s
-                     and o.quality->>'ppm_calibrated' = 'true'
-                     and o.payload ? 'estimated_ppm'
-                   order by o.gateway_receipt_at, o.id""",
-                (branch_ids, org_id, lpg_device_ids, start_utc - timedelta(minutes=2)),
+                f"""with pts as materialized (
+                        select o.source_id, o.branch_id,
+                               (date_trunc(%s, o.effective_at at time zone 'Asia/Kuala_Lumpur') at time zone 'Asia/Kuala_Lumpur') as effective_at,
+                               (o.payload->>'estimated_ppm')::double precision as ppm
+                        from public.telemetry_observations o
+                        where o.organization_id = %s
+                          and o.branch_id = any(%s)
+                          and o.device_id = any(%s)
+                          and o.effective_at >= %s
+                          {ppm_filter}
+                    )
+                    select source_id, branch_id, effective_at,
+                           count(*)::int as sample_count,
+                           sum(ppm) as sum_ppm
+                    from pts
+                    group by 1, 2, 3
+                    order by 3, 1""",
+                (trunc_unit, org_id, branch_ids, lpg_device_ids, start_utc),
             ).fetchall()
     else:
         telemetry_rows = []

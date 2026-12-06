@@ -7,6 +7,8 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <Wire.h>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include "device_config.h"
 
@@ -51,18 +53,22 @@ Preferences scalePrefs;
 uint8_t scaleMissCount = 0;
 bool scaleReadingValid = true;
 
-// --- Scale & Operation Constants ---
+// --- Scale & Operation Constants (first-boot fallbacks before dashboard config) ---
 const float CALIBRATION_FACTOR = 20632.40;
 const float TARE_CYLINDER_KG =
     15.2; // 15.2 kg steel tare for commercial LPG cylinder
 const float NOMINAL_GAS_CAP_KG = 14.0; // 14.0 kg LPG payload
 
 // Mode selector:
-// - Set to true when evaluating on a desk with small test masses (e.g. 0.5kg -
-// 5kg)
-// - Set to false when mounted on a physical 15.2kg commercial LPG cylinder
+// - When true, sets unconfigured first-boot fallback to 0.0 kg tare / 5.0 kg capacity
+// - When false, sets unconfigured first-boot fallback to 15.2 kg tare / 14.0 kg capacity
+// Runtime values saved on the web dashboard override these via MQTT and persist in NVS.
 #define BENCH_TEST_MODE true
-const float BENCH_MAX_KG = 5.0f; // 0-5kg bench mass mapped to 0-100%
+const float BENCH_MAX_KG = 5.0f; // 0-5kg unconfigured bench default capacity
+
+float activeTareKg = BENCH_TEST_MODE ? 0.0f : TARE_CYLINDER_KG;
+float activeCapacityKg = BENCH_TEST_MODE ? BENCH_MAX_KG : NOMINAL_GAS_CAP_KG;
+volatile bool forceDisplayRefresh = false;
 
 // Non-blocking timer intervals (ms)
 // Non-blocking timer intervals (ms)
@@ -104,11 +110,9 @@ void renderScreen(float grossKg, float gasKg, float percentage) {
   bool wifiOk = (WiFi.status() == WL_CONNECTED);
   bool mqttOk = mqttClient.connected();
 
-#if BENCH_TEST_MODE
-  display.print("TEST");
-#else
-  display.print("LPG");
-#endif
+  const bool usingBenchDefault =
+      BENCH_TEST_MODE && activeTareKg <= 0.0f && fabsf(activeCapacityKg - BENCH_MAX_KG) < 0.01f;
+  display.print(usingBenchDefault ? "TEST" : "LPG");
   if (nodeMode == "maintenance") {
     display.print(" [MNT]");
   } else if (nodeMode == "low") {
@@ -143,7 +147,7 @@ void renderScreen(float grossKg, float gasKg, float percentage) {
   // Percentage Readout
   display.setCursor(0, 40);
   display.setTextSize(2);
-  display.print((int)percentage);
+  display.print((int)lroundf(percentage));
   display.print("%");
 
   // Visual Progress Bar
@@ -222,6 +226,37 @@ void startWifiAttempt(unsigned long currentMillis) {
   wifiNeedsReset = false;
 }
 
+bool extractJsonFloat(const String &body, const char *key, float &outValue) {
+  String needle = String("\"") + key + "\"";
+  int keyIdx = body.indexOf(needle);
+  if (keyIdx < 0) {
+    return false;
+  }
+  int idx = keyIdx + needle.length();
+  const int len = body.length();
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) {
+    idx++;
+  }
+  if (idx >= len || body[idx] != ':') {
+    return false;
+  }
+  idx++;
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) {
+    idx++;
+  }
+  if (idx >= len) {
+    return false;
+  }
+  const char *startPtr = body.c_str() + idx;
+  char *endPtr = nullptr;
+  float parsed = strtof(startPtr, &endPtr);
+  if (endPtr == startPtr || !isfinite(parsed)) {
+    return false;
+  }
+  outValue = parsed;
+  return true;
+}
+
 void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   if (String(topic) != mqttModeTopic || length == 0) {
     return;
@@ -231,13 +266,49 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   for (unsigned int i = 0; i < length; i++) {
     body += static_cast<char>(payload[i]);
   }
+  String nextMode = nodeMode;
   if (body.indexOf("\"maintenance\"") >= 0) {
-    nodeMode = "maintenance";
+    nextMode = "maintenance";
   } else if (body.indexOf("\"low\"") >= 0) {
-    nodeMode = "low";
+    nextMode = "low";
   } else if (body.indexOf("\"online\"") >= 0) {
-    nodeMode = "online";
+    nextMode = "online";
   }
+  if (nextMode != nodeMode) {
+    nodeMode = nextMode;
+    forceDisplayRefresh = true;
+  }
+
+  float incomingTare = 0.0f;
+  if (extractJsonFloat(body, "tare_kg", incomingTare) &&
+      incomingTare >= 0.0f && incomingTare <= 200.0f) {
+    float roundedTare = roundf(incomingTare * 1000.0f) / 1000.0f;
+    if (!scalePrefs.getBool("has_tare", false) || fabsf(roundedTare - activeTareKg) > 0.0005f) {
+      activeTareKg = roundedTare;
+      scalePrefs.putFloat("tare_kg", activeTareKg);
+      scalePrefs.putBool("has_tare", true);
+      forceDisplayRefresh = true;
+      Serial.print("Synced cylinder tare from gateway: ");
+      Serial.print(activeTareKg, 3);
+      Serial.println(" kg");
+    }
+  }
+
+  float incomingCap = 0.0f;
+  if (extractJsonFloat(body, "rated_capacity_kg", incomingCap) &&
+      incomingCap >= 0.1f && incomingCap <= 500.0f) {
+    float roundedCap = roundf(incomingCap * 1000.0f) / 1000.0f;
+    if (!scalePrefs.getBool("has_cap", false) || fabsf(roundedCap - activeCapacityKg) > 0.0005f) {
+      activeCapacityKg = roundedCap;
+      scalePrefs.putFloat("cap_kg", activeCapacityKg);
+      scalePrefs.putBool("has_cap", true);
+      forceDisplayRefresh = true;
+      Serial.print("Synced rated LPG capacity from gateway: ");
+      Serial.print(activeCapacityKg, 3);
+      Serial.println(" kg");
+    }
+  }
+
   if (body.indexOf("\"tare\":true") >= 0 && scale.is_ready()) {
     scale.tare(20);
     long newOffset = scale.get_offset();
@@ -245,6 +316,7 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length) {
     scalePrefs.putBool("has_offset", true);
     scaleMissCount = 0;
     scaleReadingValid = true;
+    forceDisplayRefresh = true;
     Serial.print("Remote tare complete. Saved NVS offset: ");
     Serial.println(newOffset);
   }
@@ -334,6 +406,24 @@ void setup() {
 
   scale.set_scale(CALIBRATION_FACTOR);
   scalePrefs.begin("spinsense", false);
+  if (scalePrefs.getBool("has_tare", false)) {
+    float savedTare = scalePrefs.getFloat("tare_kg", activeTareKg);
+    if (isfinite(savedTare) && savedTare >= 0.0f && savedTare <= 200.0f) {
+      activeTareKg = savedTare;
+      Serial.print("Restored saved cylinder tare from NVS: ");
+      Serial.print(activeTareKg, 3);
+      Serial.println(" kg");
+    }
+  }
+  if (scalePrefs.getBool("has_cap", false)) {
+    float savedCap = scalePrefs.getFloat("cap_kg", activeCapacityKg);
+    if (isfinite(savedCap) && savedCap >= 0.1f && savedCap <= 500.0f) {
+      activeCapacityKg = savedCap;
+      Serial.print("Restored saved rated capacity from NVS: ");
+      Serial.print(activeCapacityKg, 3);
+      Serial.println(" kg");
+    }
+  }
   bool hasSavedOffset = scalePrefs.getBool("has_offset", false);
   if (hasSavedOffset) {
     long savedOffset = scalePrefs.getLong("scale_offset", 0L);
@@ -409,7 +499,8 @@ void loop() {
   static float gasKg = 0.0f;
   static float percentage = 0.0f;
 
-  if (currentMillis - lastDisplayTime >= DISPLAY_INTERVAL_MS) {
+  if (forceDisplayRefresh || (currentMillis - lastDisplayTime >= DISPLAY_INTERVAL_MS)) {
+    forceDisplayRefresh = false;
     lastDisplayTime = currentMillis;
 
     if (scale.wait_ready_timeout(100)) {
@@ -428,31 +519,18 @@ void loop() {
       }
     }
 
-#if BENCH_TEST_MODE
-    // On bench, gross test weight (e.g. 0.79kg, 1.01kg) simulates remaining gas
-    // payload
-    if (grossKg <= 0.05f) {
+    if (!scaleReadingValid || !isfinite(grossKg)) {
+      gasKg = 0.0f;
+      percentage = 0.0f;
+    } else if (grossKg <= 0.0f || grossKg < activeTareKg) {
       gasKg = 0.0f;
       percentage = 0.0f;
     } else {
-      gasKg = grossKg;
-      percentage = (gasKg / BENCH_MAX_KG) * 100.0f;
-      percentage = constrain(percentage, 0.0f, 100.0f);
+      float rawGas = grossKg - activeTareKg;
+      gasKg = roundf(rawGas * 100.0f) / 100.0f;
+      float rawPct = (activeCapacityKg > 0.0f) ? ((gasKg / activeCapacityKg) * 100.0f) : 0.0f;
+      percentage = constrain(roundf(rawPct * 10.0f) / 10.0f, 0.0f, 100.0f);
     }
-#else
-    // Production commercial LPG cylinder logic
-    if (grossKg <= 2.0f) {
-      gasKg = 0.0f;
-      percentage = 0.0f;
-    } else if (grossKg < TARE_CYLINDER_KG) {
-      gasKg = 0.0f;
-      percentage = 0.0f;
-    } else {
-      gasKg = grossKg - TARE_CYLINDER_KG;
-      percentage = (gasKg / NOMINAL_GAS_CAP_KG) * 100.0f;
-      percentage = constrain(percentage, 0.0f, 100.0f);
-    }
-#endif
 
     // Update OLED display
     renderScreen(grossKg, gasKg, percentage);

@@ -1,8 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import type { LpgSafetySnapshot } from "@/lib/auth/business";
-import { refreshBranchLpgSafety } from "@/app/branches/[branchId]/lpg/actions";
+import type { LpgSafetySnapshot, SafetyNodeDevice } from "@/lib/auth/business";
+import {
+  refreshBranchLpgDeviceStatistics,
+  refreshBranchLpgSafety,
+} from "@/app/branches/[branchId]/lpg/actions";
+import {
+  ServiceAndIncidentModal,
+  type LpgMaintenanceOption,
+} from "@/components/workspace/common/ServiceAndIncidentModal";
+import { LpgDetailModal } from "@/components/workspace/machines/MachineDetailModal";
 import { LpgSafetyPanel } from "./LpgSafetyPanel";
 
 export interface LpgWorkspaceViewProps {
@@ -18,6 +26,16 @@ export function LpgWorkspaceView({
 }: LpgWorkspaceViewProps) {
   const [snapshot, setSnapshot] = useState<LpgSafetySnapshot>(initialSnapshot);
   const [serviceError, setServiceError] = useState<string | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [serviceRequest, setServiceRequest] = useState<{
+    sourceId: string;
+    initialOption?: LpgMaintenanceOption;
+  } | null>(null);
+
+  const selectedDevice: SafetyNodeDevice | null =
+    snapshot.devices.find((d) => d.source_id === selectedSourceId) ?? null;
+  const serviceDevice: SafetyNodeDevice | null =
+    snapshot.devices.find((d) => d.source_id === serviceRequest?.sourceId) ?? null;
 
   const refreshNow = useCallback(async () => {
     const result = await refreshBranchLpgSafety(branchId);
@@ -78,6 +96,16 @@ export function LpgWorkspaceView({
     };
   }, [branchId]);
 
+  const serviceIsMaintenance = Boolean(
+    serviceDevice &&
+      (serviceDevice.operating_mode === "maintenance" ||
+        serviceDevice.maintenance_mode ||
+        serviceDevice.status === "maintenance"),
+  );
+  const serviceOperatingMode = serviceDevice
+    ? serviceDevice.operating_mode ?? (serviceIsMaintenance ? "maintenance" : "offline")
+    : "OFFLINE";
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -89,10 +117,58 @@ export function LpgWorkspaceView({
       <LpgSafetyPanel
         devices={snapshot.devices}
         branchId={branchId}
-        defaultActorName={defaultActorName}
-        onRefresh={refreshNow}
+        onOpenDetails={(device) => setSelectedSourceId(device.source_id)}
         errorMessage={serviceError}
       />
+
+      <LpgDetailModal
+        key={selectedDevice?.source_id ?? "closed"}
+        device={selectedDevice}
+        branchId={branchId}
+        onFetchStatistics={async (sourceId, period) => {
+          const result = await refreshBranchLpgDeviceStatistics(branchId, sourceId, period);
+          if (!result.ok) throw new Error(result.message);
+          return result.value;
+        }}
+        onOpenServiceModal={(device, initialOption) => {
+          setServiceRequest({ sourceId: device.source_id, initialOption });
+        }}
+        onDeviceRenamed={(sourceId, nextLabel) => {
+          setSnapshot((prev) => ({
+            ...prev,
+            devices: prev.devices.map((item) =>
+              item.source_id === sourceId ? { ...item, label: nextLabel } : item,
+            ),
+          }));
+          void refreshNow();
+        }}
+        onClose={() => setSelectedSourceId(null)}
+      />
+
+      {serviceDevice && (
+        <ServiceAndIncidentModal
+          key={`${serviceDevice.source_id}:${serviceRequest?.initialOption ?? "default"}`}
+          open
+          branchId={branchId}
+          domain="lpg"
+          sourceId={serviceDevice.source_id}
+          assetLabel={serviceDevice.label}
+          assetStatus={serviceOperatingMode.toUpperCase()}
+          isMaintenanceMode={serviceIsMaintenance}
+          lpgDevice={serviceDevice}
+          initialLpgOption={serviceRequest?.initialOption}
+          defaultTechnicianName={defaultActorName ?? ""}
+          defaultErrorCode={
+            serviceDevice.gas_interpretation?.gas_condition === "critical"
+              ? "GAS_CRITICAL"
+              : serviceDevice.gas_interpretation?.gas_condition === "warning"
+                ? "GAS_WARNING"
+                : null
+          }
+          onClose={() => setServiceRequest(null)}
+          onCompleted={refreshNow}
+        />
+      )}
     </div>
   );
 }
