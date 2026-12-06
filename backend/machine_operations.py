@@ -302,8 +302,11 @@ def poll_machine_commands(gateway=Depends(_gateway)):
             where gateway_id=%s and status='queued' and expires_at<=now()""", (gateway["id"],))
         conn.execute("""update public.machine_commands set status='unknown'
             where gateway_id=%s and status='dispatched' and expires_at<=now()""", (gateway["id"],))
-        rows = conn.execute("""select c.id,c.action,c.arguments,c.expires_at,d.source_id
-            from public.machine_commands c join public.devices d on d.id=c.device_id
+        rows = conn.execute("""select c.id,c.action,c.arguments,c.expires_at,d.source_id,
+                dc.request_id as demo_request_id,dc.confirmed_at as demo_confirmed_at
+            from public.machine_commands c
+            join public.devices d on d.id=c.device_id
+            left join public.demo_checkouts dc on dc.command_id=c.id
             where c.gateway_id=%s and c.status in ('queued','dispatched')
             and c.expires_at>now() and d.status='active'
             order by c.issued_at limit 20""", (gateway["id"],)).fetchall()
@@ -311,9 +314,25 @@ def poll_machine_commands(gateway=Depends(_gateway)):
         if ids:
             conn.execute("""update public.machine_commands set status='dispatched',
                 dispatched_at=coalesce(dispatched_at,now()) where id=any(%s) and status='queued'""", (ids,))
-    return {"commands": [{"command_id": str(row["id"]), "source_id": row["source_id"],
-        "action": row["action"], "arguments": row["arguments"],
-        "expires_at": row["expires_at"].isoformat()} for row in rows]}
+    commands: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = {
+            "command_id": str(row["id"]),
+            "source_id": row["source_id"],
+            "action": row["action"],
+            "arguments": row["arguments"],
+            "expires_at": row["expires_at"].isoformat(),
+        }
+        if row.get("demo_request_id") is not None:
+            confirmed_at = row.get("demo_confirmed_at")
+            item["demo_checkout"] = {
+                "request_id": str(row["demo_request_id"]),
+                "confirmed_at": confirmed_at.astimezone(timezone.utc).isoformat()
+                if isinstance(confirmed_at, datetime)
+                else None,
+            }
+        commands.append(item)
+    return {"commands": commands}
 
 
 @router.post("/edge/machine-command-results")

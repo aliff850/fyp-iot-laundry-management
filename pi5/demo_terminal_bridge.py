@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import paho.mqtt.client as mqtt
 import pymysql
 from pymysql.cursors import DictCursor
+import requests
 
 try:
     import demo_checkout
@@ -22,6 +23,22 @@ except ImportError:
 log = logging.getLogger("spinsense.demo_terminal")
 SOURCE = "washer-sim-01"
 TERMINAL_TOPIC_SOURCE = "washer-sim-01"
+_HTTP_SESSION: requests.Session | None = None
+
+
+def _http_session() -> requests.Session:
+    global _HTTP_SESSION
+    if _HTTP_SESSION is None:
+        _HTTP_SESSION = requests.Session()
+    return _HTTP_SESSION
+
+
+def public_checkout_base_url() -> str:
+    return os.getenv("SPINSENSE_PUBLIC_CHECKOUT_BASE_URL", "").strip().rstrip("/")
+
+
+def cloud_base_url() -> str:
+    return os.getenv("SPINSENSE_CLOUD_BASE", "").strip().rstrip("/")
 
 
 def db():
@@ -39,7 +56,86 @@ def binding(conn):
 
 
 def request_token(secret, gateway_id, request_id):
-    return hmac.new(secret.encode(), f"{gateway_id}:{SOURCE}:{request_id}".encode(), hashlib.sha256).hexdigest()
+    digest = hmac.new(secret.encode(), f"{gateway_id}:{SOURCE}:{request_id}".encode(), hashlib.sha256).hexdigest()
+    return digest[:32] if public_checkout_base_url() else digest
+
+
+def checkout_url_for(token: str) -> str:
+    public_base = public_checkout_base_url()
+    if public_base:
+        return f"{public_base}/demo/checkout/{token}"
+    return f"http://10.42.0.1:5000/demo/checkout/{token}"
+
+
+def _program_name(conn, gateway_id: str, program_id: str) -> str:
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT state_payload FROM machine_presence WHERE gateway_id=%s AND source_id=%s",
+            (gateway_id, SOURCE),
+        )
+        pres = cursor.fetchone()
+    if pres and pres.get("state_payload"):
+        try:
+            parsed = json.loads(pres["state_payload"])
+            prog = (parsed.get("programs") or {}).get(program_id)
+            if isinstance(prog, dict) and str(prog.get("name") or "").strip():
+                return str(prog["name"]).strip()[:64]
+        except (ValueError, TypeError):
+            pass
+    return program_id.title()
+
+
+def _cloud_register_checkout(row: dict, token: str, program_name: str) -> None:
+    public_base = public_checkout_base_url()
+    if not public_base:
+        return
+    cloud_base = cloud_base_url()
+    creds = gateway_config.get_stored_gateway_credentials()
+    if not cloud_base or not creds or not creds[1]:
+        raise ValueError("Cloud checkout unavailable")
+    token_hash = demo_checkout.token_hash(token)
+    payload = {
+        "request_id": row["request_id"],
+        "source_id": SOURCE,
+        "token_hash": token_hash,
+        "program_id": row["program_id"],
+        "program_name": program_name,
+        "price_myr": str(row["price_myr"]),
+        "settings_hash": row["settings_hash"],
+        "expires_at": row["expires_at"].isoformat() + "Z",
+    }
+    try:
+        response = _http_session().post(
+            f"{cloud_base}/edge/demo-checkouts",
+            headers={"Authorization": f"Bearer {creds[1]}"},
+            json=payload,
+            timeout=(3, 5),
+        )
+        if response.status_code != 200:
+            raise ValueError("Cloud checkout unavailable")
+    except requests.exceptions.RequestException as err:
+        raise ValueError("Cloud checkout unavailable") from err
+
+
+def _cloud_cancel_checkout(request_id: str) -> str | None:
+    public_base = public_checkout_base_url()
+    if not public_base:
+        return None
+    cloud_base = cloud_base_url()
+    creds = gateway_config.get_stored_gateway_credentials()
+    if not cloud_base or not creds or not creds[1]:
+        return None
+    try:
+        response = _http_session().post(
+            f"{cloud_base}/edge/demo-checkouts/{request_id}/cancel",
+            headers={"Authorization": f"Bearer {creds[1]}"},
+            timeout=(2, 4),
+        )
+        if response.status_code == 200:
+            return response.json().get("status")
+    except (requests.exceptions.RequestException, ValueError):
+        log.warning("Could not cancel demo checkout in cloud (%s)", request_id)
+    return None
 
 
 def handle_selection(client, message, secret):
@@ -61,6 +157,11 @@ def handle_selection(client, message, secret):
             )
             action = request.get("action", "select")
             if action == "cancel":
+                cloud_status = _cloud_cancel_checkout(request_id)
+                if cloud_status == "confirmed":
+                    result = {"request_id": request_id, "status": "confirmed"}
+                    client.publish(response_topic, json.dumps(result, separators=(",", ":")), qos=1)
+                    return
                 state = demo_checkout.cancel_request(conn, current["gateway_id"], SOURCE, request_id)
                 result = {"request_id": request_id, "status": state}
                 client.publish(response_topic, json.dumps(result, separators=(",", ":")), qos=1)
@@ -74,27 +175,60 @@ def handle_selection(client, message, secret):
                 row = demo_checkout.read(conn, token)
                 if row["expires_at"] <= datetime.now(timezone.utc).replace(tzinfo=None):
                     raise ValueError("Checkout expired; select a program again")
+                if public_checkout_base_url():
+                    try:
+                        prog_name = _program_name(conn, current["gateway_id"], row["program_id"])
+                        _cloud_register_checkout(
+                            {
+                                "request_id": request_id,
+                                "program_id": row["program_id"],
+                                "price_myr": row["price_myr"],
+                                "settings_hash": row["settings_hash"],
+                                "expires_at": row["expires_at"],
+                            },
+                            token,
+                            prog_name,
+                        )
+                    except ValueError:
+                        demo_checkout.cancel_request(conn, current["gateway_id"], SOURCE, request_id)
+                        raise
                 result = {"request_id": request_id, "status": "ready",
                           "program_id": row["program_id"], "price_myr": str(row["price_myr"]),
-                          "checkout_url": f"http://10.42.0.1:5000/demo/checkout/{token}",
+                          "checkout_url": checkout_url_for(token),
                           "expires_at": row["expires_at"].isoformat() + "Z"}
             except ValueError as error:
                 conn.rollback()
                 result = {"request_id": request_id, "status": "rejected", "reason": str(error)}
                 if str(error) == "A checkout is already active for this machine":
                     with conn.cursor() as cursor:
-                        cursor.execute("""SELECT request_id,program_id,price_myr,expires_at
+                        cursor.execute("""SELECT request_id,program_id,price_myr,settings_hash,expires_at
                             FROM demo_checkouts WHERE gateway_id=%s AND source_id=%s
                             AND confirmed_at IS NULL AND expires_at>UTC_TIMESTAMP(6)
                             ORDER BY created_at DESC LIMIT 1""", (current["gateway_id"], SOURCE))
                         existing = cursor.fetchone()
                     if existing and existing["request_id"] and existing["program_id"] == program_id:
                         old_token = request_token(secret, current["gateway_id"], existing["request_id"])
-                        result = {"request_id": request_id, "checkout_request_id": existing["request_id"],
-                                  "status": "ready", "program_id": existing["program_id"],
-                                  "price_myr": str(existing["price_myr"]),
-                                  "checkout_url": f"http://10.42.0.1:5000/demo/checkout/{old_token}",
-                                  "expires_at": existing["expires_at"].isoformat() + "Z"}
+                        try:
+                            if public_checkout_base_url():
+                                prog_name = _program_name(conn, current["gateway_id"], existing["program_id"])
+                                _cloud_register_checkout(
+                                    {
+                                        "request_id": existing["request_id"],
+                                        "program_id": existing["program_id"],
+                                        "price_myr": existing["price_myr"],
+                                        "settings_hash": existing["settings_hash"],
+                                        "expires_at": existing["expires_at"],
+                                    },
+                                    old_token,
+                                    prog_name,
+                                )
+                            result = {"request_id": request_id, "checkout_request_id": existing["request_id"],
+                                      "status": "ready", "program_id": existing["program_id"],
+                                      "price_myr": str(existing["price_myr"]),
+                                      "checkout_url": checkout_url_for(old_token),
+                                      "expires_at": existing["expires_at"].isoformat() + "Z"}
+                        except ValueError as cloud_err:
+                            result = {"request_id": request_id, "status": "rejected", "reason": str(cloud_err)}
             client.publish(response_topic, json.dumps(result, separators=(",", ":")), qos=1)
         finally:
             conn.close()
@@ -149,7 +283,7 @@ def publish_status(client, current, secret):
                    "sample_at": presence["last_seen_at"].isoformat() + "Z" if presence and presence["last_seen_at"] else None}
         if row and row["request_id"] and not row["confirmed_at"] and row["expires_at"] > datetime.now(timezone.utc).replace(tzinfo=None):
             token = request_token(secret, current["gateway_id"], row["request_id"])
-            payload["checkout_url"] = f"http://10.42.0.1:5000/demo/checkout/{token}"
+            payload["checkout_url"] = checkout_url_for(token)
         encoded_status = json.dumps(payload, separators=(",", ":"))
         client.publish(f"local/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
         client.publish(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)

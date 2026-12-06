@@ -24,6 +24,7 @@ from incidents import router as incidents_router
 from maintenance_logs import router as maintenance_logs_router
 from maintenance_schedules import router as maintenance_schedules_router
 from geocoding import router as geocoding_router
+from demo_checkouts import router as demo_checkouts_router
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -76,14 +77,16 @@ app.include_router(incidents_router)
 app.include_router(maintenance_logs_router)
 app.include_router(maintenance_schedules_router)
 app.include_router(geocoding_router)
+app.include_router(demo_checkouts_router)
 
 @app.middleware("http")
 async def retire_unsecured_prototype(request, call_next):
     path = request.url.path
     allowed = (
-        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode"}
+        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode", "/edge/demo-checkouts"}
         or path.startswith("/push/")
         or path.startswith("/public/branches/")
+        or path.startswith("/public/demo-checkouts/")
         or path.startswith("/join-requests/")
         or path.startswith("/branches/")
         or path.startswith("/personnel/")

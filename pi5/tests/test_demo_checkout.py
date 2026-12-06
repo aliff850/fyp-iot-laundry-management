@@ -133,3 +133,96 @@ def test_checkout_creation_requires_staff_and_csrf(monkeypatch):
     assert client.get("/demo/new").status_code == 200
     assert client.post("/demo/new", data={"program_id": "quick"}).status_code == 403
     assert client.post("/demo/checkout/" + "A" * 43, data={}).status_code == 403
+
+
+def test_public_checkout_bridge_uses_32_hex_token_and_fails_closed_when_cloud_offline(monkeypatch):
+    request_id = str(uuid.uuid4())
+    branch_id = "branch-1"
+    monkeypatch.setenv("SPINSENSE_PUBLIC_CHECKOUT_BASE_URL", "https://spinsense.vercel.app/")
+    monkeypatch.setenv("SPINSENSE_CLOUD_BASE", "https://api.spinsense.test")
+
+    token = demo_terminal_bridge.request_token("test-secret", "gateway-1", request_id)
+    assert len(token) == 32
+    assert demo_terminal_bridge.checkout_url_for(token) == f"https://spinsense.vercel.app/demo/checkout/{token}"
+
+    class Cursor:
+        def __init__(self): self.sqls = []
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+        def execute(self, sql, params=None): self.sqls.append(sql)
+        def fetchone(self):
+            return {"state_payload": json.dumps({"programs": {"quick": {"name": "Quick"}}})}
+
+    class Connection:
+        def __init__(self): self.closed = False; self.rolled_back = False
+        def cursor(self): return Cursor()
+        def rollback(self): self.rolled_back = True
+        def close(self): self.closed = True
+
+    conn = Connection()
+    published = []
+    client = SimpleNamespace(publish=lambda topic, payload, qos: published.append((topic, json.loads(payload), qos)))
+    expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    monkeypatch.setattr(demo_terminal_bridge, "db", lambda: conn)
+    monkeypatch.setattr(demo_terminal_bridge, "binding", lambda _conn: {"gateway_id": "gateway-1", "branch_id": branch_id})
+    monkeypatch.setattr(demo_terminal_bridge.demo_checkout, "create", lambda *a, **k: (token, "chk-1"))
+    monkeypatch.setattr(
+        demo_terminal_bridge.demo_checkout,
+        "read",
+        lambda _c, _t: {
+            "program_id": "quick",
+            "price_myr": "4.00",
+            "settings_hash": "b" * 64,
+            "expires_at": expires,
+        },
+    )
+
+    registered = []
+    monkeypatch.setattr(
+        demo_terminal_bridge,
+        "_cloud_register_checkout",
+        lambda row, tok, prog: registered.append((row["request_id"], tok, prog)),
+    )
+    msg = SimpleNamespace(
+        topic="local/devices/washer-sim-01/select",
+        payload=json.dumps({"request_id": request_id, "program_id": "quick"}),
+    )
+    demo_terminal_bridge.handle_selection(client, msg, "test-secret")
+    assert registered == [(request_id, token, "Quick")]
+    assert published == [
+        (
+            "local/devices/washer-sim-01/checkout",
+            {
+                "request_id": request_id,
+                "status": "ready",
+                "program_id": "quick",
+                "price_myr": "4.00",
+                "checkout_url": f"https://spinsense.vercel.app/demo/checkout/{token}",
+                "expires_at": expires.isoformat() + "Z",
+            },
+            1,
+        )
+    ]
+
+    # Option A fail-closed: when cloud registration fails, local pending checkout is cancelled and rejected is published.
+    published.clear()
+    cancelled = []
+    monkeypatch.setattr(
+        demo_terminal_bridge,
+        "_cloud_register_checkout",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("Cloud checkout unavailable")),
+    )
+    monkeypatch.setattr(
+        demo_terminal_bridge.demo_checkout,
+        "cancel_request",
+        lambda _conn, _gw, _src, rid: cancelled.append(rid) or "cancelled",
+    )
+    demo_terminal_bridge.handle_selection(client, msg, "test-secret")
+    assert cancelled == [request_id]
+    assert published == [
+        (
+            "local/devices/washer-sim-01/checkout",
+            {"request_id": request_id, "status": "rejected", "reason": "Cloud checkout unavailable"},
+            1,
+        )
+    ]

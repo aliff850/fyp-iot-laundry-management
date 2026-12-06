@@ -156,18 +156,34 @@ class EdgeSyncWorker:
                         cursor.execute("""SELECT gateway_id,source_id,action,arguments_json
                             FROM machine_commands WHERE command_id=%s""", (command_id,))
                         existing = cursor.fetchone()
-                        if existing:
-                            if (existing["gateway_id"] != self.gateway_id or existing["source_id"] != source_id
-                                    or existing["action"] != action
-                                    or json.loads(existing["arguments_json"]) != arguments):
-                                logger.warning("Conflicting cloud command ID was rejected")
+                        if not existing:
+                            cursor.execute("""INSERT IGNORE INTO machine_commands
+                                (command_id,gateway_id,source_id,action,arguments_json,actor,issued_at,expires_at)
+                                VALUES (%s,%s,%s,%s,%s,'cloud operator',UTC_TIMESTAMP(6),%s)""",
+                                (command_id, self.gateway_id, source_id, action, json.dumps(arguments),
+                                 expires_at.astimezone(timezone.utc).replace(tzinfo=None)))
+                        elif (existing["gateway_id"] != self.gateway_id or existing["source_id"] != source_id
+                                or existing["action"] != action
+                                or json.loads(existing["arguments_json"]) != arguments):
+                            logger.warning("Conflicting cloud command ID was rejected")
                             self.get_db_connection().rollback()
                             continue
-                        cursor.execute("""INSERT IGNORE INTO machine_commands
-                            (command_id,gateway_id,source_id,action,arguments_json,actor,issued_at,expires_at)
-                            VALUES (%s,%s,%s,%s,%s,'cloud operator',UTC_TIMESTAMP(6),%s)""",
-                            (command_id, self.gateway_id, source_id, action, json.dumps(arguments),
-                             expires_at.astimezone(timezone.utc).replace(tzinfo=None)))
+                        dc = command.get("demo_checkout")
+                        if isinstance(dc, dict) and dc.get("request_id"):
+                            demo_req_id = str(uuid.UUID(str(dc["request_id"])))
+                            dc_confirmed_dt = self._utc_dt(dc.get("confirmed_at")) or datetime.now(timezone.utc)
+                            cursor.execute(
+                                """UPDATE demo_checkouts
+                                   SET confirmed_at = COALESCE(confirmed_at, %s),
+                                       command_id = COALESCE(command_id, %s)
+                                   WHERE gateway_id = %s AND request_id = %s""",
+                                (
+                                    dc_confirmed_dt.replace(tzinfo=None),
+                                    command_id,
+                                    self.gateway_id,
+                                    demo_req_id,
+                                ),
+                            )
                     self.get_db_connection().commit()
                 except (KeyError, TypeError, ValueError, pymysql.MySQLError):
                     self.get_db_connection().rollback()
