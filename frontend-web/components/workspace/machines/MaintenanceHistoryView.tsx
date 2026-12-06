@@ -214,8 +214,10 @@ export function MaintenanceHistoryView({
           </h3>
           <p className="mt-1 max-w-sm text-xs text-muted">
             {hasActiveFilters
-              ? "Clear or adjust the machine or search filters to view all repair history."
-              : "Service commits submitted from machine diagnostics appear here chronologically."}
+              ? "Clear or adjust the asset or search filters to view all repair history."
+              : userRole === "lpg_maintenance"
+                ? "Service commits submitted from LPG & Safety maintenance appear here chronologically."
+                : "Service commits submitted from machine diagnostics appear here chronologically."}
           </p>
           {hasActiveFilters ? (
             <Button variant="secondary" size="sm" className="mt-4"
@@ -225,12 +227,18 @@ export function MaintenanceHistoryView({
             </Button>
           ) : (
             <LinkButton
-              href={`/branches/${branchId}/machines`}
+              href={
+                userRole === "lpg_maintenance"
+                  ? `/branches/${branchId}/lpg`
+                  : `/branches/${branchId}/machines`
+              }
               variant="primary"
               size="sm"
               className="mt-4"
             >
-              Go to machines
+              {userRole === "lpg_maintenance"
+                ? "Go to LPG & Safety"
+                : "Go to machines"}
             </LinkButton>
           )}
         </div>

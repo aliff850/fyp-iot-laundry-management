@@ -29,8 +29,7 @@ import { Button, Input, Textarea } from "@/components/ui";
 export type ReportsOperatorRole =
   | "owner"
   | "branch_manager"
-  | "machine_maintenance"
-  | "lpg_maintenance";
+  | "machine_maintenance";
 
 interface CustomerReportTriageModalProps {
   report: CustomerReportItem;

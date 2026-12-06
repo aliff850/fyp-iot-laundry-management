@@ -21,11 +21,7 @@ export default async function BranchCustomerReportsPage({
   params,
 }: BranchCustomerReportsPageProps) {
   const { branchId } = await params;
-  const [membershipRes, branchRes, reportsRes] = await Promise.all([
-    getMembership(),
-    getBranch(branchId),
-    getBranchCustomerReports(branchId),
-  ]);
+  const membershipRes = await getMembership();
 
   if (!membershipRes.ok && membershipRes.status === 401) {
     redirect(`/login?next=%2Fbranches%2F${branchId}%2Fcustomer-reports`);
@@ -37,16 +33,23 @@ export default async function BranchCustomerReportsPage({
 
   const role = membershipRes.value.role;
 
-  // Owner, assigned branch_manager, and assigned maintenance crew (machine_maintenance, lpg_maintenance)
-  // may access the branch Customer Reports portal.
+  // Customer Reports cover washers and dryers only; redirect LPG maintenance cleanly.
+  if (role === "lpg_maintenance") {
+    redirect(`/branches/${branchId}/lpg`);
+  }
+
   if (
     role !== "owner" &&
     role !== "branch_manager" &&
-    role !== "machine_maintenance" &&
-    role !== "lpg_maintenance"
+    role !== "machine_maintenance"
   ) {
     redirect("/branches");
   }
+
+  const [branchRes, reportsRes] = await Promise.all([
+    getBranch(branchId),
+    getBranchCustomerReports(branchId),
+  ]);
 
   if (!branchRes.ok || !reportsRes.ok) {
     const is403 =

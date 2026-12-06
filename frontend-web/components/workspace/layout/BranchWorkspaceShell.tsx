@@ -109,7 +109,7 @@ export function BranchWorkspaceShell({
       label: "Reports",
       href: `/branches/${branch.id}/customer-reports`,
       icon: "reports",
-      visible: isOwner || isManager || isMachineTech || isLpgTech,
+      visible: isOwner || isManager || isMachineTech,
     },
     {
       id: "personnel",

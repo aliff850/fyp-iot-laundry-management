@@ -70,11 +70,14 @@ float activeTareKg = BENCH_TEST_MODE ? 0.0f : TARE_CYLINDER_KG;
 float activeCapacityKg = BENCH_TEST_MODE ? BENCH_MAX_KG : NOMINAL_GAS_CAP_KG;
 volatile bool forceDisplayRefresh = false;
 
-// Non-blocking timer intervals (ms)
+// Thermal & power tuning: 80 MHz CPU, Bluetooth off, +11 dBm TX cap, and MIN_MODEM sleep
+#define SPINSENSE_WIFI_MODEM_SLEEP true
+
 // Non-blocking timer intervals (ms)
 const unsigned long DISPLAY_INTERVAL_MS =
-    250;                                    // 4 Hz smooth screen & scale update
-const unsigned long DHT_INTERVAL_MS = 2000; // 0.5 Hz DHT22 read rate
+    500;                                     // 2 Hz smooth screen & scale update
+const unsigned long DHT_INTERVAL_MS = 2000;  // 0.5 Hz DHT22 read rate
+const unsigned long MQ6_INTERVAL_MS = 1000;  // 1 Hz MQ-6 ADC read rate
 const unsigned long SERIAL_INTERVAL_MS = 1000; // 1 Hz serial telemetry
 const unsigned long MQTT_PUBLISH_INTERVAL_MS =
     5000;                                         // 5-second telemetry interval
@@ -83,6 +86,7 @@ const unsigned long WIFI_WATCHDOG_MS = 15000;     // 15-second clean Wi-Fi watch
 
 unsigned long lastDisplayTime = 0;
 unsigned long lastDhtTime = 0;
+unsigned long lastMq6Time = 0;
 unsigned long lastSerialTime = 0;
 unsigned long lastMqttPublishTime = 0;
 unsigned long lastMqttRetryTime = 0;
@@ -358,6 +362,8 @@ void maintainNetwork(unsigned long currentMillis) {
 }
 
 void setup() {
+  setCpuFrequencyMhz(80);
+  btStop();
   Serial.begin(115200);
   bootId = esp_random();
   mqttTopic = String("local/devices/") + DEVICE_ID + "/telemetry";
@@ -454,7 +460,8 @@ void setup() {
   delay(150);
 
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false); // Keeps radio awake to prevent Reason 2 auth expiry
+  WiFi.setSleep(SPINSENSE_WIFI_MODEM_SLEEP ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.setAutoReconnect(false);
 
   // Force the ESP32 to accept Linux NetworkManager beacon security flags
@@ -489,12 +496,15 @@ void loop() {
     }
   }
 
-  // 2. Sample MQ-6 Gas Sensor (calibrated millivolts)
-  cachedGasADC = analogRead(MQ6_ANALOG_PIN);
-  uint32_t gasMilliVolts = analogReadMilliVolts(MQ6_ANALOG_PIN);
-  cachedGasVoltage = gasMilliVolts / 1000.0f;
+  // 2. Sample MQ-6 Gas Sensor periodically (1 Hz calibrated millivolts)
+  if (currentMillis - lastMq6Time >= MQ6_INTERVAL_MS) {
+    lastMq6Time = currentMillis;
+    cachedGasADC = analogRead(MQ6_ANALOG_PIN);
+    uint32_t gasMilliVolts = analogReadMilliVolts(MQ6_ANALOG_PIN);
+    cachedGasVoltage = gasMilliVolts / 1000.0f;
+  }
 
-  // 3. Process Weight Scale & Refresh Display (every 250 ms)
+  // 3. Process Weight Scale & Refresh Display (every 500 ms)
   static float grossKg = 0.0f;
   static float gasKg = 0.0f;
   static float percentage = 0.0f;
@@ -615,5 +625,5 @@ void loop() {
     }
   }
 
-  delay(10);
+  delay(50);
 }

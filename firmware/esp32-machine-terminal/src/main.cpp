@@ -14,6 +14,9 @@
 #define TERMINAL_BUTTON_BACK 25
 #endif
 
+// Thermal & power tuning: 80 MHz CPU, Bluetooth off, +11 dBm TX cap, and MIN_MODEM sleep
+#define SPINSENSE_WIFI_MODEM_SLEEP true
+
 static const uint16_t canvas = 0x10A3, surface = 0x1082, ink = 0xF79E, muted = 0xB5B7;
 static const uint16_t accent = 0xEB0D, positive = 0x7E34, warning = 0xDDAC;
 Adafruit_ST7789 tft(TERMINAL_TFT_CS, TERMINAL_TFT_DC, TERMINAL_TFT_RST);
@@ -494,6 +497,8 @@ void returnToPrograms() {
 }
 
 void setup() {
+  setCpuFrequencyMhz(80);
+  btStop();
   Serial.begin(115200);
   delay(200);
   Serial.println("\n[Boot] SpinSense machine terminal starting");
@@ -511,7 +516,8 @@ void setup() {
   WiFi.disconnect(true, true);
   delay(150);
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
+  WiFi.setSleep(SPINSENSE_WIFI_MODEM_SLEEP ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.setAutoReconnect(false);
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
@@ -609,7 +615,8 @@ void loop() {
       }
       lastRetry = now;
     }
-    if (String(machine.data["state"] | "unknown") == "running") {
+    const char *currentMachineState = machine.data["state"] | "unknown";
+    if (strcmp(currentMachineState, "running") == 0) {
       static uint64_t lastCounter = 0;
       if (now - lastCounter >= 1000) {
         remainingSeconds = machine.data["remaining_seconds"].as<int>();
@@ -662,7 +669,7 @@ void loop() {
     lastSelect = millis();
     if (checkoutState == "ready") returnToPrograms();
     else if (checkoutState.isEmpty() && quickHigh && standardHigh &&
-             String(machine.data["state"] | "unknown") == "idle") {
+             strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       String id = selectedProgramId();
       if (id.length()) selectProgram(id.c_str());
     }
@@ -678,13 +685,13 @@ void loop() {
     checkoutState = "ready";
     render();
   }
-  if (String(machine.data["state"] | "unknown") == "running" && millis() - lastAnimationAt >= 250) {
+  if (strcmp(machine.data["state"] | "unknown", "running") == 0 && millis() - lastAnimationAt >= 250) {
     drumFrame = (drumFrame + 1) % 8;
     drawDrum();
   }
   if (remoteFinishedAt && millis() - remoteFinishedAt >= 5000) {
     remoteFinishedAt = 0;
-    if (checkoutState == "confirmed" && String(machine.data["state"] | "unknown") == "idle") {
+    if (checkoutState == "confirmed" && strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       requestId = "";
       checkoutUrl = "";
       checkoutState = "";
@@ -703,5 +710,5 @@ void loop() {
     resultShownAt = 0;
     render();
   }
-  delay(30);
+  delay(35);
 }

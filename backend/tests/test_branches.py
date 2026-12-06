@@ -265,11 +265,10 @@ def test_get_branch_customer_reports_owner_manager_and_maintenance_access(monkey
         {"id": branch_id, "name": "MSU Shah Alam", "organization_id": ORG},
         {"?column?": 1},
         member("lpg_maintenance", "active"),
-        {"id": branch_id, "name": "MSU Shah Alam", "organization_id": ORG},
-        {"?column?": 1},
+        member("lpg_maintenance", "active"),
+        member("lpg_maintenance", "active"),
     ]
     conn.execute.return_value.fetchall.side_effect = [
-        [sample_row], [sample_hist], [],
         [sample_row], [sample_hist], [],
         [sample_row], [sample_hist], [],
         [sample_row], [sample_hist], [],
@@ -292,9 +291,33 @@ def test_get_branch_customer_reports_owner_manager_and_maintenance_access(monkey
     assert res_mm["reports"][0]["reporter_name"] == ""
     assert res_mm["reports"][0]["reporter_contact"] == ""
 
-    res_lpg = branches.get_branch_customer_reports(branch_id, user={"id": USER})
-    assert res_lpg["reports"][0]["reporter_name"] == ""
-    assert res_lpg["reports"][0]["reporter_contact"] == ""
+    with pytest.raises(HTTPException) as exc_lpg_get:
+        branches.get_branch_customer_reports(branch_id, user={"id": USER})
+    assert exc_lpg_get.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc_lpg_inv:
+        branches.investigate_customer_report(
+            branch_id,
+            str(report_id),
+            branches.CustomerReportInvestigateRequest(notes="Check status"),
+            user={"id": USER},
+        )
+    assert exc_lpg_inv.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc_lpg_res:
+        branches.resolve_customer_report(
+            branch_id,
+            str(report_id),
+            branches.CustomerReportResolveRequest(action="dismiss", reason="N/A"),
+            user={"id": USER},
+        )
+    assert exc_lpg_res.value.status_code == 403
+
+    with pytest.raises(ValueError):
+        branches.CustomerReportInvestigateRequest(
+            notes="Assign to LPG",
+            assigned_specialist_role="lpg_maintenance",
+        )
 
 
 def test_get_branch_customer_reports_unassigned_personnel_forbidden(monkeypatch):
@@ -302,9 +325,6 @@ def test_get_branch_customer_reports_unassigned_personnel_forbidden(monkeypatch)
     conn = MagicMock()
     conn.execute.return_value.fetchone.side_effect = [
         member("machine_maintenance", "active"),
-        {"id": branch_id, "name": "MSU Shah Alam", "organization_id": ORG},
-        None,
-        member("lpg_maintenance", "active"),
         {"id": branch_id, "name": "MSU Shah Alam", "organization_id": ORG},
         None,
     ]
@@ -316,10 +336,6 @@ def test_get_branch_customer_reports_unassigned_personnel_forbidden(monkeypatch)
     with pytest.raises(HTTPException) as exc_mm:
         branches.get_branch_customer_reports(branch_id, user={"id": USER})
     assert exc_mm.value.status_code == 403
-
-    with pytest.raises(HTTPException) as exc_lpg:
-        branches.get_branch_customer_reports(branch_id, user={"id": USER})
-    assert exc_lpg.value.status_code == 403
 
 
 def test_customer_report_investigate_and_resolve_lifecycle(monkeypatch):

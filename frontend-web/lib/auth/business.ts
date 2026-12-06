@@ -1214,7 +1214,7 @@ export interface CustomerReportItem {
   created_at: string;
   updated_at: string;
   investigation_notes: string | null;
-  assigned_specialist_role: "machine_maintenance" | "lpg_maintenance" | null;
+  assigned_specialist_role: "machine_maintenance" | null;
   resolution_reason: string | null;
   linked_incident_id?: string | null;
   linked_incident?: LinkedIncidentSummary | null;
@@ -1250,7 +1250,7 @@ export async function investigateCustomerReport(
   branchId: string,
   reportId: string,
   notes: string,
-  assignedSpecialistRole?: "machine_maintenance" | "lpg_maintenance" | null,
+  assignedSpecialistRole?: "machine_maintenance" | null,
   options?: {
     linkedIncidentId?: string | null;
   }
