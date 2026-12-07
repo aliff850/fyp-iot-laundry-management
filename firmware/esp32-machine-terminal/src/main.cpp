@@ -10,6 +10,10 @@
 #include "terminal_config.h"
 #include "machine_engine.h"
 
+#ifndef TERMINAL_SOURCE_ID
+#define TERMINAL_SOURCE_ID "washer-sim-01"
+#endif
+
 #ifndef TERMINAL_BUTTON_BACK
 #define TERMINAL_BUTTON_BACK 25
 #endif
@@ -23,7 +27,8 @@ Adafruit_ST7789 tft(TERMINAL_TFT_CS, TERMINAL_TFT_DC, TERMINAL_TFT_RST);
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
 MachineEngine machine;
-String topicBase = String("local/devices/washer-sim-01/");
+String topicBase = String("local/devices/") + TERMINAL_SOURCE_ID + "/";
+String mqttClientId = String("spinsense-") + TERMINAL_SOURCE_ID;
 String topicSelect = topicBase + "select";
 String topicCheckout = topicBase + "checkout";
 String topicStatus = topicBase + "status";
@@ -553,7 +558,7 @@ void loop() {
     static unsigned long lastMqtt = 0;
     if (millis() - lastMqtt > 3000) {
       lastMqtt = millis();
-      if (mqtt.connect("spinsense-washer-sim-01", TERMINAL_MQTT_USERNAME, TERMINAL_MQTT_PASSWORD)) {
+      if (mqtt.connect(mqttClientId.c_str(), TERMINAL_MQTT_USERNAME, TERMINAL_MQTT_PASSWORD)) {
         mqtt.subscribe(topicCheckout.c_str(), 1);
         mqtt.subscribe(topicStatus.c_str(), 0);
         mqtt.subscribe(topicCommands.c_str(), 1);
@@ -565,6 +570,16 @@ void loop() {
     }
   }
   mqtt.loop();
+  if (machine.ready && !machine.hasClock() && mqtt.connected()) {
+    static uint64_t lastPreClockPresence = 0;
+    uint64_t nowMs = MachineEngine::uptimeMs();
+    if (lastPreClockPresence == 0 || nowMs - lastPreClockPresence >= 10000) {
+      String presence = machine.presencePayload();
+      if (mqtt.publish(topicPresence.c_str(), presence.c_str(), false)) {
+        lastPreClockPresence = nowMs;
+      }
+    }
+  }
   if (machine.ready && machine.hasClock()) {
     static bool firstSample = true;
     if (firstSample) {

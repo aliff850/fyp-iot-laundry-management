@@ -28,7 +28,9 @@ def db():
 def active_binding(conn):
     stored = gateway_config.get_stored_gateway_credentials()
     state = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-    return state if state.get("status") == "active" and state.get("branch_id") else None
+    if not state.get("gateway_id"):
+        state = gateway_config.ensure_local_gateway_binding(conn)
+    return state if state.get("gateway_id") and state.get("status") not in ("revoked", "replaced", "expired") else None
 
 
 def handle_result(message, client=None):
@@ -46,7 +48,7 @@ def handle_result(message, client=None):
         conn = db()
         try:
             binding = active_binding(conn)
-            if not binding or (is_legacy and parts[1] != binding["branch_id"]):
+            if not binding or (is_legacy and (not binding.get("branch_id") or parts[1] != binding["branch_id"])):
                 return
             with conn.cursor() as cur:
                 cur.execute("""UPDATE machine_commands SET status=%s, reason=%s, result_at=UTC_TIMESTAMP(6)
@@ -62,7 +64,8 @@ def handle_result(message, client=None):
             if client and stored and stored["status"] == expected:
                 ack_payload = json.dumps({"command_id": cid})
                 client.publish(f"local/devices/{source}/command-result-acks", ack_payload, qos=1)
-                client.publish(f"branches/{binding['branch_id']}/devices/{source}/command-result-acks", ack_payload, qos=1)
+                if binding.get("branch_id") and binding.get("status") == "active":
+                    client.publish(f"branches/{binding['branch_id']}/devices/{source}/command-result-acks", ack_payload, qos=1)
         finally:
             conn.close()
     except (ValueError, TypeError, KeyError, pymysql.MySQLError):
@@ -83,7 +86,7 @@ def dispatch(client):
             cur.execute("""SELECT c.* FROM machine_commands c JOIN device_registry d
                 ON d.gateway_id=c.gateway_id AND d.source_id=c.source_id
                 WHERE c.gateway_id=%s AND c.status='queued' AND c.expires_at>UTC_TIMESTAMP(6)
-                AND d.status='active' AND d.source_kind='simulated'
+                AND d.status IN ('active', 'maintenance') AND d.source_kind='simulated'
                 AND d.device_type IN ('washer','dryer','washer_dryer')
                 ORDER BY c.issued_at LIMIT 10""", (binding["gateway_id"],))
             rows = cur.fetchall()
@@ -107,7 +110,8 @@ def dispatch(client):
                     "expires_epoch_ms": int(row["expires_at"].replace(tzinfo=timezone.utc).timestamp() * 1000)}
                 encoded_payload = json.dumps(payload)
                 client.publish(f"local/devices/{row['source_id']}/commands", encoded_payload, qos=1)
-                client.publish(f"branches/{binding['branch_id']}/devices/{row['source_id']}/commands", encoded_payload, qos=1)
+                if binding.get("branch_id") and binding.get("status") == "active":
+                    client.publish(f"branches/{binding['branch_id']}/devices/{row['source_id']}/commands", encoded_payload, qos=1)
         conn.commit()
     finally:
         conn.close()
@@ -128,12 +132,14 @@ def main():
             if binding:
                 with conn.cursor() as cur:
                     cur.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s
-                        AND status='active' AND source_kind='simulated'
+                        AND status IN ('active', 'maintenance') AND source_kind='simulated'
                         AND device_type IN ('washer','dryer','washer_dryer')""", (binding["gateway_id"],))
                     sources = [row["source_id"] for row in cur.fetchall()]
-                    wanted = {f"local/devices/{s}/command-results" for s in sources} | {
-                        f"branches/{binding['branch_id']}/devices/{s}/command-results" for s in sources
-                    }
+                    wanted = {f"local/devices/{s}/command-results" for s in sources}
+                    if binding.get("branch_id") and binding.get("status") == "active":
+                        wanted |= {
+                            f"branches/{binding['branch_id']}/devices/{s}/command-results" for s in sources
+                        }
             for topic in subscribed - wanted:
                 c.unsubscribe(topic)
             for topic in wanted - subscribed:

@@ -2123,10 +2123,15 @@ def update_lpg_node_label(
                  and source_id = %s
                  and status in ('active', 'maintenance')
                  and device_type = 'lpg_edge_node'
-               returning source_id, label""",
+               returning gateway_id, source_id, label""",
             (cleaned_label, branch_id, member["organization_id"], source_id),
         ).fetchone()
         if not updated:
             raise HTTPException(404, "LPG node not found")
+        if updated.get("gateway_id"):
+            conn.execute(
+                "update public.gateways set config_revision = config_revision + 1, updated_at = now() where id = %s",
+                (updated["gateway_id"],),
+            )
 
     return {"source_id": updated["source_id"], "label": updated["label"]}

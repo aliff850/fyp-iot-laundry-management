@@ -40,7 +40,7 @@ class _FakeCursor:
             self._result = [dict(cfg)] if cfg else []
             return
 
-        if q.startswith("SELECT source_id, mq6_vcc_v") and "FROM lpg_node_config" in q:
+        if "FROM lpg_node_config" in q and "source_id" in q.split("FROM")[0]:
             gw_id = params[0]
             rows = [dict(v, source_id=k[1]) for k, v in sorted(self.state["configs"].items()) if k[0] == gw_id]
             self._result = rows

@@ -71,6 +71,9 @@ export async function confirmGatewayAction(
     return { success: false, message: res.message };
   }
   revalidatePath(`/branches/${branchId}/hardware-setup`);
+  revalidatePath(`/branches/${branchId}/machines`);
+  revalidatePath(`/branches/${branchId}/lpg`);
+  revalidatePath(`/branches/${branchId}/overview`);
   return { success: true, message: res.value?.message || "Gateway activated." };
 }
 
@@ -108,7 +111,25 @@ export async function approveDeviceAction(
     return { success: false, message: res.message };
   }
   revalidatePath(`/branches/${branchId}/hardware-setup`);
+  revalidatePath(`/branches/${branchId}/machines`);
+  revalidatePath(`/branches/${branchId}/lpg`);
+  revalidatePath(`/branches/${branchId}/overview`);
   return { success: true, message: res.value?.message || "Device approved." };
+}
+
+export async function dismissDeviceDiscoveryAction(
+  branchId: string,
+  candidateId: string
+): Promise<ActionState> {
+  const res = await businessRequest<{ message: string }>(
+    `/branches/${branchId}/device-discoveries/${candidateId}/dismiss`,
+    "POST"
+  );
+  if (!res.ok) {
+    return { success: false, message: res.message };
+  }
+  revalidatePath(`/branches/${branchId}/hardware-setup`);
+  return { success: true, message: res.value?.message || "Discovery dismissed." };
 }
 
 export async function retireDeviceAction(
@@ -123,6 +144,9 @@ export async function retireDeviceAction(
     return { success: false, message: res.message };
   }
   revalidatePath(`/branches/${branchId}/hardware-setup`);
+  revalidatePath(`/branches/${branchId}/machines`);
+  revalidatePath(`/branches/${branchId}/lpg`);
+  revalidatePath(`/branches/${branchId}/overview`);
   return { success: true, message: res.value?.message || "Device retired." };
 }
 

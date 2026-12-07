@@ -20,6 +20,7 @@ def test_sync_iteration_keeps_machine_state_commands_and_cycles():
     run_worker_iteration(worker)
     assert worker.mock_calls == [
         call.refresh_gateway_state(),
+        call.sync_local_devices(),
         call.sync_machine_operations(),
         call.sync_lpg_operations(),
         call.sync_lpg_presence(),

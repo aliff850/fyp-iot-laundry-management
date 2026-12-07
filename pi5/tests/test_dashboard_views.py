@@ -682,7 +682,7 @@ def test_dashboard_history_inactive_gateway_returns_empty_paged_response(monkeyp
 
     monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
     monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "unpaired"})
+    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "revoked"})
 
     resp = staff_client.get("/api/dashboard/history?category=machine&period=week&delivery=pending&page=2")
     assert resp.status_code == 200

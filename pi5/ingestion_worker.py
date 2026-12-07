@@ -73,7 +73,9 @@ class EdgeIngestionWorker:
         self.gateway_id: Optional[str] = None
         self.branch_id: Optional[str] = None
         self.is_active = False
+        self._subscribed_local = False
         self._subscribed_branch: Optional[str] = None
+        self._pending_source_kind_hint: Optional[str] = None
         self.hysteresis_tracker = lpg_interpreter.HysteresisStateTracker()
         self._last_lpg_mode_by_source: Dict[str, Tuple[Any, ...]] = {}
         self._last_lpg_boot_id_by_source: Dict[str, Any] = {}
@@ -124,29 +126,39 @@ class EdgeIngestionWorker:
         return self.state_connection
 
     def refresh_gateway_state(self):
-        """Refreshes gateway active state from local MariaDB."""
+        """Refreshes local gateway identity and cloud pairing state from MariaDB."""
         try:
             conn = self.get_state_db_connection()
             credentials = gateway_config.get_stored_gateway_credentials()
-            state = gateway_config.load_gateway_db_state(conn, credentials[0] if credentials else None)
+            if credentials:
+                state = gateway_config.load_gateway_db_state(conn, credentials[0])
+                if not state.get("gateway_id"):
+                    state = gateway_config.ensure_local_gateway_binding(conn)
+            else:
+                state = gateway_config.ensure_local_gateway_binding(conn)
             self.gateway_id = state.get("gateway_id")
             self.branch_id = state.get("branch_id")
-            self.is_active = (state.get("status") == "active")
+            gw_status = state.get("status", "unpaired")
+            self.is_active = (gw_status == "active")
+            local_allowed = bool(self.gateway_id and gw_status not in ("revoked", "replaced"))
             if self.client and self._subscribed_branch and (
                 not self.is_active or self._subscribed_branch != self.branch_id
             ):
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/telemetry")
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/cycle-events")
                 self.client.unsubscribe(f"branches/{self._subscribed_branch}/devices/+/presence")
-                if not self.is_active:
-                    self.client.unsubscribe("local/devices/+/telemetry")
-                    self.client.unsubscribe("local/devices/+/cycle-events")
-                    self.client.unsubscribe("local/devices/+/presence")
                 self._subscribed_branch = None
-            if self.client and self.is_active and self.branch_id and self._subscribed_branch != self.branch_id:
+            if self.client and self._subscribed_local and not local_allowed:
+                self.client.unsubscribe("local/devices/+/telemetry")
+                self.client.unsubscribe("local/devices/+/cycle-events")
+                self.client.unsubscribe("local/devices/+/presence")
+                self._subscribed_local = False
+            if self.client and local_allowed and not self._subscribed_local:
                 self.client.subscribe("local/devices/+/telemetry", qos=1)
                 self.client.subscribe("local/devices/+/cycle-events", qos=1)
                 self.client.subscribe("local/devices/+/presence", qos=0)
+                self._subscribed_local = True
+            if self.client and self.is_active and self.branch_id and self._subscribed_branch != self.branch_id:
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/telemetry", qos=1)
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/cycle-events", qos=1)
                 self.client.subscribe(f"branches/{self.branch_id}/devices/+/presence", qos=0)
@@ -164,6 +176,7 @@ class EdgeIngestionWorker:
         if rc == 0:
             logger.info("Connected to local Mosquitto broker (%s:%d).", MQTT_BROKER, MQTT_PORT)
             client.subscribe(TOPIC_LEGACY, qos=1)
+            self._subscribed_local = False
             self._subscribed_branch = None
             # The main loop refreshes state on its own DB connection. MQTT
             # callbacks must not share that connection across threads.
@@ -251,28 +264,79 @@ class EdgeIngestionWorker:
             pass
         return "invalid_source_time"
 
-    def ensure_device_registered_or_discovered(self, conn, source_id: str, sample_data: Dict[str, Any]):
+    def ensure_device_registered_or_discovered(
+        self,
+        conn,
+        source_id: str,
+        sample_data: Dict[str, Any],
+        source_kind_hint: Optional[str] = None,
+    ):
         """Checks if device is approved; if unknown, inserts candidate into device_discoveries."""
         with conn.cursor() as cursor:
-            # Check approved registry
-            cursor.execute("SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s AND status IN ('active', 'maintenance')", (self.gateway_id, source_id))
-            if cursor.fetchone():
-                return True
+            cursor.execute(
+                "SELECT source_id, status FROM device_registry WHERE gateway_id=%s AND source_id=%s",
+                (self.gateway_id, source_id),
+            )
+            reg = cursor.fetchone()
+            if reg:
+                reg_status = str(reg.get("status") or "active").lower()
+                if reg_status in ("active", "maintenance"):
+                    return True
+                # Retired devices stay suppressed from Uncommissioned Devices until explicitly re-commissioned.
+                cursor.execute(
+                    "UPDATE device_discoveries SET last_seen_at = CURRENT_TIMESTAMP WHERE gateway_id=%s AND source_id=%s",
+                    (self.gateway_id, source_id),
+                )
+                return False
 
-            # Unknown device candidate
-            proposed_type = "lpg_edge_node" if "lpg_weight_kg" in sample_data or "voltage" in sample_data else "washer"
+            is_lpg = any(k in sample_data for k in ("lpg_weight_kg", "gross_weight_kg", "voltage", "mq6_raw_adc"))
+            raw_category = str(sample_data.get("category") or "").strip().lower()
+            if is_lpg:
+                proposed_type = "lpg_edge_node"
+            elif raw_category in ("washer", "dryer", "washer_dryer"):
+                proposed_type = raw_category
+            else:
+                proposed_type = "washer"
+
+            if source_kind_hint is None:
+                source_kind_hint = getattr(self, "_pending_source_kind_hint", None)
+            if source_kind_hint in ("physical", "simulated", "vendor"):
+                resolved_kind_hint = source_kind_hint
+            elif sample_data.get("simulation") is True:
+                resolved_kind_hint = "simulated"
+            elif proposed_type == "lpg_edge_node":
+                resolved_kind_hint = "physical"
+            else:
+                resolved_kind_hint = "simulated"
+
             quality_info = json.dumps({
                 "sample_keys": list(sample_data.keys()),
                 "rssi": sample_data.get("rssi"),
+                "source_kind_hint": resolved_kind_hint,
             })
-            cand_id = str(uuid.uuid4())
 
             cursor.execute(
+                "SELECT candidate_id, decision FROM device_discoveries WHERE gateway_id=%s AND source_id=%s",
+                (self.gateway_id, source_id),
+            )
+            existing_disc = cursor.fetchone()
+            if existing_disc and str(existing_disc.get("decision") or "pending").lower() == "dismissed":
+                cursor.execute(
+                    """UPDATE device_discoveries
+                       SET last_seen_at = CURRENT_TIMESTAMP, evidence_quality = %s
+                       WHERE gateway_id=%s AND source_id=%s""",
+                    (quality_info, self.gateway_id, source_id),
+                )
+                return False
+
+            cand_id = str(uuid.uuid4())
+            cursor.execute(
                 """INSERT INTO device_discoveries
-                   (candidate_id, gateway_id, source_id, proposed_type, evidence_quality, is_synced)
-                   VALUES (%s, %s, %s, %s, %s, 0)
+                   (candidate_id, gateway_id, source_id, proposed_type, evidence_quality, is_synced, decision)
+                   VALUES (%s, %s, %s, %s, %s, 0, 'pending')
                    ON DUPLICATE KEY UPDATE
                        last_seen_at = CURRENT_TIMESTAMP,
+                       proposed_type = VALUES(proposed_type),
                        evidence_quality = VALUES(evidence_quality)""",
                 (cand_id, self.gateway_id, source_id, proposed_type, quality_info),
             )
@@ -360,7 +424,7 @@ class EdgeIngestionWorker:
         tare_wire = round(float(effective_tare_kg), 3) if effective_tare_kg is not None else None
         cap_wire = round(float(effective_cap_kg), 3) if effective_cap_kg is not None else None
         state_signature = (node_mode, bool(quality.get("maintenance_mode")), tare_wire, cap_wire)
-        if self.branch_id and self.client is not None and self._last_lpg_mode_by_source.get(source_id) != state_signature:
+        if self.client is not None and self._last_lpg_mode_by_source.get(source_id) != state_signature:
             self._last_lpg_mode_by_source[source_id] = state_signature
             try:
                 mode_payload_obj: Dict[str, Any] = {
@@ -373,12 +437,13 @@ class EdgeIngestionWorker:
                     mode_payload_obj["rated_capacity_kg"] = cap_wire
                 mode_payload = json.dumps(mode_payload_obj)
                 self.client.publish(f"local/devices/{source_id}/mode", mode_payload, qos=1, retain=True)
-                self.client.publish(
-                    f"branches/{self.branch_id}/devices/{source_id}/mode",
-                    mode_payload,
-                    qos=1,
-                    retain=True,
-                )
+                if self.branch_id:
+                    self.client.publish(
+                        f"branches/{self.branch_id}/devices/{source_id}/mode",
+                        mode_payload,
+                        qos=1,
+                        retain=True,
+                    )
             except Exception:
                 logger.debug("Optional MQTT LPG mode publish skipped for %s", source_id)
         return gas_info, norm_cfg
@@ -451,12 +516,13 @@ class EdgeIngestionWorker:
                 )
                 if transition is not None:
                     occ_sql = transition["occurred_at"].strftime("%Y-%m-%d %H:%M:%S.%f")
+                    outbox_sync_state = 0 if self.is_active else -2
                     cursor.execute(
                         """INSERT INTO edge_incident_outbox
                            (transition_id, gateway_id, source_id, episode_id, domain,
                             condition_key, transition_type, severity, fault_code, fault_name,
                             summary, rule_version, revision, evidence_json, occurred_at, is_synced)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0)""",
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                         (
                             transition["transition_id"],
                             transition["gateway_id"],
@@ -473,6 +539,7 @@ class EdgeIngestionWorker:
                             transition["revision"],
                             json.dumps(transition["evidence"]),
                             occ_sql,
+                            outbox_sync_state,
                         ),
                     )
         except Exception as err:
@@ -613,9 +680,14 @@ class EdgeIngestionWorker:
                 self.ingest_cycle_event(client, msg)
                 return
             raw_payload = msg.payload.decode("utf-8")
-            if msg.topic != TOPIC_LEGACY and not self.is_active:
-                logger.warning("Rejected branch topic before gateway activation")
-                return
+            is_local_topic = msg.topic.startswith("local/devices/")
+            if msg.topic != TOPIC_LEGACY:
+                if is_local_topic and not self.gateway_id:
+                    logger.warning("Rejected local topic before gateway identity initialization")
+                    return
+                if not is_local_topic and not self.is_active:
+                    logger.warning("Rejected branch topic before gateway activation")
+                    return
             topic_device = self.parse_topic_device(msg.topic)
             if msg.topic != TOPIC_LEGACY and topic_device is None:
                 logger.warning("Rejected topic outside paired branch: %s", msg.topic)
@@ -638,11 +710,17 @@ class EdgeIngestionWorker:
                 approved = False
                 quarantine = "legacy_unattributed"
             else:
-                approved = self.ensure_device_registered_or_discovered(conn, source_id, sensor_data)
+                self._pending_source_kind_hint = parsed.get("source_kind")
+                try:
+                    approved = self.ensure_device_registered_or_discovered(conn, source_id, sensor_data)
+                finally:
+                    self._pending_source_kind_hint = None
                 if not approved:
                     quarantine = "pending_device"
                 elif not boot_id or sequence is None:
                     quarantine = "invalid_identity"
+                elif not self.is_active:
+                    quarantine = "pre_pairing_local"
                 else:
                     quarantine = None
             quality = parsed.get("quality") if isinstance(parsed.get("quality"), dict) else {}
@@ -663,7 +741,7 @@ class EdgeIngestionWorker:
             is_lpg_live = (
                 not is_legacy
                 and approved
-                and quarantine is None
+                and quarantine in (None, "pre_pairing_local")
                 and lpg_interpreter.is_lpg_sensor_payload(sensor_data)
             )
             persist_history = True
@@ -775,11 +853,12 @@ class EdgeIngestionWorker:
                          gateway_receipt_at, data_payload, is_synced, quarantine_reason)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                     """
+                    is_synced_val = 0 if quarantine is None else (-2 if quarantine == "pre_pairing_local" else -1)
                     cursor.execute(
                         sql,
                         (
                             record_id,
-                            self.gateway_id if self.is_active and not is_legacy else None,
+                            self.gateway_id if self.gateway_id and not is_legacy else None,
                             source_id,
                             boot_id,
                             sequence,
@@ -790,7 +869,7 @@ class EdgeIngestionWorker:
                             recorded_at,
                             receipt_at,
                             payload_json,
-                            0 if quarantine is None else -1,
+                            is_synced_val,
                             quarantine,
                         ),
                     )
@@ -837,7 +916,7 @@ class EdgeIngestionWorker:
                         ),
                     )
 
-            if not is_legacy and approved and quarantine is None:
+            if not is_legacy and approved and quarantine in (None, "pre_pairing_local"):
                 self._record_lpg_conditions(
                     conn,
                     source_id,
@@ -864,12 +943,12 @@ class EdgeIngestionWorker:
             if pymysql and isinstance(err, pymysql.err.IntegrityError):
                 if self.connection:
                     self.connection.rollback()
-                if msg.topic != TOPIC_LEGACY and self.is_active:
+                if msg.topic != TOPIC_LEGACY and self.gateway_id:
                     try:
                         with self.get_db_connection().cursor() as cursor:
                             cursor.execute("""SELECT data_payload FROM sensor_telemetry
                                 WHERE gateway_id=%s AND source_id=%s AND boot_id=%s AND sequence=%s
-                                AND quarantine_reason IS NULL""",
+                                AND (quarantine_reason IS NULL OR quarantine_reason='pre_pairing_local')""",
                                 (self.gateway_id, source_id, boot_id, sequence))
                             existing = cursor.fetchone()
                         if existing and json.loads(existing["data_payload"]) == sensor_data:
@@ -885,24 +964,41 @@ class EdgeIngestionWorker:
                 logger.error("Unexpected error in MQTT on_message: %s", err, exc_info=True)
 
     def ingest_machine_presence(self, msg):
-        """Upsert an approved machine heartbeat without adding a history row."""
+        """Upsert an approved machine heartbeat or register an uncommissioned discovery candidate."""
         source_id = self.parse_device_topic(msg.topic, "presence")
-        if not self.is_active or not source_id:
+        is_local_topic = msg.topic.startswith("local/devices/")
+        if not source_id:
+            return
+        if is_local_topic and not self.gateway_id:
+            return
+        if not is_local_topic and not self.is_active:
             return
         try:
             sample = json.loads(msg.payload)
             data = sample.get("data")
             boot_id = sample.get("boot_id")
             sequence = sample.get("sequence")
-            if (sample.get("device_id") != source_id or sample.get("source_kind") != "simulated"
-                    or not isinstance(data, dict) or data.get("state") not in ("idle", "running", "paused", "error", "maintenance")
+            if (sample.get("device_id") != source_id
+                    or not isinstance(data, dict)
+                    or data.get("state") not in ("idle", "running", "paused", "error", "maintenance")
                     or not isinstance(boot_id, str) or not 1 <= len(boot_id) <= 64
                     or type(sequence) is not int or sequence < 0):
                 return
             conn = self.get_db_connection()
+            self._pending_source_kind_hint = sample.get("source_kind") or "simulated"
+            try:
+                approved = self.ensure_device_registered_or_discovered(conn, source_id, data)
+            finally:
+                self._pending_source_kind_hint = None
+            if not approved:
+                conn.commit()
+                return
+            if sample.get("source_kind") != "simulated":
+                conn.rollback()
+                return
             with conn.cursor() as cursor:
                 cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s
-                    AND status='active' AND source_kind='simulated'
+                    AND status IN ('active', 'maintenance') AND source_kind='simulated'
                     AND device_type IN ('washer','dryer','washer_dryer')""", (self.gateway_id, source_id))
                 if not cursor.fetchone():
                     conn.rollback()
@@ -939,7 +1035,12 @@ class EdgeIngestionWorker:
     def ingest_cycle_event(self, client, msg):
         """Commit an approved simulator event before acknowledging its stable cycle ID."""
         source_id = self.parse_device_topic(msg.topic, "cycle-events")
-        if not self.is_active or not source_id:
+        is_local_topic = msg.topic.startswith("local/devices/")
+        if not source_id:
+            return
+        if is_local_topic and not self.gateway_id:
+            return
+        if not is_local_topic and not self.is_active:
             return
         event = json.loads(msg.payload)
         if not isinstance(event, dict) or event.get("source_id") != source_id or event.get("source_kind") != "simulated":
@@ -977,7 +1078,7 @@ class EdgeIngestionWorker:
         try:
             with conn.cursor() as cursor:
                 cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s
-                    AND status='active' AND source_kind='simulated' AND device_type IN ('washer','dryer','washer_dryer')""",
+                    AND status IN ('active', 'maintenance') AND source_kind='simulated' AND device_type IN ('washer','dryer','washer_dryer')""",
                     (self.gateway_id, source_id))
                 if not cursor.fetchone():
                     return
@@ -998,11 +1099,12 @@ class EdgeIngestionWorker:
                     if current_daily and current_daily != daily:
                         conn.rollback()
                         return
+                cloud_eligible = 1 if self.is_active else 0
                 cursor.execute("""INSERT IGNORE INTO machine_cycles
                     (cycle_id,gateway_id,source_id,program_id,price_myr,target_seconds,running_seconds,
-                     outcome,started_at,finished_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                     outcome,started_at,finished_at,cloud_eligible) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (cycle_id, self.gateway_id, source_id, event["program_id"], price, target, running,
-                     event["outcome"], self.parse_to_sql_datetime(started), self.parse_to_sql_datetime(finished)))
+                     event["outcome"], self.parse_to_sql_datetime(started), self.parse_to_sql_datetime(finished), cloud_eligible))
                 for day, amount in daily.items():
                     cursor.execute("""INSERT INTO machine_cycle_daily_runtime
                         (gateway_id,cycle_id,local_date,running_seconds) VALUES (%s,%s,%s,%s)
@@ -1015,7 +1117,8 @@ class EdgeIngestionWorker:
             return
         ack_payload = json.dumps({"cycle_id": cycle_id})
         client.publish(f"local/devices/{source_id}/cycle-event-acks", ack_payload, qos=1)
-        client.publish(f"branches/{self.branch_id}/devices/{source_id}/cycle-event-acks", ack_payload, qos=1)
+        if self.branch_id:
+            client.publish(f"branches/{self.branch_id}/devices/{source_id}/cycle-event-acks", ack_payload, qos=1)
 
     def start(self):
         if self.client is None or not DB_PASSWORD or not MQTT_USERNAME or not MQTT_PASSWORD:

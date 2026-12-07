@@ -23,10 +23,17 @@ export function DeviceApprovalModal({
   onApproved,
 }: DeviceApprovalModalProps) {
   const { notify } = useActionToast();
-  const [deviceType, setDeviceType] = useState<string>(candidate.proposed_type || "washer");
+  const initialType = candidate.proposed_type || "washer";
+  const hintedKind =
+    typeof candidate.evidence_quality?.source_kind_hint === "string"
+      ? candidate.evidence_quality.source_kind_hint
+      : initialType === "lpg_edge_node"
+        ? "physical"
+        : "simulated";
+  const [deviceType, setDeviceType] = useState<string>(initialType);
   const [label, setLabel] = useState<string>(`Device ${candidate.source_id}`);
-  const [sourceKind, setSourceKind] = useState<string>("physical");
-  const [capacityKg, setCapacityKg] = useState<string>("15");
+  const [sourceKind, setSourceKind] = useState<string>(hintedKind);
+  const [capacityKg, setCapacityKg] = useState<string>(initialType === "lpg_edge_node" ? "14" : "15");
   const [loading, setLoading] = useState(false);
 
   if (!isOpen) return null;
@@ -43,7 +50,8 @@ export function DeviceApprovalModal({
       message: `Approving ${label.trim() || candidate.source_id}…`,
     });
 
-    const cap = deviceType !== "lpg_edge_node" && capacityKg ? parseFloat(capacityKg) : undefined;
+    const parsedCap = capacityKg ? parseFloat(capacityKg) : NaN;
+    const cap = Number.isFinite(parsedCap) ? parsedCap : undefined;
 
     try {
       const res = await approveDeviceAction(branchId, candidate.candidate_id, {
@@ -145,19 +153,20 @@ export function DeviceApprovalModal({
             </FormField>
           </div>
 
-          {deviceType !== "lpg_edge_node" && (
-            <FormField label="Load Capacity (kg)" htmlFor="capInput">
-              <Input
-                id="capInput"
-                type="number"
-                min="1"
-                max="100"
-                step="0.5"
-                value={capacityKg}
-                onChange={(e) => setCapacityKg(e.target.value)}
-              />
-            </FormField>
-          )}
+          <FormField
+            label={deviceType === "lpg_edge_node" ? "Rated Fuel Capacity (kg)" : "Load Capacity (kg)"}
+            htmlFor="capInput"
+          >
+            <Input
+              id="capInput"
+              type="number"
+              min="0.1"
+              max="500"
+              step="0.5"
+              value={capacityKg}
+              onChange={(e) => setCapacityKg(e.target.value)}
+            />
+          </FormField>
 
           <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2 border-t border-rule">
             <Button

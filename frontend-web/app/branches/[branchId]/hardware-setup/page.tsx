@@ -6,6 +6,7 @@ import { HardwareSetupView } from "@/components/workspace/hardware/HardwareSetup
 import {
   getBranch,
   getBranchDeviceDiscoveries,
+  getBranchDevices,
   getBranchGateways,
   getCurrentGatewayClaim,
   getMembership,
@@ -22,13 +23,14 @@ interface HardwareSetupPageProps {
 export default async function HardwareSetupPage({ params }: HardwareSetupPageProps) {
   const { branchId } = await params;
 
-  const [membershipRes, branchRes, gatewaysRes, claimRes, discoveriesRes] =
+  const [membershipRes, branchRes, gatewaysRes, claimRes, discoveriesRes, devicesRes] =
     await Promise.all([
       getMembership(),
       getBranch(branchId),
       getBranchGateways(branchId),
       getCurrentGatewayClaim(branchId),
       getBranchDeviceDiscoveries(branchId),
+      getBranchDevices(branchId),
     ]);
 
   if (!membershipRes.ok && membershipRes.status === 401) {
@@ -70,6 +72,7 @@ export default async function HardwareSetupPage({ params }: HardwareSetupPagePro
   const gateways = gatewaysRes.ok && gatewaysRes.value ? gatewaysRes.value : [];
   const currentClaim = claimRes.ok ? claimRes.value : null;
   const discoveries = discoveriesRes.ok && discoveriesRes.value ? discoveriesRes.value : [];
+  const devices = devicesRes.ok && devicesRes.value ? devicesRes.value : [];
 
   return (
     <BranchWorkspaceShell
@@ -78,20 +81,16 @@ export default async function HardwareSetupPage({ params }: HardwareSetupPagePro
       userRole={role}
     >
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold leading-tight tracking-tight text-ink">
-            Hardware & Gateway Setup
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            Commission and monitor your Raspberry Pi 5 edge gateway and discover connected IoT devices.
-          </p>
-        </div>
+        <h1 className="text-2xl font-semibold leading-tight tracking-tight text-ink">
+          Hardware & Gateway Setup
+        </h1>
 
         <HardwareSetupView
           branchId={branchId}
           initialGateways={gateways}
           initialClaim={currentClaim}
           initialDiscoveries={discoveries}
+          initialDevices={devices}
           isOwner={isOwner}
         />
       </div>

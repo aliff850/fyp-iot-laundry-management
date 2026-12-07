@@ -1345,6 +1345,20 @@ export interface DeviceDiscoveryItem {
   gateway_id: string;
 }
 
+export interface BranchDeviceItem {
+  id: string;
+  gateway_id: string;
+  gateway_status: string;
+  source_id: string;
+  device_type: "washer" | "dryer" | "washer_dryer" | "lpg_edge_node" | string;
+  source_kind: "physical" | "simulated" | "vendor" | string;
+  label: string;
+  status: "active" | "maintenance" | "retired" | string;
+  capacity_kg: number | null;
+  approved_at: string;
+  updated_at: string;
+}
+
 export async function getBranchGateways(branchId: string): Promise<Result<GatewayItem[]>> {
   const result = await businessRequest<{ gateways: GatewayItem[] }>(`/branches/${branchId}/gateways`);
   if (!result.ok) return result;
@@ -1361,6 +1375,12 @@ export async function getBranchDeviceDiscoveries(branchId: string): Promise<Resu
   const result = await businessRequest<{ discoveries: DeviceDiscoveryItem[] }>(`/branches/${branchId}/device-discoveries`);
   if (!result.ok) return result;
   return { ok: true, value: result.value?.discoveries ?? [] };
+}
+
+export async function getBranchDevices(branchId: string): Promise<Result<BranchDeviceItem[]>> {
+  const result = await businessRequest<{ devices: BranchDeviceItem[] }>(`/branches/${branchId}/devices`);
+  if (!result.ok) return result;
+  return { ok: true, value: result.value?.devices ?? [] };
 }
 
 

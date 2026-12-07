@@ -102,7 +102,8 @@ class EdgeSyncWorker:
             cursor.execute("""SELECT p.source_id,p.boot_id,p.sequence,p.state_payload,p.last_seen_at
                 FROM machine_presence p JOIN device_registry d
                   ON d.gateway_id=p.gateway_id AND d.source_id=p.source_id
-                WHERE p.gateway_id=%s AND d.status='active' AND d.source_kind='simulated'
+                WHERE p.gateway_id=%s AND d.status IN ('active', 'maintenance')
+                  AND d.source_kind='simulated' AND d.cloud_sync_state='synced'
                   AND p.last_seen_at >= UTC_TIMESTAMP(6)-INTERVAL 45 SECOND""",
                 (self.gateway_id,))
             states = cursor.fetchall()
@@ -148,7 +149,8 @@ class EdgeSyncWorker:
                         continue
                     with self.get_db_connection().cursor() as cursor:
                         cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s
-                            AND source_id=%s AND status='active' AND source_kind='simulated'""",
+                            AND source_id=%s AND status IN ('active', 'maintenance')
+                            AND source_kind='simulated' AND cloud_sync_state='synced'""",
                             (self.gateway_id, source_id))
                         if not cursor.fetchone():
                             self.get_db_connection().rollback()
@@ -311,32 +313,44 @@ class EdgeSyncWorker:
         read_conn = self.get_state_db_connection()
         with read_conn.cursor() as cursor:
             cursor.execute(
-                """SELECT source_id, mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio,
-                          mq6_ro_kohm, mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
-                          cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg, updated_by
-                   FROM lpg_node_config
-                   WHERE gateway_id=%s
-                   ORDER BY source_id ASC""",
+                """SELECT c.source_id, c.mq6_vcc_v, c.mq6_rl_kohm, c.mq6_divider_ratio,
+                          c.mq6_ro_kohm, c.mq6_baseline_v, c.gas_warn_ppm, c.gas_crit_ppm,
+                          c.cylinder_tare_kg, c.rated_capacity_kg, c.stability_tolerance_kg, c.updated_by
+                   FROM lpg_node_config c
+                   JOIN device_registry d
+                     ON d.gateway_id=c.gateway_id AND d.source_id=c.source_id
+                   WHERE c.gateway_id=%s
+                     AND d.status IN ('active', 'maintenance')
+                     AND d.cloud_sync_state='synced'
+                   ORDER BY c.source_id ASC""",
                 (self.gateway_id,),
             )
             cfg_rows = cursor.fetchall()
             cursor.execute(
-                """SELECT session_id, source_id, status, session_kind, incident_id, started_by, service_note,
-                          started_at, completed_at, completed_by, new_tare_kg,
-                          new_capacity_kg, verified_samples_json
-                   FROM lpg_maintenance_sessions
-                   WHERE gateway_id=%s AND status='active'
-                   ORDER BY started_at DESC""",
+                """SELECT s.session_id, s.source_id, s.status, s.session_kind, s.incident_id,
+                          s.started_by, s.service_note, s.started_at, s.completed_at,
+                          s.completed_by, s.new_tare_kg, s.new_capacity_kg, s.verified_samples_json
+                   FROM lpg_maintenance_sessions s
+                   JOIN device_registry d
+                     ON d.gateway_id=s.gateway_id AND d.source_id=s.source_id
+                   WHERE s.gateway_id=%s AND s.status='active'
+                     AND d.status IN ('active', 'maintenance')
+                     AND d.cloud_sync_state='synced'
+                   ORDER BY s.started_at DESC""",
                 (self.gateway_id,),
             )
             active_rows = cursor.fetchall()
             cursor.execute(
-                """SELECT session_id, source_id, status, session_kind, incident_id, started_by, service_note,
-                          started_at, completed_at, completed_by, new_tare_kg,
-                          new_capacity_kg, verified_samples_json
-                   FROM lpg_maintenance_sessions
-                   WHERE gateway_id=%s AND status != 'active'
-                   ORDER BY started_at DESC
+                """SELECT s.session_id, s.source_id, s.status, s.session_kind, s.incident_id,
+                          s.started_by, s.service_note, s.started_at, s.completed_at,
+                          s.completed_by, s.new_tare_kg, s.new_capacity_kg, s.verified_samples_json
+                   FROM lpg_maintenance_sessions s
+                   JOIN device_registry d
+                     ON d.gateway_id=s.gateway_id AND d.source_id=s.source_id
+                   WHERE s.gateway_id=%s AND s.status != 'active'
+                     AND d.status IN ('active', 'maintenance')
+                     AND d.cloud_sync_state='synced'
+                   ORDER BY s.started_at DESC
                    LIMIT 20""",
                 (self.gateway_id,),
             )
@@ -417,6 +431,7 @@ class EdgeSyncWorker:
                        WHERE p.gateway_id=%s
                          AND d.device_type='lpg_edge_node'
                          AND d.status IN ('active', 'maintenance')
+                         AND d.cloud_sync_state='synced'
                          AND p.gateway_receipt_at >= UTC_TIMESTAMP(6) - INTERVAL 120 SECOND""",
                     (self.gateway_id,),
                 )
@@ -1091,6 +1106,7 @@ class EdgeSyncWorker:
                     self.status = "active"
                     self.branch_id = data.get("branch_id")
                     self.config_revision = data.get("config_revision", 1)
+                    self.sync_local_devices()
                     self.sync_device_config()
                     return True
                 if data.get("status") in {"expired", "revoked", "replaced"}:
@@ -1104,6 +1120,121 @@ class EdgeSyncWorker:
         except Exception as e:
             logger.debug("Claim status poll failed: %s", e)
         return False
+
+    def sync_local_devices(self) -> int:
+        """Uploads locally Pi-commissioned devices (cloud_sync_state='pending_sync') to cloud."""
+        if self.status != "active" or not self.gateway_id or not self.credential:
+            return 0
+        try:
+            read_conn = self.get_state_db_connection()
+            with read_conn.cursor() as cursor:
+                cursor.execute(
+                    """SELECT source_id, device_type, source_kind, label, capacity_kg, capabilities
+                       FROM device_registry
+                       WHERE gateway_id=%s
+                         AND status IN ('active', 'maintenance')
+                         AND cloud_sync_state='pending_sync'
+                       ORDER BY local_approved_at ASC, source_id ASC
+                       LIMIT 50""",
+                    (self.gateway_id,),
+                )
+                pending = cursor.fetchall()
+        except Exception as err:
+            err_code = err.args[0] if getattr(err, "args", None) else None
+            if err_code in (1054, 1146):
+                # Migration 015 not applied yet; skip cleanly without interrupting live sync.
+                return 0
+            logger.warning("Failed to read pending local devices: %s", type(err).__name__)
+            return 0
+
+        if not pending:
+            return 0
+
+        payload_devices = []
+        for row in pending:
+            caps = self._parse_json_obj(row.get("capabilities"))
+            cap_val = row.get("capacity_kg")
+            try:
+                cap_num = float(cap_val) if cap_val is not None else None
+            except (TypeError, ValueError):
+                cap_num = None
+            payload_devices.append({
+                "source_id": row["source_id"],
+                "device_type": row["device_type"],
+                "source_kind": row.get("source_kind") or "physical",
+                "label": row.get("label") or row["source_id"],
+                "capacity_kg": cap_num,
+                "capabilities": caps,
+            })
+
+        try:
+            res = self.session.post(
+                f"{CLOUD_BASE_URL}/edge/devices/sync",
+                json={"devices": payload_devices},
+                headers={"Authorization": f"Bearer {self.credential}"},
+                timeout=API_TIMEOUT_SECONDS,
+            )
+            if res.status_code != 200:
+                logger.warning(
+                    "Local device sync returned HTTP %s; retaining pending_sync devices.",
+                    res.status_code,
+                )
+                return 0
+            body = res.json()
+            synced_rows = body.get("devices")
+            if not isinstance(synced_rows, list):
+                logger.warning("Malformed /edge/devices/sync response; retaining pending_sync devices.")
+                return 0
+            new_rev = body.get("config_revision")
+            write_conn = self.get_db_connection()
+            with write_conn.cursor() as cursor:
+                for item in synced_rows:
+                    if not isinstance(item, dict) or not item.get("source_id") or not item.get("cloud_device_id"):
+                        continue
+                    cursor.execute(
+                        """UPDATE device_registry
+                           SET cloud_device_id=%s,
+                               device_type=%s,
+                               source_kind=%s,
+                               label=%s,
+                               status=%s,
+                               capacity_kg=%s,
+                               capabilities=%s,
+                               cloud_sync_state='synced',
+                               config_revision=%s,
+                               updated_at=CURRENT_TIMESTAMP
+                           WHERE gateway_id=%s AND source_id=%s""",
+                        (
+                            item["cloud_device_id"],
+                            item.get("device_type") or "washer",
+                            item.get("source_kind") or "physical",
+                            item.get("label") or item["source_id"],
+                            item.get("status") or "active",
+                            item.get("capacity_kg"),
+                            json.dumps(item.get("capabilities") or {}),
+                            int(new_rev) if isinstance(new_rev, int) else self.config_revision,
+                            self.gateway_id,
+                            item["source_id"],
+                        ),
+                    )
+                if isinstance(new_rev, int) and new_rev > self.config_revision:
+                    cursor.execute(
+                        """UPDATE gateway_configuration
+                           SET config_revision=%s, updated_at=CURRENT_TIMESTAMP
+                           WHERE gateway_id=%s""",
+                        (new_rev, self.gateway_id),
+                    )
+            write_conn.commit()
+            if isinstance(new_rev, int) and new_rev > self.config_revision:
+                self.config_revision = new_rev
+            if synced_rows:
+                logger.info("Synced %d locally commissioned device(s) to cloud (rev=%d).", len(synced_rows), self.config_revision)
+            return len(synced_rows)
+        except Exception as err:
+            if self.connection and self.connection.open:
+                self.connection.rollback()
+            logger.warning("Local device sync failed: %s", type(err).__name__)
+            return 0
 
     def sync_device_config(self):
         """Fetches approved device list from cloud GET /edge/config and updates local registry."""
@@ -1123,15 +1254,23 @@ class EdgeSyncWorker:
                 if (not isinstance(devices, list) or data.get("gateway_id") != self.gateway_id
                         or data.get("branch_id") != self.branch_id):
                     raise ValueError("Cloud device configuration has invalid identity or device list")
+                new_rev = int(data.get("config_revision", 1))
                 conn = self.get_db_connection()
                 with conn.cursor() as cursor:
-                    cursor.execute("UPDATE device_registry SET status='retired' WHERE status='active' AND gateway_id=%s", (self.gateway_id,))
+                    cursor.execute(
+                        """UPDATE device_registry
+                           SET status='retired'
+                           WHERE status IN ('active', 'maintenance')
+                             AND gateway_id=%s
+                             AND cloud_sync_state='synced'""",
+                        (self.gateway_id,),
+                    )
                     for d in devices:
                         cursor.execute(
                             """INSERT INTO device_registry
                                (source_id, gateway_id, cloud_device_id, device_type, source_kind, label,
-                                status, capacity_kg, capabilities, config_revision)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                status, capacity_kg, capabilities, config_revision, cloud_sync_state)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'synced')
                                ON DUPLICATE KEY UPDATE
                                    gateway_id = VALUES(gateway_id),
                                    cloud_device_id = VALUES(cloud_device_id),
@@ -1142,6 +1281,7 @@ class EdgeSyncWorker:
                                    capacity_kg = VALUES(capacity_kg),
                                    capabilities = VALUES(capabilities),
                                    config_revision = VALUES(config_revision),
+                                   cloud_sync_state = 'synced',
                                    updated_at = CURRENT_TIMESTAMP""",
                             (
                                 d["source_id"],
@@ -1153,11 +1293,17 @@ class EdgeSyncWorker:
                                 d["status"],
                                 d.get("capacity_kg"),
                                 json.dumps(d.get("capabilities", {})),
-                                data.get("config_revision", 1),
+                                new_rev,
                             ),
                         )
+                    cursor.execute(
+                        """UPDATE gateway_configuration
+                           SET config_revision=%s, updated_at=CURRENT_TIMESTAMP
+                           WHERE gateway_id=%s""",
+                        (new_rev, self.gateway_id),
+                    )
                 conn.commit()
-                self.config_revision = data.get("config_revision", 1)
+                self.config_revision = new_rev
                 logger.info("Synchronized %d approved device(s) from cloud config (rev=%d).", len(devices), self.config_revision)
         except Exception as e:
             if self.connection and self.connection.open:
@@ -1175,7 +1321,8 @@ class EdgeSyncWorker:
                 """SELECT candidate_id, source_id, proposed_type, evidence_quality,
                           first_seen_at, last_seen_at
                    FROM device_discoveries
-                   WHERE gateway_id=%s AND is_synced = 0 AND rejection_reason IS NULL
+                   WHERE gateway_id=%s AND is_synced = 0
+                     AND rejection_reason IS NULL AND decision = 'pending'
                    LIMIT 20"""
                 , (self.gateway_id,)
             )
@@ -1243,12 +1390,17 @@ class EdgeSyncWorker:
         conn = self.get_state_db_connection()
         with conn.cursor() as cursor:
             sql = """
-                SELECT id, record_id, source_id, boot_id, sequence, gateway_receipt_at,
-                       recorded_at, data_payload, device_id, source_kind, source_time_quality,
-                       quality_metadata
-                FROM sensor_telemetry
-                WHERE is_synced = 0 AND quarantine_reason IS NULL AND gateway_id = %s
-                ORDER BY id ASC
+                SELECT t.id, t.record_id, t.source_id, t.boot_id, t.sequence, t.gateway_receipt_at,
+                       t.recorded_at, t.data_payload, t.device_id, t.source_kind, t.source_time_quality,
+                       t.quality_metadata
+                FROM sensor_telemetry t
+                JOIN device_registry d
+                  ON d.gateway_id = t.gateway_id AND d.source_id = t.source_id
+                WHERE t.is_synced = 0 AND t.quarantine_reason IS NULL
+                  AND t.gateway_id = %s
+                  AND d.status IN ('active', 'maintenance')
+                  AND d.cloud_sync_state = 'synced'
+                ORDER BY t.id ASC
                 LIMIT %s;
             """
             cursor.execute(sql, (self.gateway_id, limit))
@@ -1418,11 +1570,17 @@ class EdgeSyncWorker:
         """Upload durable simulator outcomes; only explicit committed IDs are acknowledged."""
         conn = self.get_db_connection()
         with conn.cursor() as cursor:
-            cursor.execute("""SELECT cycle_id,source_id,program_id,price_myr,target_seconds,
-                running_seconds,outcome,started_at,finished_at FROM machine_cycles
-                WHERE gateway_id=%s AND cloud_acknowledged_at IS NULL
-                AND cloud_rejection_reason IS NULL
-                ORDER BY finished_at,cycle_id LIMIT 50""", (self.gateway_id,))
+            cursor.execute("""SELECT m.cycle_id,m.source_id,m.program_id,m.price_myr,m.target_seconds,
+                m.running_seconds,m.outcome,m.started_at,m.finished_at
+                FROM machine_cycles m
+                JOIN device_registry d
+                  ON d.gateway_id=m.gateway_id AND d.source_id=m.source_id
+                WHERE m.gateway_id=%s AND m.cloud_acknowledged_at IS NULL
+                AND m.cloud_rejection_reason IS NULL
+                AND m.cloud_eligible = 1
+                AND d.status IN ('active', 'maintenance')
+                AND d.cloud_sync_state = 'synced'
+                ORDER BY m.finished_at,m.cycle_id LIMIT 50""", (self.gateway_id,))
             rows = cursor.fetchall()
             if not rows:
                 conn.rollback()
@@ -1507,12 +1665,16 @@ class EdgeSyncWorker:
             conn = self.get_db_connection()
             with conn.cursor() as cursor:
                 cursor.execute(
-                    """SELECT transition_id, source_id, episode_id, domain, condition_key,
-                              transition_type, severity, fault_code, fault_name, summary,
-                              rule_version, revision, evidence_json, occurred_at
-                       FROM edge_incident_outbox
-                       WHERE gateway_id=%s AND is_synced=0
-                       ORDER BY id ASC
+                    """SELECT o.transition_id, o.source_id, o.episode_id, o.domain, o.condition_key,
+                              o.transition_type, o.severity, o.fault_code, o.fault_name, o.summary,
+                              o.rule_version, o.revision, o.evidence_json, o.occurred_at
+                       FROM edge_incident_outbox o
+                       JOIN device_registry d
+                         ON d.gateway_id=o.gateway_id AND d.source_id=o.source_id
+                       WHERE o.gateway_id=%s AND o.is_synced=0
+                         AND d.status IN ('active', 'maintenance')
+                         AND d.cloud_sync_state='synced'
+                       ORDER BY o.id ASC
                        LIMIT 25""",
                     (self.gateway_id,),
                 )
@@ -1614,6 +1776,10 @@ class EdgeSyncWorker:
 
 def run_worker_iteration(worker: EdgeSyncWorker) -> None:
     worker.refresh_gateway_state()
+    if worker.status == "awaiting_confirmation":
+        worker.refresh_cloud_gateway_status()
+    if worker.status == "active":
+        worker.sync_local_devices()
     worker.sync_machine_operations()
     worker.sync_lpg_operations()
     worker.sync_lpg_presence()

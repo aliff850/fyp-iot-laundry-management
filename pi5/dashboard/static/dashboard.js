@@ -921,21 +921,46 @@ function renderOverview(snapshot) {
   renderDiscoveries(snapshot.discoveries || []);
 }
 
+let localCommissionHandlers = {
+  openApprove: null,
+  dismiss: null,
+};
+
 function renderDiscoveries(discoveries) {
   const section = byId("discoveriesSection");
   const list = byId("discoveriesList");
   list.replaceChildren();
   section.classList.toggle("hidden", discoveries.length === 0);
   for (const device of discoveries) {
-    const card = text("article", "min-w-0 rounded-lg border border-rule bg-raised p-4", "");
-    card.append(text("h3", "break-all text-sm font-semibold text-ink", device.source_id));
+    const card = text("article", "min-w-0 rounded-lg border border-rule bg-raised p-4 flex flex-col justify-between gap-3", "");
+    const top = text("div", "min-w-0", "");
+    top.append(text("h3", "break-all text-sm font-semibold text-ink", device.source_id));
     const facts = text("dl", "mt-3", "");
     facts.append(
       metadata("Suggested type", device.suggested_type || "Unknown"),
       metadata("Last seen", dateLabel(device.last_seen_at)),
-      metadata("Cloud delivery", device.cloud_delivery === "received" ? "Received" : device.cloud_delivery === "rejected" ? "Rejected" : "Pending"),
     );
-    card.append(facts);
+    top.append(facts);
+    card.append(top);
+    if (device.candidate_id && typeof localCommissionHandlers.openApprove === "function") {
+      const actions = text("div", "flex flex-col gap-2 border-t border-rule pt-3 sm:flex-row", "");
+      const approveBtn = text(
+        "button",
+        "inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-full bg-navy px-4 text-xs font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent",
+        "Approve & Commission",
+      );
+      approveBtn.type = "button";
+      approveBtn.addEventListener("click", () => localCommissionHandlers.openApprove(device));
+      const dismissBtn = text(
+        "button",
+        "inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-surface px-4 text-xs font-medium text-muted transition-colors hover:border-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+        "Dismiss",
+      );
+      dismissBtn.type = "button";
+      dismissBtn.addEventListener("click", () => localCommissionHandlers.dismiss(device));
+      actions.append(approveBtn, dismissBtn);
+      card.append(actions);
+    }
     list.append(card);
   }
 }
@@ -3635,12 +3660,313 @@ if (page === "overview") {
           if (!document.hidden && setupAuthenticated) updateSetup();
         }, 5000);
       }
+      await refreshSetupDevices();
     } catch {
       if (setupAuthenticated) {
         byId("setupContent")?.classList.remove("hidden");
         const setupStateEl = byId("setupState");
         if (setupStateEl) setupStateEl.textContent = "Gateway setup status is unavailable";
       }
+    }
+  }
+
+  // --- Local Pi-First Device Commissioning (Installer Code Protected) ---
+  const commissionModal = byId("localCommissionModal");
+  const commissionForm = byId("localCommissionForm");
+  const commissionTitle = byId("localCommissionTitle");
+  const commissionError = byId("localCommissionError");
+  const commissionSourceEl = byId("localCommissionSourceId");
+  const commissionLabelInput = byId("localCommissionLabel");
+  const commissionTypeSelect = byId("localCommissionType");
+  const commissionKindSelect = byId("localCommissionSourceKind");
+  const commissionCapInput = byId("localCommissionCapacity");
+  const commissionCapLabel = byId("localCommissionCapLabel");
+  const commissionSubmitBtn = byId("submitLocalCommissionBtn");
+  const setupDevicesList = byId("setupDevicesList");
+  const setupRetiredWrap = byId("setupRetiredWrap");
+  const setupRetiredList = byId("setupRetiredList");
+  const toggleRetiredBtn = byId("toggleRetiredDevicesBtn");
+
+  let showRetiredLocal = false;
+  let commissionContext = null; // { mode: "approve" | "edit" | "recommission", candidateId?, sourceId }
+
+  function showCommissionError(message) {
+    if (!commissionError) return;
+    commissionError.textContent = message;
+    commissionError.classList.remove("hidden");
+  }
+
+  function clearCommissionError() {
+    if (!commissionError) return;
+    commissionError.textContent = "";
+    commissionError.classList.add("hidden");
+  }
+
+  function syncCommissionCapacityLabel() {
+    if (!commissionCapLabel || !commissionTypeSelect) return;
+    commissionCapLabel.textContent = commissionTypeSelect.value === "lpg_edge_node"
+      ? "Rated fuel capacity (kg)"
+      : "Load capacity (kg)";
+  }
+
+  commissionTypeSelect?.addEventListener("change", () => {
+    syncCommissionCapacityLabel();
+    if (commissionContext?.mode === "approve" && commissionKindSelect) {
+      commissionKindSelect.value = commissionTypeSelect.value === "lpg_edge_node" ? "physical" : "simulated";
+    }
+  });
+
+  function requireInstallerUnlocked() {
+    if (setupAuthenticated) return true;
+    showLoginError("Unlock Gateway Setup with the Installer Code first to manage devices.");
+    codeInput?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    codeInput?.focus?.();
+    return false;
+  }
+
+  function openLocalCommissionModal({ mode, candidateId = null, sourceId, deviceType, sourceKind, label, capacityKg }) {
+    if (!requireInstallerUnlocked() || !commissionModal) return;
+    clearCommissionError();
+    commissionContext = { mode, candidateId, sourceId };
+    if (commissionTitle) {
+      commissionTitle.textContent = mode === "edit"
+        ? "Edit Local Device"
+        : mode === "recommission"
+          ? "Re-commission Device"
+          : "Commission Local Device";
+    }
+    if (commissionSubmitBtn) {
+      commissionSubmitBtn.textContent = mode === "edit"
+        ? "Save Changes"
+        : mode === "recommission"
+          ? "Re-commission Device"
+          : "Commission Device";
+    }
+    if (commissionSourceEl) commissionSourceEl.textContent = sourceId;
+    if (commissionLabelInput) commissionLabelInput.value = label || sourceId;
+    if (commissionTypeSelect) commissionTypeSelect.value = deviceType || "washer";
+    if (commissionKindSelect) {
+      commissionKindSelect.value = sourceKind || (deviceType === "lpg_edge_node" ? "physical" : "simulated");
+    }
+    if (commissionCapInput) {
+      commissionCapInput.value = capacityKg !== null && capacityKg !== undefined ? String(capacityKg) : "";
+    }
+    syncCommissionCapacityLabel();
+    if (!commissionModal.open) commissionModal.showModal?.();
+  }
+
+  byId("closeLocalCommissionBtn")?.addEventListener("click", () => commissionModal?.close?.());
+  byId("cancelLocalCommissionBtn")?.addEventListener("click", () => commissionModal?.close?.());
+
+  commissionForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!commissionContext) return;
+    clearCommissionError();
+    const payload = {
+      label: commissionLabelInput?.value.trim() || "",
+      device_type: commissionTypeSelect?.value || "washer",
+      source_kind: commissionKindSelect?.value || "simulated",
+      capacity_kg: commissionCapInput?.value.trim() ? Number(commissionCapInput.value) : null,
+    };
+    if (commissionSubmitBtn) commissionSubmitBtn.disabled = true;
+    try {
+      const endpoint = commissionContext.mode === "approve"
+        ? `/api/setup/discoveries/${encodeURIComponent(commissionContext.candidateId)}/approve`
+        : commissionContext.mode === "edit"
+          ? `/api/setup/devices/${encodeURIComponent(commissionContext.sourceId)}`
+          : `/api/setup/devices/${encodeURIComponent(commissionContext.sourceId)}/recommission`;
+      const method = commissionContext.mode === "edit" ? "PATCH" : "POST";
+      const response = await fetch(endpoint, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Setup-CSRF": setupCsrf,
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+        },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showCommissionError(result.error || "Could not save device configuration.");
+        return;
+      }
+      commissionModal?.close?.();
+      await Promise.all([refreshSetupDevices(), refresh()]);
+    } catch {
+      showCommissionError("Could not reach the Pi dashboard server.");
+    } finally {
+      if (commissionSubmitBtn) commissionSubmitBtn.disabled = false;
+    }
+  });
+
+  async function dismissLocalDiscovery(device) {
+    if (!requireInstallerUnlocked() || !device?.candidate_id) return;
+    try {
+      const response = await fetch(`/api/setup/discoveries/${encodeURIComponent(device.candidate_id)}/dismiss`, {
+        method: "POST",
+        headers: {
+          "X-Setup-CSRF": setupCsrf,
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+        },
+      });
+      if (response.ok) {
+        await Promise.all([refreshSetupDevices(), refresh()]);
+      }
+    } catch {
+      // Next refresh keeps state accurate
+    }
+  }
+
+  async function retirePreSyncLocalDevice(device) {
+    if (!requireInstallerUnlocked() || !device?.source_id) return;
+    try {
+      const response = await fetch(`/api/setup/devices/${encodeURIComponent(device.source_id)}/retire`, {
+        method: "POST",
+        headers: {
+          "X-Setup-CSRF": setupCsrf,
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+        },
+      });
+      if (response.ok) {
+        await Promise.all([refreshSetupDevices(), refresh()]);
+      }
+    } catch {
+      // Next refresh keeps state accurate
+    }
+  }
+
+  localCommissionHandlers.openApprove = device => {
+    const suggestedType = device.suggested_type || "washer";
+    const hintedKind = device.evidence_quality?.source_kind_hint
+      || (suggestedType === "lpg_edge_node" ? "physical" : "simulated");
+    openLocalCommissionModal({
+      mode: "approve",
+      candidateId: device.candidate_id,
+      sourceId: device.source_id,
+      deviceType: suggestedType,
+      sourceKind: hintedKind,
+      label: device.source_id,
+      capacityKg: suggestedType === "lpg_edge_node" ? 14 : 10,
+    });
+  };
+  localCommissionHandlers.dismiss = dismissLocalDiscovery;
+
+  toggleRetiredBtn?.addEventListener("click", () => {
+    showRetiredLocal = !showRetiredLocal;
+    setupRetiredWrap?.classList.toggle("hidden", !showRetiredLocal);
+    if (toggleRetiredBtn) {
+      toggleRetiredBtn.textContent = showRetiredLocal
+        ? "Hide retired / dismissed"
+        : `Show retired / dismissed (${toggleRetiredBtn.dataset.count || 0})`;
+    }
+  });
+
+  async function refreshSetupDevices() {
+    if (!setupAuthenticated || !setupDevicesList) return;
+    try {
+      const response = await fetch("/api/setup/devices", {
+        cache: "no-store",
+        headers: { Accept: "application/json", "X-Requested-With": "fetch" },
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data.csrf_token) setupCsrf = data.csrf_token;
+      const devices = Array.isArray(data.devices) ? data.devices : [];
+      const retired = Array.isArray(data.retired_or_dismissed) ? data.retired_or_dismissed : [];
+      const isPaired = data.gateway_status === "active";
+
+      setupDevicesList.replaceChildren();
+      if (!devices.length) {
+        setupDevicesList.append(text("p", "text-xs text-muted md:col-span-2", "No devices commissioned yet. Connect an ESP32 node or simulator over MQTT and approve it under Uncommissioned devices."));
+      } else {
+        for (const dev of devices) {
+          const isSynced = dev.cloud_sync_state === "synced";
+          const syncLabel = isSynced
+            ? "Synced — managed in Web App"
+            : isPaired
+              ? "Pending cloud sync"
+              : "Local only — awaiting cloud pairing";
+          const card = text("article", "min-w-0 rounded-lg border border-rule bg-raised p-3.5 flex flex-col justify-between gap-3", "");
+          const head = text("div", "min-w-0", "");
+          head.append(
+            text("h4", "break-words text-sm font-semibold text-ink", dev.label || dev.source_id),
+            text("p", "mt-0.5 break-all font-mono text-xs text-muted", dev.source_id),
+          );
+          const meta = text("dl", "mt-2", "");
+          meta.append(
+            metadata("Type", (dev.device_type || "unknown").replaceAll("_", " ")),
+            metadata("Sync", syncLabel),
+          );
+          head.append(meta);
+          card.append(head);
+
+          if (!isSynced) {
+            const btns = text("div", "flex flex-col gap-2 border-t border-rule pt-2.5 sm:flex-row", "");
+            const editBtn = text(
+              "button",
+              "inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:border-muted focus-visible:outline-2 focus-visible:outline-accent",
+              "Edit",
+            );
+            editBtn.type = "button";
+            editBtn.addEventListener("click", () => openLocalCommissionModal({
+              mode: "edit",
+              sourceId: dev.source_id,
+              deviceType: dev.device_type,
+              sourceKind: dev.source_kind,
+              label: dev.label,
+              capacityKg: dev.capacity_kg,
+            }));
+            const retireBtn = text(
+              "button",
+              "inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-negative/40 bg-negative/10 px-3.5 text-xs font-medium text-negative transition-colors hover:bg-negative/20 focus-visible:outline-2 focus-visible:outline-accent",
+              "Remove",
+            );
+            retireBtn.type = "button";
+            retireBtn.addEventListener("click", () => retirePreSyncLocalDevice(dev));
+            btns.append(editBtn, retireBtn);
+            card.append(btns);
+          }
+          setupDevicesList.append(card);
+        }
+      }
+
+      if (toggleRetiredBtn && setupRetiredWrap && setupRetiredList) {
+        toggleRetiredBtn.dataset.count = String(retired.length);
+        toggleRetiredBtn.classList.toggle("hidden", retired.length === 0);
+        toggleRetiredBtn.textContent = showRetiredLocal
+          ? "Hide retired / dismissed"
+          : `Show retired / dismissed (${retired.length})`;
+        setupRetiredWrap.classList.toggle("hidden", !showRetiredLocal || retired.length === 0);
+        setupRetiredList.replaceChildren();
+        for (const item of retired) {
+          const card = text("article", "min-w-0 rounded-lg border border-rule bg-surface p-3.5 flex flex-col justify-between gap-2.5", "");
+          card.append(
+            text("p", "break-all font-mono text-xs font-semibold text-ink", item.source_id),
+            text("p", "text-xs text-muted capitalize", `${item.status} · ${(item.device_type || "device").replaceAll("_", " ")}`),
+          );
+          const recomBtn = text(
+            "button",
+            "inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-3.5 text-xs font-medium text-ink transition-colors hover:border-muted focus-visible:outline-2 focus-visible:outline-accent",
+            "Re-commission",
+          );
+          recomBtn.type = "button";
+          recomBtn.addEventListener("click", () => openLocalCommissionModal({
+            mode: "recommission",
+            sourceId: item.source_id,
+            deviceType: item.device_type,
+            sourceKind: item.source_kind,
+            label: item.label || item.source_id,
+            capacityKg: item.capacity_kg,
+          }));
+          card.append(recomBtn);
+          setupRetiredList.append(card);
+        }
+      }
+    } catch {
+      // Keep previous list on transient error
     }
   }
 

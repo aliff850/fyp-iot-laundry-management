@@ -434,3 +434,156 @@ def test_edge_sync_skips_machine_telemetry_observations_and_throttles_heartbeat(
     sql_calls = [c.args[0] for c in conn.execute.call_args_list]
     assert not any("insert into public.telemetry_observations" in sql for sql in sql_calls)
     assert any("interval '15 seconds'" in sql for sql in sql_calls)
+
+
+def test_edge_config_includes_maintenance_devices(monkeypatch):
+    conn = MagicMock()
+    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,
+          "status": "active", "config_revision": 5}
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": DEVICE_ID,
+            "source_id": "lpg-node-01",
+            "device_type": "lpg_edge_node",
+            "source_kind": "physical",
+            "label": "Tank 1",
+            "status": "maintenance",
+            "capacity_kg": 14.0,
+            "capabilities": {},
+        }
+    ]
+    monkeypatch.setattr(edge, "_database", mock_db(conn))
+    res = edge.get_gateway_configuration(gw)
+    assert len(res["devices"]) == 1
+    assert res["devices"][0]["status"] == "maintenance"
+    select_sql = [c.args[0] for c in conn.execute.call_args_list if "from public.devices" in c.args[0]][0]
+    assert "status in ('active', 'maintenance')" in select_sql
+
+
+def test_edge_devices_sync_inserts_new_preserves_existing_and_retires_replaced_gateway(monkeypatch):
+    conn = MagicMock()
+    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,
+          "status": "active", "config_revision": 2}
+    old_gw_id = uuid4()
+    old_dev_id = uuid4()
+    existing_maint_id = uuid4()
+    new_dev_id = uuid4()
+    owner_id = uuid4()
+
+    def _exec_side_effect(sql, params=None):
+        cursor = MagicMock()
+        low = " ".join(sql.lower().split())
+        if "from public.gateway_claims" in low:
+            cursor.fetchone.return_value = {"confirmed_by": owner_id}
+        elif "from public.devices d join public.gateways g" in low:
+            src = params[1]
+            if src == "washer-maint":
+                cursor.fetchone.return_value = {
+                    "id": existing_maint_id,
+                    "gateway_id": GATEWAY_ID,
+                    "source_id": "washer-maint",
+                    "device_type": "washer",
+                    "source_kind": "simulated",
+                    "label": "Cloud Edited Label",
+                    "status": "maintenance",
+                    "capacity_kg": 12.0,
+                    "capabilities": {"image_url": "https://cdn/img.jpg"},
+                    "gateway_status": "active",
+                }
+            elif src == "lpg-replaced":
+                cursor.fetchone.return_value = {
+                    "id": old_dev_id,
+                    "gateway_id": old_gw_id,
+                    "source_id": "lpg-replaced",
+                    "device_type": "lpg_edge_node",
+                    "source_kind": "physical",
+                    "label": "Old Tank",
+                    "status": "active",
+                    "capacity_kg": 14.0,
+                    "capabilities": {},
+                    "gateway_status": "replaced",
+                }
+            else:
+                cursor.fetchone.return_value = None
+        elif "insert into public.devices" in low:
+            cursor.fetchone.return_value = {
+                "id": new_dev_id,
+                "source_id": params[3],
+                "device_type": params[4],
+                "source_kind": params[5],
+                "label": params[6],
+                "status": "active",
+                "capacity_kg": params[7],
+                "capabilities": {},
+            }
+        elif "set config_revision = config_revision + 1" in low:
+            cursor.fetchone.return_value = {"config_revision": 3}
+        else:
+            cursor.fetchone.return_value = None
+        return cursor
+
+    conn.execute.side_effect = _exec_side_effect
+    monkeypatch.setattr(edge, "_database", mock_db(conn))
+
+    req = edge.EdgeDevicesSyncRequest(
+        devices=[
+            edge.EdgeCommissionedDevice(
+                source_id="washer-maint",
+                device_type="washer",
+                source_kind="simulated",
+                label="Pi Local Label Should Not Clobber",
+                capacity_kg=10.0,
+            ),
+            edge.EdgeCommissionedDevice(
+                source_id="lpg-replaced",
+                device_type="lpg_edge_node",
+                source_kind="physical",
+                label="Tank 1 New Pi",
+                capacity_kg=14.0,
+            ),
+        ]
+    )
+    res = edge.sync_local_commissioned_devices(req, gw)
+    assert res["rejected"] == []
+    assert res["config_revision"] == 3
+    by_src = {d["source_id"]: d for d in res["devices"]}
+    assert by_src["washer-maint"]["label"] == "Cloud Edited Label"
+    assert by_src["washer-maint"]["status"] == "maintenance"
+    assert by_src["washer-maint"]["capabilities"] == {"image_url": "https://cdn/img.jpg"}
+    assert by_src["lpg-replaced"]["cloud_device_id"] == str(new_dev_id)
+    retired_calls = [
+        c for c in conn.execute.call_args_list
+        if "set status='retired'" in c.args[0].lower() and c.args[1] == (old_dev_id,)
+    ]
+    assert len(retired_calls) == 1
+
+
+def test_list_branch_devices_and_dismiss_discovery(monkeypatch):
+    conn = MagicMock()
+    now = datetime.now(timezone.utc)
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": DEVICE_ID,
+            "gateway_id": GATEWAY_ID,
+            "gateway_status": "active",
+            "source_id": "washer-sim-01",
+            "device_type": "washer",
+            "source_kind": "simulated",
+            "label": "Washer 01",
+            "status": "active",
+            "capacity_kg": 10.0,
+            "approved_at": now,
+            "updated_at": now,
+        }
+    ]
+    monkeypatch.setattr(gateways, "_database", mock_db(conn))
+    monkeypatch.setattr(gateways, "_assert_branch_access", lambda *a, **kw: ({"organization_id": ORG_ID}, {"id": BRANCH_ID}))
+
+    owner_id = uuid4()
+    listed = gateways.list_branch_devices(BRANCH_ID, {"id": owner_id})
+    assert len(listed["devices"]) == 1
+    assert listed["devices"][0]["source_id"] == "washer-sim-01"
+
+    conn.execute.return_value.fetchone.return_value = {"id": uuid4()}
+    dismissed = gateways.dismiss_device_discovery(BRANCH_ID, uuid4(), {"id": owner_id})
+    assert "dismissed" in dismissed["message"].lower()

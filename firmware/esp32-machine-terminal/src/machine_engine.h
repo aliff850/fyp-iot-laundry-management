@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef TERMINAL_SOURCE_ID
+#define TERMINAL_SOURCE_ID "washer-sim-01"
+#endif
+
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -183,7 +187,7 @@ class MachineEngine {
 
   String presencePayload() {
     DynamicJsonDocument message(4096);
-    message["device_id"] = "washer-sim-01";
+    message["device_id"] = TERMINAL_SOURCE_ID;
     message["source_kind"] = "simulated";
     message["boot_id"] = bootId;
     uint32_t sequence = data["sequence"].as<uint32_t>() + 1;
@@ -198,7 +202,7 @@ class MachineEngine {
   void queueSample() {
     if (!ready) return;
     DynamicJsonDocument message(4096);
-    message["device_id"] = "washer-sim-01";
+    message["device_id"] = TERMINAL_SOURCE_ID;
     message["source_kind"] = "simulated";
     message["boot_id"] = bootId;
     uint32_t sequence = data["sequence"].as<uint32_t>() + 1;
@@ -240,7 +244,7 @@ class MachineEngine {
     }
     JsonObject event = events.createNestedObject();
     event["cycle_id"] = cycle["cycle_id"];
-    event["source_id"] = "washer-sim-01";
+    event["source_id"] = TERMINAL_SOURCE_ID;
     event["category"] = "washer";
     event["source_kind"] = "simulated";
     event["program_id"] = cycle["program_id"];
@@ -331,7 +335,7 @@ class MachineEngine {
     if (!ready || cid.length() != 36 || !hasClock()) return "";
     String action = command["action"] | "";
     String reason;
-    if (String(command["source_id"] | "") != "washer-sim-01") reason = "wrong_target";
+    if (String(command["source_id"] | "") != TERMINAL_SOURCE_ID) reason = "wrong_target";
     else if (!command["expires_epoch_ms"].is<uint64_t>() || epochMs() >= command["expires_epoch_ms"].as<uint64_t>()) reason = "expired";
     else if (interruptedOnBoot) reason = "recovering";
     String state = data["state"] | "unknown";
@@ -435,7 +439,7 @@ class MachineEngine {
     }
     JsonObject result = results.createNestedObject();
     result["command_id"] = cid;
-    result["source_id"] = "washer-sim-01";
+    result["source_id"] = TERMINAL_SOURCE_ID;
     result["status"] = reason.length() ? "rejected" : "applied";
     if (reason.length()) result["reason"] = reason;
     else result["reason"] = nullptr;

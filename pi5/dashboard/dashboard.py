@@ -308,10 +308,14 @@ def safe_parse_payload(payload_str):
     return {}
 
 
-def _demo_binding(conn):
+def _local_gateway_binding(conn) -> Dict[str, Any]:
     stored = gateway_config.get_stored_gateway_credentials()
-    binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-    if binding.get("status") != "active" or not binding.get("branch_id"):
+    return gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
+
+
+def _demo_binding(conn):
+    binding = _local_gateway_binding(conn)
+    if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced", "expired"):
         raise ValueError("Gateway is not active")
     return binding
 
@@ -807,7 +811,10 @@ def pair_gateway():
             return jsonify({"error": "Could not reach SpinSense Cloud"}), 502
 
         if resp.status_code != 200:
-            err_msg = resp.json().get("detail", f"Cloud rejected claim (HTTP {resp.status_code})")
+            try:
+                err_msg = resp.json().get("detail", f"Cloud rejected claim (HTTP {resp.status_code})")
+            except ValueError:
+                err_msg = f"Cloud rejected claim (HTTP {resp.status_code})"
             return jsonify({"error": err_msg}), resp.status_code
 
         cloud_res = resp.json()
@@ -830,6 +837,438 @@ def pair_gateway():
             "branch_id": cloud_res.get("branch_id"),
             "confirmation_expires_at": cloud_res.get("confirmation_expires_at"),
             "message": "Code redeemed. Verify fingerprint with the branch owner.",
+        })
+    finally:
+        conn.close()
+
+
+_VALID_LOCAL_DEVICE_TYPES = frozenset({"washer", "dryer", "washer_dryer", "lpg_edge_node"})
+_VALID_LOCAL_SOURCE_KINDS = frozenset({"physical", "simulated", "vendor"})
+_SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def _validate_commissioning_payload(data: Dict[str, Any], default_label: str) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    device_type = str(data.get("device_type") or "").strip().lower()
+    if device_type not in _VALID_LOCAL_DEVICE_TYPES:
+        return None, "Select a valid device type (washer, dryer, washer_dryer, or lpg_edge_node)."
+    source_kind = str(data.get("source_kind") or ("physical" if device_type == "lpg_edge_node" else "simulated")).strip().lower()
+    if source_kind not in _VALID_LOCAL_SOURCE_KINDS:
+        return None, "Select a valid source kind (physical, simulated, or vendor)."
+    raw_label = str(data.get("label") if data.get("label") is not None else default_label)
+    cleaned_label = " ".join(raw_label.strip().split())
+    if not cleaned_label or len(cleaned_label) > 120:
+        return None, "Device label must be 1 to 120 characters."
+    raw_cap = data.get("capacity_kg")
+    capacity_kg: Optional[float] = None
+    if raw_cap not in (None, ""):
+        cap_val = _finite_number(raw_cap)
+        if cap_val is None or not 0.1 <= cap_val <= 500.0:
+            return None, "Capacity must be between 0.1 and 500 kg."
+        capacity_kg = round(cap_val, 2)
+    return {
+        "device_type": device_type,
+        "source_kind": source_kind,
+        "label": cleaned_label,
+        "capacity_kg": capacity_kg,
+    }, None
+
+
+@app.route("/api/setup/devices", methods=["GET"])
+@_setup_auth_required
+def list_setup_devices():
+    """Return locally commissioned devices, pending discoveries, and retired/dismissed items."""
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state.get("gateway_id")
+        devices: List[Dict[str, Any]] = []
+        retired_or_dismissed: List[Dict[str, Any]] = []
+        discoveries: List[Dict[str, Any]] = []
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, cloud_device_id, device_type, source_kind, label,
+                          status, capacity_kg, approval_origin, cloud_sync_state, updated_at
+                   FROM device_registry
+                   WHERE gateway_id=%s
+                   ORDER BY CASE WHEN status='active' THEN 0 WHEN status='maintenance' THEN 1 ELSE 2 END,
+                            device_type, label, source_id""",
+                (gw_id,),
+            )
+            for row in cursor.fetchall():
+                item = {
+                    "source_id": row["source_id"],
+                    "cloud_device_id": row.get("cloud_device_id"),
+                    "device_type": row["device_type"],
+                    "source_kind": row.get("source_kind") or "physical",
+                    "label": row["label"],
+                    "status": str(row.get("status") or "active").lower(),
+                    "capacity_kg": _finite_number(row.get("capacity_kg")),
+                    "approval_origin": row.get("approval_origin") or "local_pi",
+                    "cloud_sync_state": row.get("cloud_sync_state") or ("synced" if row.get("cloud_device_id") else "pending_sync"),
+                    "updated_at": _utc_iso(row.get("updated_at")),
+                }
+                if item["status"] == "retired":
+                    retired_or_dismissed.append({**item, "kind": "retired"})
+                else:
+                    devices.append(item)
+
+            cursor.execute(
+                """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                          d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason,
+                          d.decision
+                   FROM device_discoveries d
+                   LEFT JOIN device_registry r
+                     ON r.gateway_id=d.gateway_id AND r.source_id=d.source_id
+                    AND r.status IN ('active', 'maintenance')
+                   WHERE d.gateway_id=%s AND r.source_id IS NULL
+                   ORDER BY d.last_seen_at DESC, d.source_id""",
+                (gw_id,),
+            )
+            seen_retired_sources = {item["source_id"] for item in retired_or_dismissed}
+            for row in cursor.fetchall():
+                decision = str(row.get("decision") or "pending").lower()
+                evidence = safe_parse_payload(row.get("evidence_quality"))
+                if not isinstance(evidence, dict):
+                    evidence = {}
+                if decision == "dismissed":
+                    if row["source_id"] not in seen_retired_sources:
+                        retired_or_dismissed.append({
+                            "kind": "dismissed",
+                            "candidate_id": row["candidate_id"],
+                            "source_id": row["source_id"],
+                            "device_type": row.get("proposed_type") or "washer",
+                            "source_kind": evidence.get("source_kind_hint") or ("physical" if row.get("proposed_type") == "lpg_edge_node" else "simulated"),
+                            "label": row["source_id"],
+                            "status": "dismissed",
+                            "last_seen_at": _utc_iso(row.get("last_seen_at")),
+                        })
+                elif decision == "pending" and row["source_id"] not in seen_retired_sources:
+                    discoveries.append({
+                        "candidate_id": row["candidate_id"],
+                        "source_id": row["source_id"],
+                        "suggested_type": row.get("proposed_type"),
+                        "evidence_quality": evidence,
+                        "first_seen_at": _utc_iso(row.get("first_seen_at")),
+                        "last_seen_at": _utc_iso(row.get("last_seen_at")),
+                    })
+        return jsonify({
+            "gateway_status": state.get("status", "unpaired"),
+            "branch_id": state.get("branch_id"),
+            "devices": devices,
+            "discoveries": discoveries,
+            "retired_or_dismissed": retired_or_dismissed,
+            "csrf_token": _csrf_token(),
+        })
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/discoveries/<candidate_id>/approve", methods=["POST"])
+@_setup_auth_required
+def approve_local_discovery(candidate_id: str):
+    """Commission an uncommissioned local MQTT device directly on the Pi 5."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT candidate_id, source_id, proposed_type, evidence_quality
+                   FROM device_discoveries
+                   WHERE gateway_id=%s AND candidate_id=%s""",
+                (gw_id, candidate_id),
+            )
+            cand = cursor.fetchone()
+            if not cand:
+                return jsonify({"error": "Discovery candidate not found"}), 404
+            source_id = cand["source_id"]
+            if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+                return jsonify({"error": "Invalid discovered device identity"}), 400
+            parsed, err = _validate_commissioning_payload(data, default_label=source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """SELECT status, cloud_sync_state FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            existing = cursor.fetchone()
+            if existing and str(existing.get("status") or "").lower() in ("active", "maintenance"):
+                return jsonify({"error": "Device is already commissioned on this gateway"}), 409
+
+            cursor.execute(
+                """INSERT INTO device_registry
+                   (source_id, gateway_id, cloud_device_id, device_type, source_kind, label,
+                    status, capacity_kg, capabilities, config_revision,
+                    approval_origin, cloud_sync_state, local_approved_at, local_approved_by)
+                   VALUES (%s, %s, NULL, %s, %s, %s, 'active', %s, '{}', %s,
+                           'local_pi', 'pending_sync', UTC_TIMESTAMP(), 'installer')
+                   ON DUPLICATE KEY UPDATE
+                       gateway_id = VALUES(gateway_id),
+                       cloud_device_id = NULL,
+                       device_type = VALUES(device_type),
+                       source_kind = VALUES(source_kind),
+                       label = VALUES(label),
+                       status = 'active',
+                       capacity_kg = VALUES(capacity_kg),
+                       approval_origin = 'local_pi',
+                       cloud_sync_state = 'pending_sync',
+                       local_approved_at = UTC_TIMESTAMP(),
+                       local_approved_by = 'installer',
+                       updated_at = CURRENT_TIMESTAMP""",
+                (
+                    source_id,
+                    gw_id,
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    int(state.get("config_revision") or 1),
+                ),
+            )
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='approved'
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({
+            "message": f"{parsed['label']} commissioned locally.",
+            "device": {
+                "source_id": source_id,
+                **parsed,
+                "status": "active",
+                "cloud_sync_state": "pending_sync",
+            },
+        }), 201
+    except Exception:
+        conn.rollback()
+        logger.exception("Local device approval failed")
+        return jsonify({"error": "Could not commission device"}), 500
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/discoveries/<candidate_id>/dismiss", methods=["POST"])
+@_setup_auth_required
+def dismiss_local_discovery(candidate_id: str):
+    """Suppress an unwanted local discovery candidate so it does not spam the dashboard."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='dismissed'
+                   WHERE gateway_id=%s AND candidate_id=%s""",
+                (gw_id, candidate_id),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return jsonify({"error": "Discovery candidate not found"}), 404
+        conn.commit()
+        return jsonify({"message": "Discovery candidate dismissed."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>", methods=["PATCH"])
+@_setup_auth_required
+def update_local_device(source_id: str):
+    """Edit a locally commissioned device BEFORE cloud sync (blocked once synced to cloud)."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, status, cloud_sync_state, label
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"error": "Device not found"}), 404
+            if str(row.get("cloud_sync_state") or "").lower() == "synced":
+                return jsonify({
+                    "error": "Device is synced to SpinSense Cloud; edit or retire it in the SpinSense web app.",
+                }), 409
+            parsed, err = _validate_commissioning_payload(data, default_label=row.get("label") or source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """UPDATE device_registry
+                   SET device_type=%s, source_kind=%s, label=%s, capacity_kg=%s,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    gw_id,
+                    source_id,
+                ),
+            )
+        conn.commit()
+        return jsonify({"message": f"Updated {parsed['label']}.", "device": {"source_id": source_id, **parsed}})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>/retire", methods=["POST"])
+@_setup_auth_required
+def retire_local_device(source_id: str):
+    """Retire a pre-sync local device on Pi (once synced to cloud, retire in Web App)."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, status, cloud_sync_state
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"error": "Device not found"}), 404
+            if str(row.get("cloud_sync_state") or "").lower() == "synced":
+                return jsonify({
+                    "error": "Device is synced to SpinSense Cloud; retire it from the SpinSense web app.",
+                }), 409
+            cursor.execute(
+                """UPDATE device_registry
+                   SET status='retired', updated_at=CURRENT_TIMESTAMP
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({"message": f"Retired {source_id} locally."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>/recommission", methods=["POST"])
+@_setup_auth_required
+def recommission_local_device(source_id: str):
+    """Explicitly re-commission a retired device or dismissed discovery candidate on Pi."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, device_type, source_kind, label, capacity_kg, status
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            reg = cursor.fetchone()
+            if reg and str(reg.get("status") or "").lower() in ("active", "maintenance"):
+                return jsonify({"error": "Device is already active on this gateway"}), 409
+            cursor.execute(
+                """SELECT source_id, proposed_type, evidence_quality
+                   FROM device_discoveries
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            disc = cursor.fetchone()
+            if not reg and not disc:
+                return jsonify({"error": "Retired or dismissed device not found"}), 404
+            evidence = safe_parse_payload(disc.get("evidence_quality")) if disc else {}
+            if not isinstance(evidence, dict):
+                evidence = {}
+            merged = {
+                "device_type": data.get("device_type") or (reg.get("device_type") if reg else None) or (disc.get("proposed_type") if disc else None) or "washer",
+                "source_kind": data.get("source_kind") or (reg.get("source_kind") if reg else None) or evidence.get("source_kind_hint") or "simulated",
+                "label": data.get("label") or (reg.get("label") if reg else None) or source_id,
+                "capacity_kg": data.get("capacity_kg") if "capacity_kg" in data else (reg.get("capacity_kg") if reg else None),
+            }
+            parsed, err = _validate_commissioning_payload(merged, default_label=source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """INSERT INTO device_registry
+                   (source_id, gateway_id, cloud_device_id, device_type, source_kind, label,
+                    status, capacity_kg, capabilities, config_revision,
+                    approval_origin, cloud_sync_state, local_approved_at, local_approved_by)
+                   VALUES (%s, %s, NULL, %s, %s, %s, 'active', %s, '{}', %s,
+                           'local_pi', 'pending_sync', UTC_TIMESTAMP(), 'installer')
+                   ON DUPLICATE KEY UPDATE
+                       gateway_id = VALUES(gateway_id),
+                       cloud_device_id = NULL,
+                       device_type = VALUES(device_type),
+                       source_kind = VALUES(source_kind),
+                       label = VALUES(label),
+                       status = 'active',
+                       capacity_kg = VALUES(capacity_kg),
+                       approval_origin = 'local_pi',
+                       cloud_sync_state = 'pending_sync',
+                       local_approved_at = UTC_TIMESTAMP(),
+                       local_approved_by = 'installer',
+                       updated_at = CURRENT_TIMESTAMP""",
+                (
+                    source_id,
+                    gw_id,
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    int(state.get("config_revision") or 1),
+                ),
+            )
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='approved'
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({
+            "message": f"Re-commissioned {parsed['label']}.",
+            "device": {"source_id": source_id, **parsed, "status": "active", "cloud_sync_state": "pending_sync"},
         })
     finally:
         conn.close()
@@ -890,7 +1329,8 @@ def _observation(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "source_time_quality": row.get("source_time_quality") or "unknown",
         "freshness": freshness,
         "source_kind": row.get("source_kind") or "unknown",
-        "sync_state": "quarantined" if row.get("quarantine_reason") or row.get("is_synced") == -1
+        "sync_state": "local_only" if row.get("quarantine_reason") == "pre_pairing_local" or row.get("is_synced") == -2
+                      else "quarantined" if row.get("quarantine_reason") or row.get("is_synced") == -1
                       else "synced" if row.get("is_synced") == 1 else "pending",
         "quarantine_reason": row.get("quarantine_reason"),
         "quality": quality,
@@ -1008,25 +1448,35 @@ def _load_machine_extras(conn, gateway_id: str) -> tuple[Dict[str, int], Dict[st
 def _dashboard_snapshot() -> Dict[str, Any]:
     conn = get_db_connection()
     try:
-        stored = gateway_config.get_stored_gateway_credentials()
-        gateway = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
+        gateway = _local_gateway_binding(conn)
         result: Dict[str, Any] = {
             "gateway": {"status": gateway["status"], "branch_id": gateway.get("branch_id")},
             "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "devices": [], "discoveries": [], "sync": None,
         }
-        if gateway.get("status") != "active" or not gateway.get("branch_id"):
+        if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
             return result
         gateway_id = gateway["gateway_id"]
         lpg_configs, lpg_maint_sessions = _load_lpg_node_extras(conn, gateway_id)
         machine_incidents, machine_commands = _load_machine_extras(conn, gateway_id)
         with conn.cursor() as cursor:
-            cursor.execute(
-                """SELECT source_id, device_type, source_kind, label, capacity_kg, status
-                   FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
-                   ORDER BY device_type, label, source_id""",
-                (gateway_id,),
-            )
+            try:
+                cursor.execute(
+                    """SELECT source_id, device_type, source_kind, label, capacity_kg, status,
+                              cloud_device_id, approval_origin, cloud_sync_state
+                       FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
+                       ORDER BY device_type, label, source_id""",
+                    (gateway_id,),
+                )
+            except Exception as err:
+                if getattr(err, "args", [None])[0] != 1054:
+                    raise
+                cursor.execute(
+                    """SELECT source_id, device_type, source_kind, label, capacity_kg, status
+                       FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
+                       ORDER BY device_type, label, source_id""",
+                    (gateway_id,),
+                )
             devices = cursor.fetchall()
             for device in devices:
                 if device["device_type"] in ("washer", "dryer", "washer_dryer"):
@@ -1069,9 +1519,10 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                 else:
                     cursor.execute(
                         """SELECT record_id, recorded_at, gateway_receipt_at, source_time_quality,
-                                  source_kind, quality_metadata, data_payload, is_synced
+                                  source_kind, quality_metadata, data_payload, is_synced, quarantine_reason
                            FROM sensor_telemetry
-                           WHERE gateway_id=%s AND source_id=%s AND quarantine_reason IS NULL
+                           WHERE gateway_id=%s AND source_id=%s
+                             AND (quarantine_reason IS NULL OR quarantine_reason='pre_pairing_local')
                            ORDER BY CASE
                                WHEN source_time_quality IN ('device_reported', 'assumed_utc')
                                     AND recorded_at <= gateway_receipt_at + INTERVAL 60 SECOND
@@ -1129,6 +1580,7 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                     "label": device["label"],
                     "capacity_kg": _finite_number(device.get("capacity_kg")),
                     "status": str(device.get("status") or "active").strip().lower(),
+                    "cloud_sync_state": device.get("cloud_sync_state") or ("synced" if device.get("cloud_device_id") else "pending_sync"),
                     "maintenance_mode": is_maint,
                     "weight_evaluation_paused": device["device_type"] == "lpg_edge_node" and is_maint,
                     "maintenance_session": _serialize_maintenance_session(active_session),
@@ -1138,29 +1590,51 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                     "recent_commands": machine_commands.get(device["source_id"], []),
                     "observation": observation,
                 })
-            cursor.execute(
-                """SELECT d.source_id, d.proposed_type, d.first_seen_at,
-                          d.last_seen_at, d.is_synced, d.rejection_reason
-                   FROM device_discoveries d
-                   LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
-                     AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance')
-                   WHERE d.gateway_id=%s AND r.source_id IS NULL
-                   ORDER BY d.last_seen_at DESC, d.source_id""",
-                (gateway_id,),
-            )
+            try:
+                cursor.execute(
+                    """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                              d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason
+                       FROM device_discoveries d
+                       LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
+                         AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance', 'retired')
+                       WHERE d.gateway_id=%s AND r.source_id IS NULL
+                         AND (d.decision IS NULL OR d.decision='pending')
+                       ORDER BY d.last_seen_at DESC, d.source_id""",
+                    (gateway_id,),
+                )
+            except Exception as err:
+                if getattr(err, "args", [None])[0] != 1054:
+                    raise
+                cursor.execute(
+                    """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                              d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason
+                       FROM device_discoveries d
+                       LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
+                         AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance')
+                       WHERE d.gateway_id=%s AND r.source_id IS NULL
+                       ORDER BY d.last_seen_at DESC, d.source_id""",
+                    (gateway_id,),
+                )
             result["discoveries"] = [
-                {"source_id": row["source_id"], "suggested_type": row["proposed_type"],
-                 "first_seen_at": _utc_iso(row["first_seen_at"]),
-                 "last_seen_at": _utc_iso(row["last_seen_at"]),
-                 "cloud_delivery": "rejected" if row["rejection_reason"] else
-                                   "received" if row["is_synced"] == 1 else "pending"}
+                {
+                    "candidate_id": row.get("candidate_id"),
+                    "source_id": row["source_id"],
+                    "suggested_type": row["proposed_type"],
+                    "evidence_quality": safe_parse_payload(row.get("evidence_quality"))
+                    if isinstance(safe_parse_payload(row.get("evidence_quality")), dict)
+                    else {},
+                    "first_seen_at": _utc_iso(row["first_seen_at"]),
+                    "last_seen_at": _utc_iso(row["last_seen_at"]),
+                    "cloud_delivery": "rejected" if row.get("rejection_reason") else
+                                      "received" if row.get("is_synced") == 1 else "pending",
+                }
                 for row in cursor.fetchall()
             ]
             cursor.execute(
                 """SELECT
                     SUM(CASE WHEN is_synced=1 AND quarantine_reason IS NULL THEN 1 ELSE 0 END) AS synced,
                     SUM(CASE WHEN is_synced=0 AND quarantine_reason IS NULL THEN 1 ELSE 0 END) AS pending,
-                    SUM(CASE WHEN is_synced=-1 OR quarantine_reason IS NOT NULL THEN 1 ELSE 0 END) AS quarantined
+                    SUM(CASE WHEN is_synced=-1 OR (quarantine_reason IS NOT NULL AND quarantine_reason <> 'pre_pairing_local') THEN 1 ELSE 0 END) AS quarantined
                    FROM sensor_telemetry WHERE gateway_id=%s""",
                 (gateway_id,),
             )
@@ -1376,9 +1850,8 @@ def dashboard_overview_analytics():
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if binding.get("status") != "active":
+            binding = _local_gateway_binding(conn)
+            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
                 return jsonify({"error": "Gateway is not active"}), 409
             gateway_id = binding["gateway_id"]
             with conn.cursor() as cursor:
@@ -1460,13 +1933,12 @@ def machine_statistics(source_id):
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if binding.get("status") != "active":
+            binding = _local_gateway_binding(conn)
+            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
                 return jsonify({"error": "Gateway is not active"}), 409
             with conn.cursor() as cursor:
                 cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s
-                    AND status='active' AND source_kind='simulated'
+                    AND status IN ('active', 'maintenance') AND source_kind='simulated'
                     AND device_type IN ('washer','dryer','washer_dryer')""",
                     (binding["gateway_id"], source_id))
                 if not cursor.fetchone():
@@ -1791,7 +2263,7 @@ def dashboard_notifications():
     try:
         snapshot = _dashboard_snapshot()
         gateway = snapshot.get("gateway") or {}
-        if gateway.get("status") != "active" or not gateway.get("branch_id"):
+        if gateway.get("status") in ("revoked", "replaced"):
             return jsonify({
                 "gateway": gateway,
                 "checked_at": snapshot.get("checked_at"),
@@ -1800,6 +2272,13 @@ def dashboard_notifications():
             })
         stored = gateway_config.get_stored_gateway_credentials()
         gateway_id = stored[0] if stored else None
+        if not gateway_id:
+            return jsonify({
+                "gateway": gateway,
+                "checked_at": snapshot.get("checked_at"),
+                "devices": [],
+                "events": [],
+            })
         cycles = _recent_machine_cycles(gateway_id, limit=100) if gateway_id else []
     except Exception as error:
         logger.warning("Local notifications unavailable (%s)", type(error).__name__)
@@ -1836,9 +2315,8 @@ def dashboard_history():
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            gateway = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if gateway.get("status") != "active":
+            gateway = _local_gateway_binding(conn)
+            if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
                 return jsonify({
                     "category": category,
                     "period": period,
@@ -1937,8 +2415,9 @@ def get_history():
     """Legacy local route scoped to approved devices on the current gateway."""
     try:
         snapshot = _dashboard_snapshot()
-        gateway_id = gateway_config.get_stored_gateway_credentials()[0]
-        if snapshot["gateway"]["status"] != "active":
+        stored = gateway_config.get_stored_gateway_credentials()
+        gateway_id = stored[0] if stored else None
+        if not gateway_id or snapshot["gateway"]["status"] in ("revoked", "replaced"):
             return jsonify([])
         conn = get_db_connection()
         try:
@@ -1946,9 +2425,11 @@ def get_history():
                 cursor.execute(
                     """SELECT t.record_id, t.source_id, t.recorded_at, t.gateway_receipt_at,
                               t.source_time_quality, t.source_kind, t.quality_metadata,
-                              t.data_payload, t.is_synced
+                              t.data_payload, t.is_synced, t.quarantine_reason
                        FROM sensor_telemetry t JOIN device_registry d ON d.source_id=t.source_id
-                       WHERE t.gateway_id=%s AND t.quarantine_reason IS NULL AND d.status='active'
+                       WHERE t.gateway_id=%s
+                         AND (t.quarantine_reason IS NULL OR t.quarantine_reason='pre_pairing_local')
+                         AND d.status IN ('active', 'maintenance')
                        ORDER BY t.id DESC LIMIT 20""", (gateway_id,),
                 )
                 return jsonify([_observation(row) for row in cursor.fetchall()])

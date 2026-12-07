@@ -261,12 +261,72 @@
             <p id="pairingNotice" role="status" class="mt-3 text-sm text-warning"></p>
           </div>
           <p id="fingerprint" class="mt-3 hidden font-mono text-2xl font-semibold text-ink"></p>
+
+          <div class="mt-5 space-y-3 border-t border-rule pt-4">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <h3 class="text-sm font-semibold text-ink">Local Device Registry</h3>
+              <button id="toggleRetiredDevicesBtn" type="button" class="hidden inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent sm:w-auto">Show retired / dismissed</button>
+            </div>
+            <div id="setupDevicesList" class="grid grid-cols-1 gap-3 md:grid-cols-2"></div>
+            <div id="setupRetiredWrap" class="hidden space-y-2 border-t border-rule pt-3">
+              <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">Retired &amp; Dismissed</h4>
+              <div id="setupRetiredList" class="grid grid-cols-1 gap-3 md:grid-cols-2"></div>
+            </div>
+          </div>
+
           <div class="mt-5 flex flex-col gap-3 border-t border-rule pt-4 sm:flex-row sm:items-center sm:justify-between">
             <h3 class="text-sm font-semibold text-ink">Credentials &amp; recovery</h3>
             <button id="openResetPasswordsBtn" type="button" class="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent sm:w-auto">Reset staff password or rotate code</button>
           </div>
         </div>
       </section>
+
+      <dialog id="localCommissionModal" aria-labelledby="localCommissionTitle" class="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex">
+        <div class="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
+          <h3 id="localCommissionTitle" class="text-base font-semibold text-ink">Commission Local Device</h3>
+          <button id="closeLocalCommissionBtn" type="button" aria-label="Close commissioning modal" class="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted transition-colors hover:border-line hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">
+            <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+        <form id="localCommissionForm" class="space-y-4 p-5">
+          <p id="localCommissionError" role="alert" class="hidden rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2.5 text-sm font-medium text-negative"></p>
+          <div class="space-y-1">
+            <span class="block text-xs font-medium text-muted">Source Identity (MQTT)</span>
+            <p id="localCommissionSourceId" class="break-all rounded-lg border border-rule bg-raised px-3 py-2 font-mono text-xs text-ink"></p>
+          </div>
+          <div class="space-y-1.5">
+            <label for="localCommissionLabel" class="block text-xs font-medium text-muted">Device label</label>
+            <input id="localCommissionLabel" type="text" required maxlength="120" class="min-h-11 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="space-y-1.5">
+              <label for="localCommissionType" class="block text-xs font-medium text-muted">Device type</label>
+              <select id="localCommissionType" class="min-h-11 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                <option value="washer">Washer</option>
+                <option value="dryer">Dryer</option>
+                <option value="washer_dryer">Washer / Dryer</option>
+                <option value="lpg_edge_node">LPG Edge Node</option>
+              </select>
+            </div>
+            <div class="space-y-1.5">
+              <label for="localCommissionSourceKind" class="block text-xs font-medium text-muted">Source kind</label>
+              <select id="localCommissionSourceKind" class="min-h-11 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                <option value="physical">Physical Node</option>
+                <option value="simulated">Simulator / Terminal</option>
+                <option value="vendor">Vendor Controller</option>
+              </select>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label id="localCommissionCapLabel" for="localCommissionCapacity" class="block text-xs font-medium text-muted">Capacity (kg)</label>
+            <input id="localCommissionCapacity" type="number" min="0.1" max="500" step="0.5" placeholder="Optional" class="min-h-11 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          </div>
+          <div class="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button id="cancelLocalCommissionBtn" type="button" class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-5 text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent">Cancel</button>
+            <button id="submitLocalCommissionBtn" type="submit" class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-navy px-5 text-sm font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50">Commission Device</button>
+          </div>
+        </form>
+      </dialog>
 
       <dialog id="resetPasswordsModal" aria-labelledby="resetPasswordsTitle" class="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex">
         <div class="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">

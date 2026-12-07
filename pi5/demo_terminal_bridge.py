@@ -52,16 +52,18 @@ def db():
 def binding(conn):
     stored = gateway_config.get_stored_gateway_credentials()
     state = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-    return state if state.get("status") == "active" and state.get("branch_id") else None
+    if not state.get("gateway_id"):
+        state = gateway_config.ensure_local_gateway_binding(conn)
+    return state if state.get("gateway_id") and state.get("status") not in ("revoked", "replaced", "expired") else None
 
 
-def request_token(secret, gateway_id, request_id):
+def request_token(secret, gateway_id, request_id, use_cloud: bool = True):
     digest = hmac.new(secret.encode(), f"{gateway_id}:{SOURCE}:{request_id}".encode(), hashlib.sha256).hexdigest()
-    return digest[:32] if public_checkout_base_url() else digest
+    return digest[:32] if (use_cloud and public_checkout_base_url()) else digest
 
 
-def checkout_url_for(token: str) -> str:
-    public_base = public_checkout_base_url()
+def checkout_url_for(token: str, use_cloud: bool = True) -> str:
+    public_base = public_checkout_base_url() if use_cloud else ""
     if public_base:
         return f"{public_base}/demo/checkout/{token}"
     return f"http://10.42.0.1:5000/demo/checkout/{token}"
@@ -145,8 +147,10 @@ def handle_selection(client, message, secret):
         conn = db()
         try:
             current = binding(conn)
+            has_active_branch = bool(current and current.get("branch_id") and current.get("status", "active") == "active")
+            use_cloud = bool(has_active_branch and public_checkout_base_url())
             local_select = f"local/devices/{TERMINAL_TOPIC_SOURCE}/select"
-            legacy_select = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select" if current else ""
+            legacy_select = f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select" if has_active_branch else ""
             if not current or message.topic not in (local_select, legacy_select):
                 return
             is_local_topic = message.topic == local_select
@@ -157,7 +161,7 @@ def handle_selection(client, message, secret):
             )
             action = request.get("action", "select")
             if action == "cancel":
-                cloud_status = _cloud_cancel_checkout(request_id)
+                cloud_status = _cloud_cancel_checkout(request_id) if use_cloud else None
                 if cloud_status == "confirmed":
                     result = {"request_id": request_id, "status": "confirmed"}
                     client.publish(response_topic, json.dumps(result, separators=(",", ":")), qos=1)
@@ -169,13 +173,13 @@ def handle_selection(client, message, secret):
             if action != "select":
                 raise ValueError("Unsupported terminal action")
             program_id = request["program_id"]
-            token = request_token(secret, current["gateway_id"], request_id)
+            token = request_token(secret, current["gateway_id"], request_id, use_cloud=use_cloud)
             try:
                 demo_checkout.create(conn, current["gateway_id"], SOURCE, program_id, request_id, token)
                 row = demo_checkout.read(conn, token)
                 if row["expires_at"] <= datetime.now(timezone.utc).replace(tzinfo=None):
                     raise ValueError("Checkout expired; select a program again")
-                if public_checkout_base_url():
+                if use_cloud:
                     try:
                         prog_name = _program_name(conn, current["gateway_id"], row["program_id"])
                         _cloud_register_checkout(
@@ -196,7 +200,7 @@ def handle_selection(client, message, secret):
                         raise ValueError("Cloud checkout unavailable") from cloud_err
                 result = {"request_id": request_id, "status": "ready",
                           "program_id": row["program_id"], "price_myr": str(row["price_myr"]),
-                          "checkout_url": checkout_url_for(token),
+                          "checkout_url": checkout_url_for(token, use_cloud=use_cloud),
                           "expires_at": row["expires_at"].isoformat() + "Z"}
             except ValueError as error:
                 conn.rollback()
@@ -209,9 +213,9 @@ def handle_selection(client, message, secret):
                             ORDER BY created_at DESC LIMIT 1""", (current["gateway_id"], SOURCE))
                         existing = cursor.fetchone()
                     if existing and existing["request_id"] and existing["program_id"] == program_id:
-                        old_token = request_token(secret, current["gateway_id"], existing["request_id"])
+                        old_token = request_token(secret, current["gateway_id"], existing["request_id"], use_cloud=use_cloud)
                         try:
-                            if public_checkout_base_url():
+                            if use_cloud:
                                 prog_name = _program_name(conn, current["gateway_id"], existing["program_id"])
                                 _cloud_register_checkout(
                                     {
@@ -227,7 +231,7 @@ def handle_selection(client, message, secret):
                             result = {"request_id": request_id, "checkout_request_id": existing["request_id"],
                                       "status": "ready", "program_id": existing["program_id"],
                                       "price_myr": str(existing["price_myr"]),
-                                      "checkout_url": checkout_url_for(old_token),
+                                      "checkout_url": checkout_url_for(old_token, use_cloud=use_cloud),
                                       "expires_at": existing["expires_at"].isoformat() + "Z"}
                         except ValueError as cloud_err:
                             result = {"request_id": request_id, "status": "rejected", "reason": str(cloud_err)}
@@ -271,11 +275,14 @@ def publish_status(client, current, secret):
             for program_id, settings in (programs.items() if fresh and isinstance(programs, dict) else [])
             if isinstance(settings, dict) and settings.get("price_myr") is not None
         ][:6]
+        has_active_branch = bool(current.get("branch_id") and current.get("status", "active") == "active")
+        use_cloud = bool(has_active_branch and public_checkout_base_url())
+        epoch_ms = int(time.time() * 1000)
         payload = {"request_id": row["request_id"] if row else "",
                    "program_id": row["program_id"] if row else None,
                    "price_myr": str(row["price_myr"]) if row else None,
                    "program_catalog": program_catalog,
-                   "server_epoch_ms": int(time.time() * 1000),
+                   "server_epoch_ms": epoch_ms,
                    "checkout_status": "none" if not row else "confirmed" if row["confirmed_at"] else
                      "expired" if row["expires_at"] <= datetime.now(timezone.utc).replace(tzinfo=None) else "awaiting_demo_payment",
                    "command_status": row["command_status"] if row else None,
@@ -284,11 +291,33 @@ def publish_status(client, current, secret):
                    "remaining_seconds": values.get("remaining_seconds") if fresh else None,
                    "sample_at": presence["last_seen_at"].isoformat() + "Z" if presence and presence["last_seen_at"] else None}
         if row and row["request_id"] and not row["confirmed_at"] and row["expires_at"] > datetime.now(timezone.utc).replace(tzinfo=None):
-            token = request_token(secret, current["gateway_id"], row["request_id"])
-            payload["checkout_url"] = checkout_url_for(token)
+            token = request_token(secret, current["gateway_id"], row["request_id"], use_cloud=use_cloud)
+            payload["checkout_url"] = checkout_url_for(token, use_cloud=use_cloud)
         encoded_status = json.dumps(payload, separators=(",", ":"))
         client.publish(f"local/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
-        client.publish(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
+        if has_active_branch:
+            client.publish(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/status", encoded_status, qos=0)
+        # Provide wall-clock sync on existing ACL-permitted local/devices/{source_id}/status for any other terminals
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """SELECT source_id FROM device_registry
+                       WHERE gateway_id=%s AND source_id<>%s
+                         AND status IN ('active', 'maintenance')
+                         AND device_type IN ('washer', 'dryer', 'washer_dryer')
+                       UNION
+                       SELECT source_id FROM device_discoveries
+                       WHERE gateway_id=%s AND source_id<>%s
+                         AND proposed_type IN ('washer', 'dryer', 'washer_dryer')""",
+                    (current["gateway_id"], TERMINAL_TOPIC_SOURCE, current["gateway_id"], TERMINAL_TOPIC_SOURCE),
+                )
+                other_sources = [r["source_id"] for r in cursor.fetchall() if r.get("source_id")]
+            if other_sources:
+                clock_payload = json.dumps({"server_epoch_ms": epoch_ms}, separators=(",", ":"))
+                for other_src in other_sources:
+                    client.publish(f"local/devices/{other_src}/status", clock_payload, qos=0)
+        except pymysql.MySQLError:
+            pass
     finally:
         conn.close()
 
@@ -319,10 +348,10 @@ def main():
             finally:
                 conn.close()
             if current:
-                for topic in (
-                    f"local/devices/{TERMINAL_TOPIC_SOURCE}/select",
-                    f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select",
-                ):
+                topics = [f"local/devices/{TERMINAL_TOPIC_SOURCE}/select"]
+                if current.get("status") == "active" and current.get("branch_id"):
+                    topics.append(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select")
+                for topic in topics:
                     result, _mid = connected_client.subscribe(topic, qos=1)
                     if result == mqtt.MQTT_ERR_SUCCESS:
                         with subscriptions_lock:
@@ -347,14 +376,11 @@ def main():
                     current = binding(conn)
                 finally:
                     conn.close()
-                wanted = (
-                    {
-                        f"local/devices/{TERMINAL_TOPIC_SOURCE}/select",
-                        f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select",
-                    }
-                    if current
-                    else set()
-                )
+                wanted = set()
+                if current:
+                    wanted.add(f"local/devices/{TERMINAL_TOPIC_SOURCE}/select")
+                    if current.get("status") == "active" and current.get("branch_id"):
+                        wanted.add(f"branches/{current['branch_id']}/devices/{TERMINAL_TOPIC_SOURCE}/select")
                 if client.is_connected():
                     with subscriptions_lock:
                         removed = subscriptions - wanted
