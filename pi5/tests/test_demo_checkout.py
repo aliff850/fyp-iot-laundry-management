@@ -136,7 +136,6 @@ def test_checkout_creation_requires_staff_and_csrf(monkeypatch):
     monkeypatch.setitem(dashboard.app.config, "SECRET_KEY", "test-only-session-key")
     monkeypatch.setattr(dashboard, "STAFF_USERNAME", "staff")
     monkeypatch.setattr(dashboard, "STAFF_PASSWORD_HASH", generate_password_hash("test-only-password"))
-    monkeypatch.setattr(dashboard, "LOCAL_CONTROLS_ENABLED", True)
     client = dashboard.app.test_client()
     assert client.get("/demo/new").status_code == 302
     client.get("/login")
@@ -144,8 +143,8 @@ def test_checkout_creation_requires_staff_and_csrf(monkeypatch):
         csrf = state["staff_csrf"]
     client.post("/login", data={"username": "staff", "password": "test-only-password",
                                 "csrf_token": csrf}, headers={"Origin": "http://localhost"})
-    assert client.get("/demo/new").status_code == 200
-    assert client.post("/demo/new", data={"program_id": "quick"}).status_code == 403
+    assert client.get("/demo/new").status_code == 410
+    assert client.post("/demo/new", data={"program_id": "quick"}).status_code == 410
     assert client.post("/demo/checkout/" + "A" * 43, data={}).status_code == 403
 
 

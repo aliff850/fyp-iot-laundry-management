@@ -5,40 +5,255 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>SpinSense Gateway | Sign In</title>
+  <title>SpinSense Gateway | Log in</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='spinsense.svg') }}">
   <link rel="preload" href="{{ url_for('static', filename='fonts/Manrope-variable.ttf') }}" as="font" type="font/ttf"
     crossorigin>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
 </head>
 
-<body class="flex min-h-screen items-center justify-center bg-canvas px-4 font-sans text-sm text-ink">
-  <main class="w-full max-w-md rounded-md border border-line bg-surface px-5 py-6 md:p-7">
-    <div class="mb-6 flex items-center gap-3">
-      <img src="{{ url_for('static', filename='spinsense.svg') }}" alt="" width="28" height="28" aria-hidden="true"
-        class="size-7 shrink-0 rounded-full">
-      <span class="text-lg font-semibold tracking-tight">SpinSense</span>
-    </div>
-    <h1 class="text-2xl font-semibold tracking-tight">Local staff sign in</h1>
-    {% if error %}<p role="alert"
-      class="mt-4 rounded-md border border-negative bg-negative/10 px-3 py-2 text-sm text-ink">{{ error }}</p>{% endif
-    %}
-    <form method="post" action="/login" class="mt-6 space-y-4">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="next" value="{{ destination }}">
-      <div><label for="username" class="mb-1 block text-sm font-medium">Username</label><input id="username"
-          name="username" required autocomplete="username"
-          class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-ink focus-visible:outline-2 focus-visible:outline-accent">
+<body class="min-h-screen bg-canvas font-sans text-sm text-ink antialiased">
+  <div class="flex min-h-screen flex-col">
+    <a href="#main-content"
+      class="sr-only rounded-lg bg-ink p-3 text-surface focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50">Skip
+      to content</a>
+    <header class="border-b border-line bg-navy">
+      <div class="mx-auto flex min-h-18 w-full max-w-360 items-center justify-center gap-4 px-4 md:px-6 xl:px-10">
+        <div class="inline-flex min-h-11 items-center gap-2.5 text-base font-semibold tracking-tight text-ink">
+          <img src="{{ url_for('static', filename='spinsense.svg') }}" alt="" width="24" height="24" aria-hidden="true"
+            class="size-6 shrink-0 rounded-full">
+          <span>SpinSense Gateway</span>
+        </div>
       </div>
-      <div><label for="password" class="mb-1 block text-sm font-medium">Password</label><input id="password"
-          name="password" type="password" required autocomplete="current-password"
-          class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-ink focus-visible:outline-2 focus-visible:outline-accent">
+    </header>
+
+    <main id="main-content"
+      class="relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-4 py-8 md:px-6 md:py-12">
+      <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-20">
+        <img src="{{ url_for('static', filename='landing_BG.png') }}" alt=""
+          class="size-full object-cover object-center">
       </div>
-      <button type="submit"
-        class="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-navy px-4 font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent">Sign
-        in</button>
-    </form>
-  </main>
+      <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10 bg-black/70"></div>
+
+      <div class="w-full max-w-lg">
+        <section class="rounded-xl border border-white/15 bg-surface/95 px-5 py-6 shadow-2xl md:p-8"
+          aria-labelledby="auth-title">
+          <div class="border-b border-rule pb-5">
+            <h1 id="auth-title" class="text-2xl font-bold leading-tight tracking-tight text-ink">Local staff sign in
+            </h1>
+          </div>
+
+          <div class="mt-6 space-y-5">
+            {% if reset_success %}
+            <div role="status"
+              class="rounded-lg border border-positive/60 bg-raised p-4 text-sm leading-relaxed text-positive">{{
+              reset_success }}</div>
+            {% endif %}
+            {% if error %}
+            <div role="alert"
+              class="rounded-lg border border-negative/60 bg-raised p-4 text-sm leading-relaxed text-negative">{{ error
+              }}</div>
+            {% endif %}
+
+            <form method="post" action="/login" class="space-y-5">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="next" value="{{ destination }}">
+
+              <div class="grid content-start gap-1.5">
+                <label for="username" class="text-sm font-medium text-ink">Username</label>
+                <div class="relative min-w-0 w-full">
+                  <span aria-hidden="true"
+                    class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">
+                    <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                  </span>
+                  <input id="username" name="username" type="text" required autocomplete="username"
+                    class="w-full min-w-0 min-h-11 sm:min-h-10 rounded-xl border border-control/80 bg-canvas px-3.5 py-2 pl-10 text-sm text-ink placeholder:text-faint transition-colors duration-150 enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                </div>
+              </div>
+
+              <div class="grid content-start gap-1.5">
+                <label for="password" class="text-sm font-medium text-ink">Password</label>
+                <div class="relative min-w-0 w-full">
+                  <span aria-hidden="true"
+                    class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">
+                    <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                      stroke-linecap="round" stroke-linejoin="round">
+                      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                  </span>
+                  <input id="password" name="password" type="password" required autocomplete="current-password"
+                    class="w-full min-w-0 min-h-11 sm:min-h-10 rounded-xl border border-control/80 bg-canvas px-3.5 py-2 pl-10 pr-12 sm:pr-10 text-sm text-ink placeholder:text-faint transition-colors duration-150 enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  <span class="absolute right-1 top-1/2 -translate-y-1/2 sm:right-2.5">
+                    <button type="button" data-password-toggle="password" aria-label="Show password"
+                      aria-pressed="false"
+                      class="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 sm:size-8 cursor-pointer items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                      <svg data-eye-open class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path
+                          d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                      <svg data-eye-closed class="hidden size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path
+                          d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                        <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                        <path
+                          d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                        <path d="m2 2 20 20" />
+                      </svg>
+                    </button>
+                  </span>
+                </div>
+              </div>
+
+              <button type="submit"
+                class="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-navy bg-navy px-4 py-1.5 text-sm font-semibold text-ink transition-all duration-150 ease-out enabled:hover:border-navy-hover enabled:hover:bg-navy-hover enabled:active:bg-navy-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                <span>Sign in</span>
+                <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14" />
+                  <path d="m12 5 7 7-7 7" />
+                </svg>
+              </button>
+            </form>
+
+            <details id="forgotStaffPanel" {% if reset_open %}open{% endif %} class="border-t border-rule pt-4">
+              <summary
+                class="inline-flex min-h-11 sm:min-h-9 w-full cursor-pointer list-none items-center justify-between gap-2 rounded-lg text-sm text-muted underline-offset-4 transition-colors duration-150 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                <span>Forgot staff password? Reset with Installer Code</span>
+                <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+
+              <form method="post" action="/login/reset-staff"
+                class="mt-3 space-y-4 rounded-xl border border-line bg-raised/40 p-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="next" value="{{ destination }}">
+                {% if reset_error %}
+                <div role="alert"
+                  class="rounded-lg border border-negative/60 bg-raised p-4 text-sm leading-relaxed text-negative">{{
+                  reset_error }}</div>
+                {% endif %}
+
+                <div class="grid content-start gap-1.5">
+                  <label for="resetInstallerCode" class="text-sm font-medium text-ink">Installer code</label>
+                  <div class="relative min-w-0 w-full">
+                    <span aria-hidden="true"
+                      class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">
+                      <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path
+                          d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+                        <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+                      </svg>
+                    </span>
+                    <input id="resetInstallerCode" name="installer_code" type="password" required autocomplete="off"
+                      class="w-full min-w-0 min-h-11 sm:min-h-10 rounded-xl border border-control/80 bg-canvas px-3.5 py-2 pl-10 pr-12 sm:pr-10 font-mono text-sm text-ink placeholder:text-faint transition-colors duration-150 enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                    <span class="absolute right-1 top-1/2 -translate-y-1/2 sm:right-2.5">
+                      <button type="button" data-password-toggle="resetInstallerCode" aria-label="Show installer code"
+                        aria-pressed="false"
+                        class="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 sm:size-8 cursor-pointer items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                        <svg data-eye-open class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path
+                            d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <svg data-eye-closed class="hidden size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path
+                            d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                          <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                          <path
+                            d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                          <path d="m2 2 20 20" />
+                        </svg>
+                      </button>
+                    </span>
+                  </div>
+                </div>
+
+                <div class="grid content-start gap-1.5">
+                  <label for="resetNewStaffPass" class="text-sm font-medium text-ink">New staff password (min 8
+                    chars)</label>
+                  <div class="relative min-w-0 w-full">
+                    <span aria-hidden="true"
+                      class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">
+                      <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </span>
+                    <input id="resetNewStaffPass" name="new_password" type="password" required minlength="8"
+                      autocomplete="new-password"
+                      class="w-full min-w-0 min-h-11 sm:min-h-10 rounded-xl border border-control/80 bg-canvas px-3.5 py-2 pl-10 pr-12 sm:pr-10 text-sm text-ink placeholder:text-faint transition-colors duration-150 enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                    <span class="absolute right-1 top-1/2 -translate-y-1/2 sm:right-2.5">
+                      <button type="button" data-password-toggle="resetNewStaffPass" aria-label="Show password"
+                        aria-pressed="false"
+                        class="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 sm:size-8 cursor-pointer items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                        <svg data-eye-open class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path
+                            d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <svg data-eye-closed class="hidden size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path
+                            d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                          <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                          <path
+                            d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                          <path d="m2 2 20 20" />
+                        </svg>
+                      </button>
+                    </span>
+                  </div>
+                </div>
+
+                <button type="submit"
+                  class="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control/70 bg-raised px-4 py-1.5 text-sm font-medium text-ink transition-all duration-150 ease-out enabled:hover:border-accent/70 enabled:hover:bg-raised/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Reset
+                  staff password</button>
+                <p class="text-xs leading-relaxed text-faint">Lost your Installer Code? Reset on Pi via SSH: <code
+                    class="font-mono text-ink">python3 scripts/configure_staff.py</code></p>
+              </form>
+            </details>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer
+      class="mx-auto flex w-full max-w-360 items-center justify-center px-4 py-5 text-center text-xs text-faint md:px-6 xl:px-10">
+      <span>© 2026 SpinSense</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      document.querySelectorAll("[data-password-toggle]").forEach(btn => {
+        const input = document.getElementById(btn.dataset.passwordToggle);
+        if (!input) return;
+        btn.addEventListener("click", () => {
+          const show = input.type === "password";
+          input.type = show ? "text" : "password";
+          btn.setAttribute("aria-pressed", String(show));
+          btn.setAttribute("aria-label", show ? "Hide value" : "Show value");
+          btn.querySelector("[data-eye-open]")?.classList.toggle("hidden", show);
+          btn.querySelector("[data-eye-closed]")?.classList.toggle("hidden", !show);
+        });
+      });
+    })();
+  </script>
 </body>
 
 </html>

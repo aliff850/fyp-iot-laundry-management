@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -32,20 +32,6 @@ export type NavIconName =
   | "branches"
   | "hardware-setup";
 
-const ICON_MAP: Record<string, LucideIcon> = {
-  overview: LayoutDashboard,
-  incidents: AlertTriangle,
-  machines: WashingMachine,
-  maintenance: Wrench,
-  lpg: Flame,
-  reports: MessageSquareWarning,
-  "customer-reports": MessageSquareWarning,
-  personnel: Users,
-  details: Settings,
-  branches: Building2,
-  "hardware-setup": Cpu,
-};
-
 export interface WorkspaceVerticalNavItem {
   id: string;
   label: string;
@@ -68,14 +54,67 @@ export interface WorkspaceVerticalNavProps {
   defaultCollapsed?: boolean;
 }
 
-function resolveIcon(item: WorkspaceVerticalNavItem): LucideIcon | React.ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }> {
-  if (typeof item.icon === "string") {
-    return ICON_MAP[item.icon] ?? LayoutDashboard;
+const NAV_COLLAPSED_STORAGE_KEY = "spinsense_branch_nav_collapsed";
+const NAV_COLLAPSED_EVENT = "spinsense-nav-collapsed-change";
+let memoryCollapsedFallback: boolean | null = null;
+
+function subscribeNavCollapsed(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener(NAV_COLLAPSED_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(NAV_COLLAPSED_EVENT, callback);
+  };
+}
+
+function readStoredNavCollapsed(defaultCollapsed: boolean): boolean {
+  try {
+    const saved = localStorage.getItem(NAV_COLLAPSED_STORAGE_KEY);
+    if (saved === "true") return true;
+    if (saved === "false") return false;
+  } catch {
+    // Ignore localStorage error in SSR / strict privacy modes
   }
-  if (item.icon) {
-    return item.icon;
+  return memoryCollapsedFallback ?? defaultCollapsed;
+}
+
+function NavItemIcon({
+  icon,
+  id,
+  className,
+}: {
+  icon?: WorkspaceVerticalNavItem["icon"];
+  id: string;
+  className?: string;
+}) {
+  if (icon && typeof icon !== "string") {
+    return React.createElement(icon, { className, "aria-hidden": "true" });
   }
-  return ICON_MAP[item.id] ?? LayoutDashboard;
+  const key = typeof icon === "string" ? icon : id;
+  switch (key) {
+    case "incidents":
+      return <AlertTriangle className={className} aria-hidden="true" />;
+    case "machines":
+      return <WashingMachine className={className} aria-hidden="true" />;
+    case "maintenance":
+      return <Wrench className={className} aria-hidden="true" />;
+    case "lpg":
+      return <Flame className={className} aria-hidden="true" />;
+    case "reports":
+    case "customer-reports":
+      return <MessageSquareWarning className={className} aria-hidden="true" />;
+    case "personnel":
+      return <Users className={className} aria-hidden="true" />;
+    case "details":
+      return <Settings className={className} aria-hidden="true" />;
+    case "branches":
+      return <Building2 className={className} aria-hidden="true" />;
+    case "hardware-setup":
+      return <Cpu className={className} aria-hidden="true" />;
+    default:
+      return <LayoutDashboard className={className} aria-hidden="true" />;
+  }
 }
 
 export function WorkspaceVerticalNav({
@@ -85,19 +124,12 @@ export function WorkspaceVerticalNav({
   className = "",
   defaultCollapsed = false,
 }: WorkspaceVerticalNavProps) {
-  const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
+  const isCollapsed = useSyncExternalStore(
+    subscribeNavCollapsed,
+    () => readStoredNavCollapsed(defaultCollapsed),
+    () => defaultCollapsed,
+  );
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("spinsense_branch_nav_collapsed");
-      if (saved !== null) {
-        setIsCollapsed(saved === "true");
-      }
-    } catch {
-      // Ignore localStorage error in SSR / strict privacy modes
-    }
-  }, []);
 
   const toggleCollapse = () => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -105,25 +137,25 @@ export function WorkspaceVerticalNav({
       return;
     }
 
-    setIsCollapsed(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem("spinsense_branch_nav_collapsed", String(next));
-      } catch {
-        // Ignore
-      }
-      return next;
-    });
+    const next = !isCollapsed;
+    memoryCollapsedFallback = next;
+    try {
+      localStorage.setItem(NAV_COLLAPSED_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NAV_COLLAPSED_EVENT));
+    }
   };
 
   const visibleItems = items.filter(item => item.visible !== false);
   const activeItem = visibleItems.find(item => item.id === activeId) ?? visibleItems[0];
-  const ActiveIcon = activeItem ? resolveIcon(activeItem) : null;
 
   return (
     <nav
       aria-label={ariaLabel}
-      className={`flex flex-col rounded-xl border border-line bg-surface p-2.5 transition-all duration-200 md:sticky md:top-6 shrink-0 ${
+      className={`flex flex-col rounded-xl border border-line bg-surface p-2.5 transition-[width] duration-200 md:sticky md:top-24 md:max-h-[calc(100dvh-7rem)] md:overflow-y-auto shrink-0 ${
         isCollapsed ? "w-full md:w-16" : "w-full md:w-56"
       } ${className}`.trim()}
     >
@@ -135,7 +167,13 @@ export function WorkspaceVerticalNav({
       >
         {/* Mobile current active tab indicator (hidden on md+) */}
         <div className="flex items-center gap-2 md:hidden min-w-0">
-          {ActiveIcon && <ActiveIcon className="size-4 shrink-0 text-accent" aria-hidden="true" />}
+          {activeItem && (
+            <NavItemIcon
+              icon={activeItem.icon}
+              id={activeItem.id}
+              className="size-4 shrink-0 text-accent"
+            />
+          )}
           <span className="truncate text-xs font-semibold text-ink">
             {activeItem?.label ?? "Navigation"}
           </span>
@@ -179,7 +217,6 @@ export function WorkspaceVerticalNav({
       >
         {visibleItems.map(item => {
           const isActive = activeId === item.id;
-          const Icon = resolveIcon(item);
 
           return (
             <Link
@@ -190,7 +227,7 @@ export function WorkspaceVerticalNav({
               title={isCollapsed ? item.label : undefined}
               aria-label={isCollapsed ? item.label : undefined}
               aria-current={isActive ? "page" : undefined}
-              className={`inline-flex min-h-10 items-center rounded-lg border text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`inline-flex min-h-11 md:min-h-10 items-center rounded-lg border text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
                 isCollapsed
                   ? "justify-start gap-3 px-2.5 py-2 md:justify-center md:gap-0 md:px-2"
                   : "gap-3 px-2.5 py-2"
@@ -200,9 +237,10 @@ export function WorkspaceVerticalNav({
                   : "border-transparent text-muted hover:border-line hover:bg-navy-hover/70 hover:text-ink"
               }`}
             >
-              <Icon
+              <NavItemIcon
+                icon={item.icon}
+                id={item.id}
                 className={`size-4 shrink-0 ${isActive ? "text-accent" : ""}`}
-                aria-hidden="true"
               />
               {isCollapsed ? (
                 <span className="truncate md:sr-only">{item.label}</span>

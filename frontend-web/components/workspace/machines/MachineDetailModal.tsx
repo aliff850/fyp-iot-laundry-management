@@ -1421,6 +1421,31 @@ export function MachineDetailModal({
               </div>
             </div>
 
+            {/* Live State & Countdown Summary */}
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
+                <dt className="text-xs font-medium text-muted">Machine status</dt>
+                <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
+                  <span
+                    className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{badge.label}</span>
+                </dd>
+              </div>
+              <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
+                <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
+                <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
+                  <MachineCountdownTimer
+                    key={countdownKey}
+                    initialSeconds={countdownInitialSeconds}
+                    isRunning={effectiveStatus === "RUNNING"}
+                    isPaused={effectiveStatus === "PAUSED"}
+                  />
+                </dd>
+              </div>
+            </dl>
+
             {/* Sensor Grid (Unavailable until provider supplies verified readings) */}
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {isWasher && (
@@ -1459,31 +1484,6 @@ export function MachineDetailModal({
                 <h3 className="text-base font-semibold leading-snug text-ink">
                   Machine Testing
                 </h3>
-
-                {/* Live State & Countdown Summary inside Machine Testing */}
-                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
-                    <dt className="text-xs font-medium text-muted">Machine status</dt>
-                    <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
-                      <span
-                        className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
-                        aria-hidden="true"
-                      />
-                      <span>{badge.label}</span>
-                    </dd>
-                  </div>
-                  <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
-                    <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
-                    <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
-                      <MachineCountdownTimer
-                        key={countdownKey}
-                        initialSeconds={countdownInitialSeconds}
-                        isRunning={effectiveStatus === "RUNNING"}
-                        isPaused={effectiveStatus === "PAUSED"}
-                      />
-                    </dd>
-                  </div>
-                </dl>
 
                 <label className="flex w-full max-w-sm flex-col gap-2 text-sm font-medium text-ink">
                   Program for START

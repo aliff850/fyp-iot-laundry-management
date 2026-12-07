@@ -32,12 +32,12 @@ const svgEl = (tag, attrs = {}, className = "") => {
 
 const empty = message => text(
   "p",
-  "rounded-md border border-line bg-surface px-5 py-4 text-sm text-muted md:p-7",
+  "rounded-xl border border-line bg-surface px-5 py-4 text-sm text-muted md:p-7",
   message,
 );
 
 const metric = (label, value, unit = "", digits = 0) => {
-  const box = text("div", "min-w-0 rounded-md border border-rule bg-raised/40 p-4", "");
+  const box = text("div", "min-w-0 rounded-lg border border-rule bg-raised/40 p-4", "");
   box.append(
     text("dt", "text-xs text-muted", label),
     text("dd", "mt-2 break-words text-2xl font-semibold tabular-nums text-ink", number(value, digits) + (value == null ? "" : unit)),
@@ -210,9 +210,23 @@ function createProgressBarSvg(percent, fillClass = "fill-accent", bgClass = "h-1
 
 function getMachineStatusBadge(device) {
   const observation = device.observation;
-  const rawState = observation?.state || "UNKNOWN";
+  const rawState = String(observation?.state || "UNKNOWN").toUpperCase();
   const isFresh = observation?.freshness === "fresh";
-  if (!observation) {
+  const isMaint = Boolean(
+    device.maintenance_mode
+    || String(device.status || "").toLowerCase() === "maintenance"
+    || (isFresh && rawState === "MAINTENANCE")
+    || rawState === "MAINTENANCE",
+  );
+  if (isMaint) {
+    return {
+      effectiveStatus: "MAINTENANCE",
+      wrapper: "border-warning/40 bg-warning/10 text-warning",
+      dot: "bg-warning",
+      label: observation?.fault_code ? `Under maintenance (${observation.fault_code})` : "Under maintenance",
+    };
+  }
+  if (!observation || observation.freshness === "missing") {
     return {
       effectiveStatus: "OFFLINE",
       wrapper: "border-line bg-raised text-muted",
@@ -225,7 +239,9 @@ function getMachineStatusBadge(device) {
       effectiveStatus: "OFFLINE",
       wrapper: "border-line bg-raised text-muted",
       dot: "bg-muted",
-      label: `Current state unknown (last reported ${rawState})`,
+      label: rawState && rawState !== "UNKNOWN"
+        ? `Current state unknown (last reported ${rawState})`
+        : "Offline / Telemetry stale",
     };
   }
   switch (rawState) {
@@ -239,8 +255,8 @@ function getMachineStatusBadge(device) {
     case "IDLE":
       return {
         effectiveStatus: "IDLE",
-        wrapper: "border-positive/30 bg-positive/10 text-positive",
-        dot: "bg-positive",
+        wrapper: "border-idle/40 bg-idle/10 text-idle",
+        dot: "bg-idle",
         label: "Idle / Available",
       };
     case "PAUSED":
@@ -526,8 +542,8 @@ function updateMachineMetricButtons(activeMetric) {
     const selected = button.dataset.machineMetric === activeMetric;
     button.setAttribute("aria-pressed", String(selected));
     button.className = selected
-      ? "min-h-11 rounded px-3 text-xs font-medium bg-accent text-white focus-visible:outline-2 focus-visible:outline-accent"
-      : "min-h-11 rounded px-3 text-xs font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
+      ? "min-h-11 cursor-pointer rounded-full px-3.5 text-xs font-semibold bg-navy text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+      : "min-h-11 cursor-pointer rounded-full px-3.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
   });
 }
 
@@ -539,7 +555,6 @@ function renderOverviewAnalytics(data) {
   const summary = data?.summary || {};
   const machines = Array.isArray(data?.machines) ? data.machines : [];
   const revenueSeries = Array.isArray(data?.revenue_series) ? data.revenue_series : [];
-  const gasSeries = data?.gas_series || {};
   const complaints = data?.complaints || {};
 
   if (byId("analyticsTotalCycles")) {
@@ -553,11 +568,6 @@ function renderOverviewAnalytics(data) {
   if (byId("analyticsTotalRevenue")) {
     byId("analyticsTotalRevenue").textContent = summary.estimated_revenue_myr != null
       ? `RM ${Number(summary.estimated_revenue_myr).toFixed(2)}`
-      : "—";
-  }
-  if (byId("analyticsAvgGas")) {
-    byId("analyticsAvgGas").textContent = summary.avg_gas_ppm != null
-      ? `${Number(summary.avg_gas_ppm).toFixed(1)} ppm`
       : "—";
   }
 
@@ -622,68 +632,7 @@ function renderOverviewAnalytics(data) {
     });
   }
 
-  // 3. Average environmental gas PPM line chart (single-node passthrough or multi-node mean)
-  const gasPoints = Array.isArray(gasSeries.series) ? gasSeries.series : [];
-  const gasMode = gasSeries.aggregation_mode || "uncalibrated";
-  const gasNodes = Array.isArray(gasSeries.nodes) ? gasSeries.nodes : [];
-  const firstCalibrated = gasNodes.find(node => node.calibrated);
-  const gasModeEl = byId("overviewGasMode");
-  if (gasModeEl) {
-    if (gasMode === "multi_node_average") {
-      gasModeEl.textContent = `${gasSeries.node_count || 0} nodes averaged`;
-    } else if (gasMode === "single_node") {
-      gasModeEl.textContent = firstCalibrated ? (firstCalibrated.label || firstCalibrated.source_id) : "1 calibrated node";
-    } else {
-      gasModeEl.textContent = "Calibration required";
-    }
-  }
-  const hasGasSample = gasPoints.some(pt => pt.avg_ppm !== null && pt.avg_ppm !== undefined);
-  const gasEmptyMsg = gasMode === "uncalibrated"
-    ? "Calibrate an LPG safety node to record environmental PPM."
-    : (!hasGasSample ? "No valid gas samples recorded in this period." : "");
-  const showGasChart = togglePanelState("overviewGasChartWrap", "overviewGasEmpty", gasEmptyMsg);
-  if (showGasChart) {
-    mountChart("gas", "overviewGasChart", {
-      type: "line",
-      data: {
-        labels: gasPoints.map(pt => pt.label),
-        datasets: [
-          {
-            label: "Avg gas (PPM)",
-            data: gasPoints.map(pt => (pt.avg_ppm === null || pt.avg_ppm === undefined ? null : Number(pt.avg_ppm))),
-            spanGaps: false,
-            borderColor: palette.accent,
-            backgroundColor: "rgba(47, 111, 237, 0.14)",
-            fill: true,
-            tension: 0.25,
-            pointRadius: gasPoints.length > 15 ? 2 : 3,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: { duration: animDuration },
-        plugins: {
-          legend: { display: false },
-        },
-        scales: {
-          x: {
-            ticks: { color: palette.muted, maxRotation: 0, autoSkip: true, font: { size: 11 } },
-            grid: { display: false },
-          },
-          y: {
-            beginAtZero: true,
-            title: { display: true, text: "PPM", color: palette.muted, font: { size: 11 } },
-            ticks: { color: palette.muted, font: { size: 11 } },
-            grid: { color: palette.rule },
-          },
-        },
-      },
-    });
-  }
-
-  // 4. Customer complaints received by period (deferred intake frame; never fabricated zeros)
+  // 3. Customer complaints received by period (deferred intake frame; never fabricated zeros)
   const complaintsImplemented = Boolean(complaints.implemented);
   const complaintLabels = complaintsImplemented && Array.isArray(complaints.series)
     ? complaints.series.map(pt => pt.label)
@@ -774,8 +723,8 @@ function updateAnalyticsPeriodButtons(activePeriod) {
     const selected = button.dataset.analyticsPeriod === activePeriod;
     button.setAttribute("aria-pressed", String(selected));
     button.className = selected
-      ? "min-h-11 rounded px-3 text-xs font-medium bg-accent text-white focus-visible:outline-2 focus-visible:outline-accent"
-      : "min-h-11 rounded px-3 text-xs font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
+      ? "min-h-11 cursor-pointer rounded-full px-3.5 text-xs font-semibold bg-navy text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+      : "min-h-11 cursor-pointer rounded-full px-3.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
   });
 }
 
@@ -873,7 +822,7 @@ function renderOverviewLpgTankLevels(safetyNodes) {
     listEl.replaceChildren();
     for (const item of entries) {
       const li = document.createElement("li");
-      li.className = "flex min-w-0 items-center justify-between gap-2 rounded-md border border-rule bg-raised px-3 py-2";
+      li.className = "flex min-w-0 items-center justify-between gap-2 rounded-lg border border-rule bg-raised px-3 py-2";
       const nameEl = text("span", "truncate font-medium text-ink", item.label);
       const rightEl = document.createElement("span");
       const toneClass = item.tone === "positive"
@@ -978,7 +927,7 @@ function renderDiscoveries(discoveries) {
   list.replaceChildren();
   section.classList.toggle("hidden", discoveries.length === 0);
   for (const device of discoveries) {
-    const card = text("article", "min-w-0 rounded-md border border-rule bg-raised p-4", "");
+    const card = text("article", "min-w-0 rounded-lg border border-rule bg-raised p-4", "");
     card.append(text("h3", "break-all text-sm font-semibold text-ink", device.source_id));
     const facts = text("dl", "mt-3", "");
     facts.append(
@@ -1007,14 +956,20 @@ function syncHistoryControls() {
     document.querySelectorAll("[data-history-category]").forEach(item => {
       const selected = item.dataset.historyCategory === historyCategory;
       item.setAttribute("aria-pressed", String(selected));
-      item.classList.toggle("bg-navy-selected", selected);
-      item.classList.toggle("bg-navy", !selected);
+      item.classList.toggle("bg-navy", selected);
+      item.classList.toggle("border-navy", selected);
+      item.classList.toggle("font-semibold", selected);
+      item.classList.toggle("bg-raised", !selected);
+      item.classList.toggle("border-line", !selected);
     });
     document.querySelectorAll("[data-history-filter]").forEach(item => {
       const selected = item.dataset.historyFilter === viewState.delivery;
       item.setAttribute("aria-pressed", String(selected));
-      item.classList.toggle("bg-navy-selected", selected);
-      item.classList.toggle("bg-navy", !selected);
+      item.classList.toggle("bg-navy", selected);
+      item.classList.toggle("border-navy", selected);
+      item.classList.toggle("font-semibold", selected);
+      item.classList.toggle("bg-raised", !selected);
+      item.classList.toggle("border-line", !selected);
     });
   }
   const periodSelect = byId("historyPeriod");
@@ -1128,426 +1083,140 @@ async function refreshHistory() {
 }
 
 // --- Machine Fleet State & Helpers ---
-const machineActions = ["start", "pause", "resume", "stop", "clear_fault"];
 let vendorCatalog;
 let activeMachineDialog = null;
+let activeMachineModal = null;
 let lastMachinesSnapshot = null;
+let activeCardRemainingUpdaters = [];
 let machineTypeFilter = "all";
 let machineStatusFilter = "all";
 let machineViewMode = "grid";
+
+// Per-machine local monotonic countdown tracker keyed by source_id.
+// Seeded from cycle runtime on IDLE -> RUNNING so MQTT/MariaDB polling lag never stalls or jumps the timer.
+const machineRuntimeTimers = new Map();
+
+function syncMachineRuntimeTimer(device, computed) {
+  const sourceId = device?.source_id;
+  if (!sourceId) return;
+  const { effectiveStatus, isFresh, durationSecs, remainingSecs } = computed;
+  const prev = machineRuntimeTimers.get(sourceId);
+  const now = Date.now();
+  const serverRemaining = typeof remainingSecs === "number" && Number.isFinite(remainingSecs)
+    ? Math.max(0, Math.round(remainingSecs))
+    : null;
+  const serverDuration = typeof durationSecs === "number" && Number.isFinite(durationSecs) && durationSecs > 0
+    ? Math.round(durationSecs)
+    : null;
+
+  if (!isFresh || !["RUNNING", "PAUSED"].includes(effectiveStatus)) {
+    machineRuntimeTimers.set(sourceId, {
+      status: effectiveStatus,
+      endsAtMs: null,
+      pausedRemainingSecs: null,
+      durationSecs: serverDuration,
+    });
+    return;
+  }
+
+  if (effectiveStatus === "RUNNING") {
+    if (!prev || prev.status !== "RUNNING") {
+      const isTransitionFromIdle = Boolean(prev && prev.status === "IDLE");
+      const resumedFromPause = prev?.status === "PAUSED"
+        ? (serverRemaining !== null && serverRemaining > 0 ? serverRemaining : prev.pausedRemainingSecs)
+        : null;
+      const initialSecs = resumedFromPause !== null
+        ? resumedFromPause
+        : serverRemaining !== null && (serverRemaining > 0 || !isTransitionFromIdle || serverDuration === null)
+          ? serverRemaining
+          : serverDuration;
+      const safeSecs = typeof initialSecs === "number" && Number.isFinite(initialSecs)
+        ? Math.max(0, Math.round(initialSecs))
+        : null;
+      machineRuntimeTimers.set(sourceId, {
+        status: "RUNNING",
+        endsAtMs: safeSecs !== null ? now + safeSecs * 1000 : null,
+        pausedRemainingSecs: null,
+        durationSecs: serverDuration ?? prev?.durationSecs ?? null,
+      });
+      return;
+    }
+    if (prev.endsAtMs === null) {
+      const lateSecs = serverRemaining ?? serverDuration;
+      if (typeof lateSecs === "number" && Number.isFinite(lateSecs)) {
+        prev.endsAtMs = now + Math.max(0, Math.round(lateSecs)) * 1000;
+      }
+      return;
+    }
+    if (serverRemaining !== null) {
+      const trackedSecs = Math.max(0, Math.ceil((prev.endsAtMs - now) / 1000));
+      if (Math.abs(trackedSecs - serverRemaining) > 3) {
+        prev.endsAtMs = now + serverRemaining * 1000;
+      }
+    }
+    return;
+  }
+
+  if (!prev || prev.status !== "PAUSED") {
+    let frozenSecs = null;
+    if (serverRemaining !== null) {
+      frozenSecs = serverRemaining;
+    } else if (prev?.status === "RUNNING" && typeof prev.endsAtMs === "number") {
+      frozenSecs = Math.max(0, Math.ceil((prev.endsAtMs - now) / 1000));
+    } else if (serverDuration !== null) {
+      frozenSecs = serverDuration;
+    }
+    machineRuntimeTimers.set(sourceId, {
+      status: "PAUSED",
+      endsAtMs: null,
+      pausedRemainingSecs: frozenSecs,
+      durationSecs: serverDuration ?? prev?.durationSecs ?? null,
+    });
+    return;
+  }
+
+  if (serverRemaining !== null && (prev.pausedRemainingSecs === null || Math.abs(prev.pausedRemainingSecs - serverRemaining) > 1)) {
+    prev.pausedRemainingSecs = serverRemaining;
+  }
+}
+
+function getTrackedRemainingSecs(sourceId, effectiveStatus, isFresh, fallbackRemainingSecs) {
+  if (!isFresh) return null;
+  const entry = sourceId ? machineRuntimeTimers.get(sourceId) : null;
+  if (effectiveStatus === "RUNNING" && entry && typeof entry.endsAtMs === "number") {
+    return Math.max(0, Math.ceil((entry.endsAtMs - Date.now()) / 1000));
+  }
+  if (effectiveStatus === "PAUSED" && entry && typeof entry.pausedRemainingSecs === "number") {
+    return Math.max(0, Math.round(entry.pausedRemainingSecs));
+  }
+  return fallbackRemainingSecs !== null && Number.isFinite(fallbackRemainingSecs)
+    ? Math.max(0, Math.round(fallbackRemainingSecs))
+    : null;
+}
+
+function formatCountdownSeconds(totalSeconds) {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  const clock = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  return `${clock} (${safe} s)`;
+}
+
+const formatRemainingEstimateText = (sourceId, effectiveStatus, isFresh, remainingSecs) => {
+  if (!isFresh || !["RUNNING", "PAUSED"].includes(effectiveStatus)) {
+    return "—";
+  }
+  const liveSecs = getTrackedRemainingSecs(sourceId, effectiveStatus, isFresh, remainingSecs);
+  if (liveSecs !== null) {
+    return formatCountdownSeconds(liveSecs);
+  }
+  return effectiveStatus === "PAUSED" ? "Paused" : "—";
+};
 
 const getVendorCatalog = () => vendorCatalog ||= fetch("/static/vendor-parameters.json").then(response => {
   if (!response.ok) throw new Error("Vendor reference unavailable");
   return response.json();
 });
-
-async function submitMachine(source, action, args = {}) {
-  const response = await fetch(`/api/dashboard/machines/${encodeURIComponent(source)}/commands`, {
-    method: "POST", credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-Staff-CSRF": document.body.dataset.staffCsrf },
-    body: JSON.stringify({ action, arguments: args }),
-  });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Command request failed");
-  return payload;
-}
-
-async function fetchLpgMaintenanceStatus(sourceId) {
-  const response = await fetch(`/api/dashboard/lpg/${encodeURIComponent(sourceId)}/maintenance-status`, {
-    cache: "no-store",
-    credentials: "same-origin",
-  });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Unable to load tank swap status");
-  return payload;
-}
-
-async function postLpgAction(sourceId, actionPath, body = {}) {
-  const response = await fetch(`/api/dashboard/lpg/${encodeURIComponent(sourceId)}/${actionPath}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Staff-CSRF": document.body.dataset.staffCsrf || "",
-    },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json();
-  if (!response.ok) {
-    const err = new Error(payload.error || "LPG request failed");
-    err.payload = payload;
-    throw err;
-  }
-  return payload;
-}
-
-function openLpgDialog(titleText, nodeLabel, buildBody) {
-  const dialog = text(
-    "dialog",
-    "fixed inset-0 z-50 m-auto hidden max-h-[90vh] w-[calc(100%-1.5rem)] max-w-lg flex-col overflow-hidden rounded-md border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6",
-    "",
-  );
-  const titleId = `lpg-dialog-title-${Date.now()}`;
-  dialog.setAttribute("aria-labelledby", titleId);
-
-  const header = text("div", "flex items-start justify-between gap-3 border-b border-rule pb-3", "");
-  const headerText = text("div", "min-w-0 space-y-0.5", "");
-  const titleEl = text("h2", "min-w-0 truncate text-base font-semibold text-ink sm:text-lg", titleText);
-  titleEl.id = titleId;
-  headerText.append(titleEl);
-  if (nodeLabel) {
-    headerText.append(text("p", "min-w-0 truncate text-xs text-muted", nodeLabel));
-  }
-  const closeBtn = text(
-    "button",
-    "flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
-    "",
-  );
-  closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "Close dialog");
-  closeBtn.append(text("span", "text-lg leading-none", "×"));
-  header.append(headerText, closeBtn);
-
-  const errorBox = text("div", "hidden rounded-md border border-negative/40 bg-negative/10 p-3 text-xs text-negative", "");
-  errorBox.setAttribute("role", "alert");
-
-  const bodyWrap = text("div", "mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto", "");
-  const footerWrap = text("div", "mt-4 flex flex-col-reverse gap-2.5 border-t border-rule pt-4 sm:flex-row sm:flex-wrap sm:justify-end", "");
-
-  const closeDialog = () => {
-    if (dialog.open) dialog.close();
-    dialog.remove();
-  };
-  closeBtn.addEventListener("click", closeDialog);
-  dialog.addEventListener("close", () => dialog.remove());
-  dialog.addEventListener("click", event => {
-    if (event.target === dialog) closeDialog();
-  });
-
-  const setError = msg => {
-    if (!msg) {
-      errorBox.classList.add("hidden");
-      errorBox.textContent = "";
-    } else {
-      errorBox.textContent = msg;
-      errorBox.classList.remove("hidden");
-    }
-  };
-
-  buildBody({ bodyWrap, footerWrap, setError, closeDialog });
-  bodyWrap.prepend(errorBox);
-  dialog.append(header, bodyWrap);
-  if (footerWrap.childElementCount > 0) dialog.append(footerWrap);
-  document.body.append(dialog);
-  dialog.showModal();
-  return dialog;
-}
-
-function makeLpgField(labelText, inputType, defaultValue, opts = {}) {
-  const wrap = text("div", "space-y-1.5", "");
-  const inputId = `lpg-field-${Math.random().toString(36).slice(2, 9)}`;
-  const label = text("label", "block text-xs font-medium text-muted", labelText);
-  label.htmlFor = inputId;
-  const input = document.createElement("input");
-  input.id = inputId;
-  input.type = inputType;
-  if (defaultValue !== null && defaultValue !== undefined) input.value = String(defaultValue);
-  if (opts.placeholder) input.placeholder = opts.placeholder;
-  if (opts.step) input.step = opts.step;
-  if (opts.min !== undefined) input.min = String(opts.min);
-  if (opts.max !== undefined) input.max = String(opts.max);
-  if (opts.maxLength) input.maxLength = opts.maxLength;
-  input.className = "min-h-11 w-full rounded-md border border-control bg-raised/60 px-3 py-2 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-accent";
-  wrap.append(label, input);
-  return { wrap, input };
-}
-
-function openStartMaintenanceModal(device) {
-  openLpgDialog("Start tank swap", device.label, ({ bodyWrap, footerWrap, setError, closeDialog }) => {
-    const infoBox = text(
-      "div",
-      "rounded-md border border-warning/30 bg-warning/10 p-3 text-xs leading-relaxed text-ink",
-      "Weight fuel alerts for this cylinder are paused during maintenance. MQ-6 gas leak and ambient temperature monitoring stay active.",
-    );
-    const staffField = makeLpgField("Staff name", "text", "Local staff", { maxLength: 80 });
-    const noteField = makeLpgField("Service note", "text", "", { placeholder: "Supplier cylinder exchange", maxLength: 240 });
-    bodyWrap.append(infoBox, staffField.wrap, noteField.wrap);
-
-    const cancelBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-control bg-raised/60 px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Cancel",
-    );
-    cancelBtn.type = "button";
-    cancelBtn.addEventListener("click", closeDialog);
-
-    const submitBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-warning/40 bg-warning/15 px-4 py-2 text-sm font-semibold text-warning transition-colors hover:bg-warning/25 focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Confirm start swap",
-    );
-    submitBtn.type = "button";
-    submitBtn.addEventListener("click", async () => {
-      submitBtn.disabled = true;
-      setError("");
-      try {
-        await postLpgAction(device.source_id, "maintenance/start", {
-          started_by: staffField.input.value.trim() || "Local staff",
-          service_note: noteField.input.value.trim(),
-        });
-        closeDialog();
-        await refresh();
-      } catch (err) {
-        setError(err.message || "Could not start maintenance");
-        submitBtn.disabled = false;
-      }
-    });
-
-    footerWrap.append(cancelBtn, submitBtn);
-  });
-}
-
-function openCompleteMaintenanceModal(device) {
-  openLpgDialog("Complete tank swap", device.label, ({ bodyWrap, footerWrap, setError, closeDialog }) => {
-    const cfg = device.lpg_config || {};
-    const statusBox = text("div", "space-y-2.5 rounded-md border border-line bg-raised/40 p-3.5", "");
-    const statusTop = text("div", "flex flex-wrap items-center justify-between gap-2", "");
-    const statusHeading = text("span", "text-xs font-medium text-muted", "Scale stability verification");
-    const recheckBtn = text(
-      "button",
-      "min-h-11 rounded-md border border-control bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent",
-      "Re-check scale",
-    );
-    recheckBtn.type = "button";
-    statusTop.append(statusHeading, recheckBtn);
-
-    const statusGrid = text("dl", "grid grid-cols-1 gap-2.5 border-t border-rule/60 pt-2.5 sm:grid-cols-3", "");
-    const stateVal = text("dd", "mt-0.5 text-sm font-semibold text-muted", "Checking...");
-    const samplesVal = text("dd", "mt-0.5 text-sm font-semibold tabular-nums text-ink", "0 / 3");
-    const meanVal = text("dd", "mt-0.5 text-sm font-semibold tabular-nums text-ink", "—");
-    for (const [dtText, ddNode] of [
-      ["Scale state", stateVal],
-      ["Fresh valid samples", samplesVal],
-      ["Mean / spread", meanVal],
-    ]) {
-      const col = text("div", "min-w-0", "");
-      col.append(text("dt", "text-xs text-faint", dtText), ddNode);
-      statusGrid.append(col);
-    }
-    const reasonText = text("p", "text-xs text-muted", "Checking recent load-cell readings...");
-    statusBox.append(statusTop, statusGrid, reasonText);
-
-    const formGrid = text("div", "grid grid-cols-1 gap-3 sm:grid-cols-2", "");
-    const tareField = makeLpgField("New tare weight (kg, optional)", "number", cfg.cylinder_tare_kg ?? "", {
-      placeholder: "e.g. 16.5",
-      step: "0.01",
-      min: 0.5,
-      max: 200,
-    });
-    const capField = makeLpgField(
-      "Rated LPG capacity (kg, optional)",
-      "number",
-      cfg.rated_capacity_kg ?? device.capacity_kg ?? "",
-      { placeholder: "e.g. 14.0 or 50.0", step: "0.01", min: 1, max: 500 },
-    );
-    formGrid.append(tareField.wrap, capField.wrap);
-
-    const staffField = makeLpgField("Completed by", "text", "Local staff", { maxLength: 80 });
-    bodyWrap.append(statusBox, formGrid, staffField.wrap);
-
-    const renderStability = stability => {
-      const stable = Boolean(stability?.stable);
-      stateVal.textContent = stable ? "Stable" : "Waiting";
-      stateVal.className = `mt-0.5 text-sm font-semibold ${stable ? "text-positive" : "text-warning"}`;
-      samplesVal.textContent = `${stability?.sample_count ?? 0} / ${stability?.required_count ?? 3}`;
-      meanVal.textContent =
-        stability?.mean_gross_kg != null
-          ? `${number(stability.mean_gross_kg, 2)} kg (±${number(stability.spread_kg, 2)})`
-          : "—";
-      reasonText.textContent = stability?.reason || "";
-    };
-
-    const loadStatus = async () => {
-      recheckBtn.disabled = true;
-      try {
-        const data = await fetchLpgMaintenanceStatus(device.source_id);
-        renderStability(data.stability);
-      } catch (err) {
-        reasonText.textContent = err.message || "Unable to verify scale stability";
-      } finally {
-        recheckBtn.disabled = false;
-      }
-    };
-    recheckBtn.addEventListener("click", loadStatus);
-
-    const cancelBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-control bg-raised/60 px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Cancel",
-    );
-    cancelBtn.type = "button";
-    cancelBtn.addEventListener("click", closeDialog);
-
-    const submitBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-positive/40 bg-positive/15 px-4 py-2 text-sm font-semibold text-positive transition-colors hover:bg-positive/25 focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Complete tank swap",
-    );
-    submitBtn.type = "button";
-    submitBtn.addEventListener("click", async () => {
-      submitBtn.disabled = true;
-      setError("");
-      try {
-        await postLpgAction(device.source_id, "maintenance/complete", {
-          completed_by: staffField.input.value.trim() || "Local staff",
-          tare_kg: tareField.input.value === "" ? null : Number(tareField.input.value),
-          rated_capacity_kg: capField.input.value === "" ? null : Number(capField.input.value),
-        });
-        closeDialog();
-        await refresh();
-      } catch (err) {
-        if (err.payload?.stability) renderStability(err.payload.stability);
-        setError(err.message || "Swap verification failed");
-        submitBtn.disabled = false;
-      }
-    });
-
-    footerWrap.append(cancelBtn, submitBtn);
-    loadStatus();
-  });
-}
-
-function openGasBaselineModal(device) {
-  openLpgDialog("Calibrate clean air", device.label, ({ bodyWrap, footerWrap, setError, closeDialog }) => {
-    const cfg = device.lpg_config || {};
-    const gasInfo = device.gas_interpretation || {};
-    const freshVoltage = device.observation?.freshness === "fresh" ? value(device.observation, "voltage") : null;
-    const estPpm = device.observation?.freshness === "fresh" ? value(device.observation, "estimated_ppm") : null;
-    const validEst = typeof estPpm === "number" && Number.isFinite(estPpm);
-
-    const currentBox = text("dl", "grid grid-cols-1 gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 sm:grid-cols-2", "");
-    const readinessVal = freshVoltage === null ? "Sensor offline" : "Live signal ready";
-    const readinessClass = freshVoltage === null ? "mt-0.5 text-sm font-semibold text-warning" : "mt-0.5 text-sm font-semibold text-positive";
-    const calVal = gasInfo.ppm_calibrated
-      ? (validEst ? `Calibrated (${number(estPpm, estPpm < 100 ? 1 : 0)} ppm)` : "Calibrated")
-      : "Needs calibration";
-    const calClass = gasInfo.ppm_calibrated ? "mt-0.5 text-sm font-semibold text-ink tabular-nums" : "mt-0.5 text-sm font-semibold text-warning";
-
-    for (const [dtText, ddText, ddClass] of [
-      ["Sensor signal", readinessVal, readinessClass],
-      ["Gas sensor status", calVal, calClass],
-    ]) {
-      const col = text("div", "min-w-0", "");
-      col.append(
-        text("dt", "text-xs text-faint", dtText),
-        text("dd", ddClass, ddText),
-      );
-      currentBox.append(col);
-    }
-
-    const note = text(
-      "div",
-      "rounded-md border border-line bg-raised/20 p-3.5 text-xs leading-relaxed text-muted",
-      "One-time setup after installing or replacing the LPG gas sensor. Ensure the laundry room is ventilated with no gas smell present before calibrating.",
-    );
-
-    const thresholdsGrid = text("div", "grid grid-cols-1 gap-3 sm:grid-cols-2", "");
-    const warnField = makeLpgField("Warning alert (ppm)", "number", cfg.gas_warn_ppm ?? 20, { step: "1", min: 10, max: 10000 });
-    const critField = makeLpgField("Critical alert (ppm)", "number", cfg.gas_crit_ppm ?? 80, { step: "1", min: 20, max: 20000 });
-    thresholdsGrid.append(warnField.wrap, critField.wrap);
-
-    const advancedDetails = document.createElement("details");
-    advancedDetails.className = "rounded-md border border-rule bg-raised/20";
-    const advancedSummary = text(
-      "summary",
-      "flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
-      "Advanced circuit settings (maintenance crew)",
-    );
-    const advancedBody = text("div", "space-y-3 border-t border-rule/60 p-3.5", "");
-    const circuitStats = text("dl", "grid grid-cols-2 gap-3", "");
-    for (const [label, val] of [
-      ["Voltage", freshVoltage === null ? "Unavailable" : `${number(freshVoltage, 2)} V`],
-      ["Saved baseline R0", cfg.mq6_ro_kohm != null ? `${number(cfg.mq6_ro_kohm, 2)} kΩ` : "None"],
-    ]) {
-      const col = text("div", "min-w-0", "");
-      col.append(
-        text("dt", "text-xs text-faint", label),
-        text("dd", "mt-0.5 text-xs font-medium tabular-nums text-muted", val),
-      );
-      circuitStats.append(col);
-    }
-    const formGrid = text("div", "grid grid-cols-1 gap-3 sm:grid-cols-3", "");
-    const rlField = makeLpgField("Load RL (kΩ)", "number", cfg.mq6_rl_kohm ?? 20, { step: "0.1", min: 0.1, max: 200 });
-    const divField = makeLpgField("Divider ratio", "number", cfg.mq6_divider_ratio ?? 1, { step: "0.01", min: 0.1, max: 10 });
-    const vccField = makeLpgField("Supply (V)", "number", cfg.mq6_vcc_v ?? 5, { step: "0.1", min: 2.5, max: 12 });
-    formGrid.append(rlField.wrap, divField.wrap, vccField.wrap);
-    advancedBody.append(circuitStats, formGrid);
-    advancedDetails.append(advancedSummary, advancedBody);
-
-    bodyWrap.append(currentBox, note, thresholdsGrid, advancedDetails);
-
-    const actionButtons = [];
-    const buildPayload = () => ({
-      rl_kohm: Number(rlField.input.value),
-      divider_ratio: Number(divField.input.value),
-      vcc_v: Number(vccField.input.value),
-      gas_warn_ppm: Number(warnField.input.value),
-      gas_crit_ppm: Number(critField.input.value),
-    });
-    const runCalibrationAction = async (payload, triggerBtn, fallbackError) => {
-      for (const b of actionButtons) b.disabled = true;
-      setError("");
-      try {
-        await postLpgAction(device.source_id, "gas-baseline", payload);
-        closeDialog();
-        await refresh();
-      } catch (err) {
-        setError(err.message || fallbackError);
-        for (const b of actionButtons) b.disabled = false;
-      }
-    };
-
-    const cancelBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-control bg-raised/60 px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Cancel",
-    );
-    cancelBtn.type = "button";
-    cancelBtn.addEventListener("click", closeDialog);
-
-    if (cfg.mq6_ro_kohm != null) {
-      const resetBtn = text(
-        "button",
-        "min-h-11 w-full rounded-md border border-line bg-raised/40 px-4 py-2 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-        "Clear calibration",
-      );
-      resetBtn.type = "button";
-      resetBtn.addEventListener("click", () => runCalibrationAction({ reset: true }, resetBtn, "Could not clear calibration"));
-      actionButtons.push(resetBtn);
-
-      const saveLimitsBtn = text(
-        "button",
-        "min-h-11 w-full rounded-md border border-control bg-raised/60 px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-        "Save alert limits",
-      );
-      saveLimitsBtn.type = "button";
-      saveLimitsBtn.addEventListener("click", () => runCalibrationAction({ ...buildPayload(), save_settings_only: true }, saveLimitsBtn, "Could not save alert limits"));
-      actionButtons.push(saveLimitsBtn);
-      footerWrap.append(resetBtn, saveLimitsBtn);
-    }
-
-    const submitBtn = text(
-      "button",
-      "min-h-11 w-full rounded-md border border-accent/50 bg-accent/15 px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-accent/25 focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-      "Calibrate clean air",
-    );
-    submitBtn.type = "button";
-    submitBtn.addEventListener("click", () => runCalibrationAction(buildPayload(), submitBtn, "Could not calibrate clean air"));
-    actionButtons.push(submitBtn);
-
-    footerWrap.append(cancelBtn, submitBtn);
-  });
-}
 
 function getMachineComputed(device) {
   const observation = device.observation;
@@ -1558,8 +1227,16 @@ function getMachineComputed(device) {
   const isWasher = device.type !== "dryer";
   const durationSecs = value(observation, "duration_seconds") ?? (typeof settings.duration_seconds === "number" ? settings.duration_seconds : null);
   const durationMins = durationSecs === null ? null : Math.max(1, Math.round(durationSecs / 60));
-  const remainingSecs = isFresh ? value(observation, "remaining_seconds") : null;
-  const remainingMins = remainingSecs !== null ? Math.max(0, Math.ceil(remainingSecs / 60)) : 0;
+  const rawRemaining = value(observation, "remaining_seconds") ?? observation?.remaining_seconds ?? null;
+  const parsedRemaining = typeof rawRemaining === "number"
+    ? rawRemaining
+    : typeof rawRemaining === "string" && rawRemaining.trim() !== ""
+      ? Number(rawRemaining)
+      : null;
+  const remainingSecs = isFresh && parsedRemaining !== null && Number.isFinite(parsedRemaining)
+    ? parsedRemaining
+    : null;
+  const remainingMins = remainingSecs !== null ? Math.floor(Math.max(0, Math.round(remainingSecs)) / 60) : 0;
   const rawPrice = value(observation, "price") ?? (settings.price_myr !== undefined ? Number(settings.price_myr) : null);
   const priceVal = rawPrice !== null && Number.isFinite(rawPrice) ? rawPrice : null;
   const programName = !isFresh
@@ -1573,11 +1250,11 @@ function getMachineComputed(device) {
           : effectiveStatus === "IDLE" ? "Standby" : "Unknown";
 
   const remainingText = effectiveStatus === "RUNNING"
-    ? remainingSecs === null ? "Remaining time unknown" : `${remainingMins} min (${remainingSecs} s) remaining`
+    ? remainingSecs === null ? "Remaining time unknown" : `${formatCountdownSeconds(remainingSecs)} remaining`
     : effectiveStatus === "PAUSED"
-      ? remainingSecs === null ? "Remaining time unknown (Paused)" : `${remainingMins} min (${remainingSecs} s) remaining (Paused)`
+      ? remainingSecs === null ? "Remaining time unknown (Paused)" : `${formatCountdownSeconds(remainingSecs)} remaining (Paused)`
       : effectiveStatus === "IDLE"
-        ? durationSecs === null ? "Ready" : `Ready (${durationMins} min / ${durationSecs} s cycle)`
+        ? durationSecs === null ? "Ready" : `Ready (${formatCountdownSeconds(durationSecs)} cycle)`
         : effectiveStatus === "ERROR"
           ? "Cycle interrupted"
           : "Unavailable";
@@ -1606,7 +1283,7 @@ function getMachineComputed(device) {
 
 // --- Native SVG Charts for Machine Detail Modal (Tab 2: Statistics & Revenue) ---
 function createStatisticsChartCard({ title, subtitle, unit, type, labels, datasets, footerNote }) {
-  const wrap = text("div", "rounded-md border border-line bg-surface p-4 sm:p-5 space-y-4", "");
+  const wrap = text("div", "rounded-xl border border-line bg-surface p-4 sm:p-5 space-y-4", "");
   const head = text("div", "flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3", "");
   const titleWrap = text("div", "min-w-0", "");
   titleWrap.append(
@@ -1859,43 +1536,95 @@ const VENDOR_GROUP_SPECS = {
   },
 };
 
-// --- Machine Detail Modal (1:1 Match with MachineDetailModal.tsx) ---
+function machineStatusTileTheme(status) {
+  switch (status) {
+    case "RUNNING":
+      return { cardClass: "border-positive/40 bg-positive/10", valueClass: "text-positive", dotClass: "bg-positive" };
+    case "IDLE":
+      return { cardClass: "border-idle/40 bg-idle/10", valueClass: "text-idle", dotClass: "bg-idle" };
+    case "PAUSED":
+      return { cardClass: "border-control/50 bg-navy-selected/50", valueClass: "text-ink", dotClass: "bg-control" };
+    case "MAINTENANCE":
+      return { cardClass: "border-warning/40 bg-warning/10", valueClass: "text-warning", dotClass: "bg-warning" };
+    case "ERROR":
+      return { cardClass: "border-negative/40 bg-negative/10", valueClass: "text-negative", dotClass: "bg-negative" };
+    default:
+      return { cardClass: "border-line bg-raised/40", valueClass: "text-muted", dotClass: "bg-muted" };
+  }
+}
+
+function remainingEstimateTileTheme(status) {
+  if (status === "RUNNING") {
+    return { cardClass: "border-positive/40 bg-positive/10", valueClass: "text-positive" };
+  }
+  if (status === "PAUSED") {
+    return { cardClass: "border-control/50 bg-navy-selected/50", valueClass: "text-ink" };
+  }
+  return { cardClass: "border-line bg-raised/40", valueClass: "text-muted" };
+}
+
+function programDisplayName(id, saved) {
+  if (saved && typeof saved.name === "string" && saved.name.trim()) return saved.name;
+  if (id === "quick") return "Quick";
+  if (id === "standard") return "Standard";
+  return id;
+}
+
+function filterMachineCommandsByPeriod(commands, period) {
+  if (period === "all") return commands;
+  const now = new Date();
+  const mytNow = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kuala_Lumpur" }));
+  const todayStart = new Date(mytNow);
+  todayStart.setHours(0, 0, 0, 0);
+  const cutoff = period === "today"
+    ? todayStart.getTime()
+    : period === "week"
+      ? Date.now() - 7 * 86400 * 1000
+      : Date.now() - 30 * 86400 * 1000;
+  return commands.filter(cmd => {
+    if (!cmd.issued_at) return false;
+    const ms = Date.parse(cmd.issued_at);
+    return Number.isFinite(ms) && ms >= cutoff;
+  });
+}
+
+  // --- Machine Detail Modal (Read-Only Stream, Statistics, Saved Programs, Reference) ---
 function createMachineDetailModal(device, triggerButtonId) {
   const computed = getMachineComputed(device);
-  const { observation, isFresh, badge, effectiveStatus, settings, isWasher, remainingSecs, remainingMins } = computed;
-  const enabled = device.controls_enabled === true && device.source_kind === "simulated";
+  const { observation, isFresh, badge, effectiveStatus, isWasher, remainingSecs, remainingMins } = computed;
+  const activeIncidentsCount = typeof device.active_incidents_count === "number" ? device.active_incidents_count : 0;
+  const capacityBadge = device.capacity_kg == null ? "Unavailable" : `${number(device.capacity_kg, 1)} kg`;
 
   const dialog = text(
     "dialog",
-    "fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-md border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6",
+    "fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6",
     "",
   );
   dialog.setAttribute("aria-labelledby", `parameters-title-${device.source_id}`);
 
   // 1. Modal Header
   const header = text("div", "flex items-start justify-between gap-4 border-b border-rule pb-4", "");
-  const headerLeft = text("div", "flex min-w-0 items-center gap-3.5", "");
-  const iconBox = text("div", "flex size-11 shrink-0 items-center justify-center rounded-md border border-line bg-raised/60", "");
-  iconBox.append(isWasher ? iconWasher("size-6 text-muted") : iconWind("size-6 text-muted"));
+  const headerLeft = text("div", "flex min-w-0 flex-1 items-center gap-3.5", "");
+  const iconBox = text("div", "flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60", "");
+  const renderIcon = washerFlag => {
+    iconBox.replaceChildren(washerFlag ? iconWasher("size-6 text-muted") : iconWind("size-6 text-muted"));
+  };
+  renderIcon(isWasher);
 
-  const titleWrap = text("div", "min-w-0", "");
-  const titleRow = text("div", "flex flex-wrap items-center gap-2.5", "");
-  const dialogTitle = text("h2", "text-xl font-bold tracking-tight text-ink truncate", device.label);
+  const titleWrap = text("div", "min-w-0 flex-1", "");
+  const dialogTitle = text("h2", "truncate text-xl font-bold tracking-tight text-ink", device.label);
   dialogTitle.id = `parameters-title-${device.source_id}`;
-  const capBadge = text("span", "rounded border border-rule bg-raised/40 px-2 py-0.5 text-xs font-semibold text-muted tabular-nums", device.capacity_kg == null ? "Capacity unavailable" : `${number(device.capacity_kg, 1)} kg`);
-  titleRow.append(dialogTitle, capBadge);
 
   const metaRow = text("div", "mt-1 flex flex-wrap items-center gap-3 text-xs text-muted", "");
-  metaRow.append(
-    text("span", "", device.type.replaceAll("_", " ")),
-    text("span", "font-semibold tabular-nums text-ink", `ID: ${device.source_id}`),
-  );
-  titleWrap.append(titleRow, metaRow);
+  const typeMeta = text("span", "", device.type.replaceAll("_", " "));
+  const idMeta = text("span", "font-semibold tabular-nums text-ink", `ID: ${device.source_id}`);
+  metaRow.append(typeMeta, idMeta);
+  titleWrap.append(dialogTitle, metaRow);
   headerLeft.append(iconBox, titleWrap);
 
   const closeBtn = text(
     "button",
-    "flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+    "inline-flex size-11 sm:size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
     "",
   );
   closeBtn.type = "button";
@@ -1905,14 +1634,35 @@ function createMachineDetailModal(device, triggerButtonId) {
   header.append(headerLeft, closeBtn);
   dialog.append(header);
 
-  dialog.addEventListener("close", () => {
-    activeMachineDialog = null;
-    refresh().finally(() => byId(triggerButtonId)?.focus());
-  });
+  const incidentSlot = text("div", "hidden", "");
+  const renderIncidentBar = count => {
+    incidentSlot.replaceChildren();
+    if (count > 0) {
+      const incidentBar = text(
+        "div",
+        "mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
+        "",
+      );
+      incidentBar.setAttribute("role", "alert");
+      const incidentLeft = text("div", "flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink", "");
+      incidentLeft.append(
+        iconAlertTriangle("size-4 shrink-0 text-negative"),
+        text("span", "", `Machine has ${count} active ${count === 1 ? "incident" : "incidents"}.`),
+      );
+      incidentBar.append(incidentLeft, text("span", "text-xs text-muted", "Review in the SpinSense web app"));
+      incidentSlot.append(incidentBar);
+      incidentSlot.classList.remove("hidden");
+    } else {
+      incidentSlot.classList.add("hidden");
+    }
+  };
+  renderIncidentBar(activeIncidentsCount);
+  dialog.append(incidentSlot);
 
   // 2. Modal Tab Selection Bar
-  const tabBar = text("div", "mt-4 flex flex-wrap gap-2 border-b border-rule sm:gap-4", "");
+  const tabBar = text("div", "mt-4 flex gap-1 overflow-x-auto border-b border-rule sm:gap-2", "");
   tabBar.setAttribute("role", "tablist");
+  tabBar.setAttribute("aria-label", "Machine detail sections");
 
   const tabPanels = {};
   const tabButtons = {};
@@ -1922,8 +1672,10 @@ function createMachineDetailModal(device, triggerButtonId) {
     ["programs", "Programs Catalog"],
     ["parameters", "Parameters"],
   ];
+  let activeTab = "diagnostics";
 
   const selectTab = tabKey => {
+    activeTab = tabKey;
     for (const [k] of tabDefs) {
       const isSelected = k === tabKey;
       const btn = tabButtons[k];
@@ -1931,8 +1683,8 @@ function createMachineDetailModal(device, triggerButtonId) {
       if (btn) {
         btn.setAttribute("aria-selected", String(isSelected));
         btn.className = isSelected
-          ? "min-h-11 border-b-2 border-accent px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-          : "min-h-11 border-b-2 border-transparent px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
+          ? "min-h-11 shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+          : "min-h-11 shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
       }
       if (panel) panel.classList.toggle("hidden", !isSelected);
     }
@@ -1942,19 +1694,16 @@ function createMachineDetailModal(device, triggerButtonId) {
     const btn = text(
       "button",
       key === "diagnostics"
-        ? "min-h-11 border-b-2 border-accent px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-        : "min-h-11 border-b-2 border-transparent px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+        ? "min-h-11 shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+        : "min-h-11 shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
       label,
     );
     btn.type = "button";
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", String(key === "diagnostics"));
     btn.addEventListener("click", () => {
-      if (!dialog.open) {
-        activeMachineDialog = dialog;
-        dialog.showModal();
-      }
-      selectTab(key);
+      if (!dialog.open) openModal(key);
+      else selectTab(key);
     });
     tabButtons[key] = btn;
     tabBar.append(btn);
@@ -1963,231 +1712,289 @@ function createMachineDetailModal(device, triggerButtonId) {
 
   const tabBody = text("div", "mt-4 min-h-0 flex-1 space-y-5 overflow-y-auto", "");
 
-  // --- TAB 1: State & Diagnostics ---
+  // --- TAB 1: State & Diagnostics (Image omitted for offline local gateway) ---
   const diagPanel = text("div", "space-y-5", "");
   tabPanels.diagnostics = diagPanel;
 
-  if (effectiveStatus === "ERROR") {
-    const faultBanner = text("div", "rounded-md border border-negative/40 bg-negative/10 p-4", "");
-    faultBanner.setAttribute("role", "alert");
-    const faultInner = text("div", "flex items-start gap-3", "");
-    faultInner.append(iconShieldAlert("size-5 shrink-0 text-negative mt-0.5"));
-    const faultText = text("div", "space-y-1", "");
-    faultText.append(
-      text("h3", "text-sm font-semibold text-negative", `Active Fault: ${observation?.fault_code || "SIM_FAULT"}`),
-      text("p", "text-sm text-ink", "Review the simulated fault before using CLEAR FAULT."),
-    );
-    faultInner.append(faultText);
-    faultBanner.append(faultInner);
-    diagPanel.append(faultBanner);
-  }
+  const alertsWrap = text("div", "hidden space-y-4", "");
+  let lastAlertsKey = "";
+  const renderDiagAlerts = (nextDevice, nextComputed) => {
+    const { observation: nextObs, effectiveStatus: nextStatus } = nextComputed;
+    const alertsKey = JSON.stringify({
+      status: nextStatus,
+      fault_code: nextObs?.fault_code ?? null,
+      fault_name: nextObs?.fault_name ?? null,
+      diagnosis: nextDevice.diagnosis ?? null,
+    });
+    if (alertsKey === lastAlertsKey) return;
+    lastAlertsKey = alertsKey;
+    alertsWrap.replaceChildren();
 
-  // Hardware Registration & Provenance Metadata Grid
-  const hwGrid = text("div", "grid grid-cols-2 gap-4 rounded-md border border-line bg-raised/30 p-4 sm:grid-cols-4", "");
-  const addHwTile = (lbl, val) => {
-    const box = text("div", "min-w-0", "");
-    box.append(text("span", "text-xs text-muted", lbl), text("p", "mt-1 break-all text-sm font-semibold text-ink", val));
-    hwGrid.append(box);
+    if (nextStatus === "MAINTENANCE") {
+      const maintBanner = text(
+        "div",
+        "flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between",
+        "",
+      );
+      maintBanner.setAttribute("role", "status");
+      const maintLeft = text("div", "flex items-start gap-3", "");
+      maintLeft.append(iconWrench("mt-0.5 size-5 shrink-0 text-warning"));
+      const maintText = text("div", "min-w-0 space-y-1", "");
+      maintText.append(
+        text("h3", "text-base font-semibold leading-snug text-ink", "Machine under maintenance"),
+        text("p", "text-sm leading-normal text-muted", "Technician service in progress. Customer cycles remain paused until returned to service."),
+      );
+      maintLeft.append(maintText);
+      maintBanner.append(maintLeft);
+      if (nextObs?.fault_code) {
+        maintBanner.append(text("span", "inline-flex shrink-0 self-start rounded-lg border border-warning/50 bg-surface px-2.5 py-1 font-mono text-xs font-semibold text-warning", nextObs.fault_code));
+      }
+      alertsWrap.append(maintBanner);
+    }
+
+    if (nextStatus === "ERROR" || (nextStatus === "MAINTENANCE" && Boolean(nextDevice.diagnosis || nextObs?.fault_code))) {
+      const faultBanner = text("div", "space-y-4 rounded-lg border border-negative/40 bg-negative/10 p-4", "");
+      faultBanner.setAttribute("role", "alert");
+      const faultInner = text("div", "flex items-start gap-3", "");
+      faultInner.append(iconShieldAlert("mt-0.5 size-5 shrink-0 text-negative"));
+      const faultText = text("div", "min-w-0 space-y-1", "");
+      const faultTop = text("div", "flex flex-wrap items-center gap-2", "");
+      faultTop.append(
+        text("span", "inline-flex items-center rounded-lg border border-negative/50 bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-negative", nextDevice.diagnosis?.fault_code || nextObs?.fault_code || "FAULT"),
+        text("h3", "text-base font-semibold leading-snug text-ink", nextDevice.diagnosis?.title || nextObs?.fault_name || "Active Machine Fault"),
+      );
+      faultText.append(
+        faultTop,
+        text("p", "text-sm leading-normal text-ink", nextDevice.diagnosis?.plain_explanation || "Review the fault and manage service in the SpinSense web app."),
+      );
+      faultInner.append(faultText);
+      faultBanner.append(faultInner);
+
+      if (nextDevice.diagnosis) {
+        const diagBox = text("div", "space-y-3 rounded-xl border border-rule bg-surface p-4 text-sm", "");
+        if (nextDevice.diagnosis.safety_precautions) {
+          const safetyLine = text("div", "rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 leading-normal text-ink", "");
+          safetyLine.append(text("span", "font-semibold text-warning", "Safety: "), document.createTextNode(nextDevice.diagnosis.safety_precautions));
+          diagBox.append(safetyLine);
+        }
+        const causes = Array.isArray(nextDevice.diagnosis.likely_causes) ? nextDevice.diagnosis.likely_causes : [];
+        const steps = Array.isArray(nextDevice.diagnosis.troubleshooting_steps) ? nextDevice.diagnosis.troubleshooting_steps : [];
+        if (causes.length || steps.length) {
+          const cols = text("div", `grid grid-cols-1 gap-3 ${causes.length && steps.length ? "md:grid-cols-2" : ""}`.trim(), "");
+          if (causes.length) {
+            const cBox = text("div", "space-y-1.5 rounded-lg border border-rule bg-raised/30 p-3.5", "");
+            cBox.append(text("h4", "text-sm font-semibold leading-snug text-ink", "Likely Causes"));
+            const ul = text("ul", "list-disc space-y-1 pl-4 text-sm leading-normal text-muted", "");
+            for (const cause of causes) ul.append(text("li", "", cause));
+            cBox.append(ul);
+            cols.append(cBox);
+          }
+          if (steps.length) {
+            const sBox = text("div", "space-y-1.5 rounded-lg border border-rule bg-raised/30 p-3.5", "");
+            sBox.append(text("h4", "text-sm font-semibold leading-snug text-ink", "Troubleshooting Steps"));
+            const ol = text("ol", "list-decimal space-y-1 pl-4 text-sm leading-normal text-ink", "");
+            for (const step of steps) ol.append(text("li", "", step));
+            sBox.append(ol);
+            cols.append(sBox);
+          }
+          diagBox.append(cols);
+        }
+        faultBanner.append(diagBox);
+      }
+      alertsWrap.append(faultBanner);
+    }
+
+    alertsWrap.classList.toggle("hidden", alertsWrap.children.length === 0);
   };
-  addHwTile("Hardware Identity", device.source_id);
-  addHwTile("Machine type", device.type.replaceAll("_", " "));
-  addHwTile("Source Provenance", sourceText(device));
-  addHwTile("Freshness & Sample", `${freshnessText(observation)} — ${lastUpdate(observation)}`);
+  renderDiagAlerts(device, computed);
+  diagPanel.append(alertsWrap);
+
+  // Hardware Registration & Capacity Metadata Grid (3 columns matching MachineDetailModal.tsx)
+  const hwGrid = text("div", "grid grid-cols-1 gap-4 rounded-lg border border-line bg-raised/30 p-4 sm:grid-cols-3", "");
+  const renderHwGrid = nextDevice => {
+    hwGrid.replaceChildren();
+    const nextCapBadge = nextDevice.capacity_kg == null ? "Unavailable" : `${number(nextDevice.capacity_kg, 1)} kg`;
+    const addHwTile = (lbl, val, breakCls = "break-words") => {
+      const box = text("div", "min-w-0", "");
+      box.append(text("span", "text-xs text-muted", lbl), text("p", `mt-1 ${breakCls} text-sm font-semibold text-ink`, val));
+      hwGrid.append(box);
+    };
+    addHwTile("Hardware Identity", nextDevice.source_id, "break-all");
+    addHwTile("Machine type", nextDevice.type.replaceAll("_", " "));
+    addHwTile("Machine Capacity", nextCapBadge);
+  };
+  renderHwGrid(device);
   diagPanel.append(hwGrid);
 
-  const stateSummary = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-2", "");
-  const remainingDisplay = isFresh && remainingSecs !== null && ["RUNNING", "PAUSED"].includes(effectiveStatus)
-    ? `${remainingSecs} s (${remainingMins} min)` : "—";
-  for (const [label, detail] of [
-    ["Machine status", badge.label],
-    ["Remaining estimate", remainingDisplay],
-  ]) {
-    const field = text("div", "min-w-0 rounded-md border border-line bg-raised/40 p-3.5", "");
-    field.append(text("dt", "text-sm text-muted", label),
-      text("dd", "mt-1 break-words text-base font-medium text-ink tabular-nums", detail));
-    stateSummary.append(field);
-  }
-  diagPanel.append(stateSummary);
+  // Live State & Countdown Summary directly beneath Hardware Identity / Type / Capacity
+  const testingGrid = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-2", "");
 
-  // Actual measurements are unavailable until a provider supplies verified readings.
-  const sensorGrid = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4", "");
-  const addSensorTile = (lbl, mainVal) => {
-    const tile = text("div", "rounded-md border border-rule bg-raised/30 p-3.5", "");
-    tile.append(
-      text("dt", "text-xs text-muted", lbl),
-      text("dd", "mt-1 text-lg font-bold text-ink tabular-nums", mainVal),
-    );
-    sensorGrid.append(tile);
+  const statusTile = text("div", "", "");
+  const statusVal = text("dd", "", "");
+  const statusDot = text("span", "", "");
+  const statusLabelEl = text("span", "", "");
+  statusVal.append(statusDot, statusLabelEl);
+  statusTile.append(text("dt", "text-xs font-medium text-muted", "Machine status"), statusVal);
+
+  const estimateTile = text("div", "", "");
+  const estimateValEl = text("dd", "", "");
+  estimateTile.append(
+    text("dt", "text-xs font-medium text-muted", "Remaining estimate"),
+    estimateValEl,
+  );
+  const renderTestingTiles = (nextDevice, nextComputed) => {
+    const { badge: nextBadge, effectiveStatus: nextStatus, isFresh: nextFresh, remainingSecs: nextRemainingSecs } = nextComputed;
+    const statusTheme = machineStatusTileTheme(nextStatus);
+    const estimateTheme = remainingEstimateTileTheme(nextStatus);
+    statusTile.className = `min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`;
+    statusVal.className = `mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`;
+    statusDot.className = `size-2 shrink-0 rounded-full ${statusTheme.dotClass}`;
+    statusLabelEl.textContent = nextBadge.label;
+
+    estimateTile.className = `min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`;
+    estimateValEl.className = `mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`;
+    estimateValEl.textContent = formatRemainingEstimateText(nextDevice?.source_id, nextStatus, nextFresh, nextRemainingSecs);
   };
+  renderTestingTiles(device, computed);
+  testingGrid.append(statusTile, estimateTile);
+  diagPanel.append(testingGrid);
 
-  if (isWasher) {
-    addSensorTile("Water level", "Unavailable");
-    addSensorTile("Temperature", "Unavailable");
-  }
-  addSensorTile("Spin speed", "Unavailable");
-  addSensorTile("Door Interlock", "Unavailable");
+  // Sensor Grid (Unavailable until provider supplies verified readings)
+  const sensorGrid = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4", "");
+  const renderSensorGrid = washerFlag => {
+    sensorGrid.replaceChildren();
+    const addSensorTile = (lbl, mainVal) => {
+      const tile = text("div", "rounded-lg border border-rule bg-raised/30 p-3.5", "");
+      tile.append(
+        text("dt", "text-xs text-muted", lbl),
+        text("dd", "mt-1 text-lg font-bold text-ink tabular-nums", mainVal),
+      );
+      sensorGrid.append(tile);
+    };
+    if (washerFlag) {
+      addSensorTile("Water level", "Unavailable");
+      addSensorTile("Temperature", "Unavailable");
+    }
+    addSensorTile("Spin speed", "Unavailable");
+    addSensorTile("Door Interlock", "Unavailable");
+  };
+  renderSensorGrid(isWasher);
   diagPanel.append(sensorGrid);
 
-  // Operator Command Bar
-  const cmdPanel = text("div", "rounded-md border border-line bg-surface p-4 space-y-4", "");
-  cmdPanel.append(text("h3", "text-xs font-semibold text-ink", "Operator Diagnostics & Controls"));
-  const cmdStatus = text("p", "text-xs text-muted", enabled ? "Ready to dispatch local machine commands." : "Controls not enabled for this device.");
-  cmdStatus.setAttribute("role", "status");
-
-  const programField = text("label", "flex w-full max-w-sm flex-col gap-2 text-sm font-medium text-ink", "Program for START");
-  const programSelect = text("select", "min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted", "");
-  const availablePrograms = Object.keys(observation?.programs || {}).filter(id =>
-    observation?.programs?.[id] && typeof observation.programs[id] === "object",
+  // Machine Testing (Controls unavailable locally)
+  const testingSection = text("section", "space-y-4 rounded-xl border border-line bg-surface p-4", "");
+  testingSection.append(
+    text("h3", "text-base font-semibold leading-snug text-ink", "Machine Testing"),
+    text("p", "rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-xs text-muted", "Controls & maintenance managed in SpinSense web app."),
   );
-  const emptyOption = text("option", "", availablePrograms.length ? "Select a program" : "No saved programs");
-  emptyOption.value = "";
-  programSelect.append(emptyOption);
-  for (const id of availablePrograms) {
-    const option = text("option", "", observation.programs[id].name || (id === "quick" ? "Quick" : id === "standard" ? "Standard" : id));
-    option.value = id;
-    programSelect.append(option);
-  }
-  programSelect.value = "";
-  programSelect.disabled = !enabled || !isFresh || observation?.state !== "IDLE" || availablePrograms.length === 0;
-  programField.append(programSelect);
-  cmdPanel.append(programField);
+  diagPanel.append(testingSection);
 
-  const actionsRow = text("div", "flex flex-wrap items-center gap-2.5", "");
-  let startButton;
-  for (const action of machineActions) {
-    const labelText = action.replace("_", " ").toUpperCase();
-    const state = observation?.state;
-    const valid = action === "start" ? state === "IDLE"
-      : action === "pause" ? state === "RUNNING"
-      : action === "resume" ? state === "PAUSED"
-      : action === "stop" ? ["RUNNING", "PAUSED"].includes(state)
-      : state === "ERROR";
-
-    const btnStyle = action === "start" || action === "resume"
-      ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-navy bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
-      : action === "stop"
-        ? "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-negative bg-negative px-4 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted"
-        : "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-line bg-raised px-4 py-2 text-xs font-semibold text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-
-    const button = text("button", btnStyle, labelText);
-    button.type = "button";
-    button.disabled = !enabled || !isFresh || !valid || (action === "start" && !programSelect.value);
-    if (action === "start") startButton = button;
-    button.addEventListener("click", async () => {
-      const programId = action === "start" ? programSelect.value : null;
-      if (action === "start" && !availablePrograms.includes(programId)) return;
-      const confirmation = action === "start"
-        ? `Start ${observation?.programs?.[programId]?.name || (programId === "quick" ? "Quick" : programId === "standard" ? "Standard" : programId)} on ${device.label}?`
-        : `Request ${action.replace("_", " ")} for ${device.label}?`;
-      if (typeof window.confirm === "function" && !window.confirm(confirmation)) return;
-      button.disabled = true;
-      try {
-        const result = await submitMachine(device.source_id, action,
-          action === "start" ? { program_id: programId } : {});
-        cmdStatus.textContent = `Command ${result.status}. Awaiting result.`;
-      } catch (error) {
-        cmdStatus.textContent = error.message;
-      } finally {
-        button.disabled = false;
+  // Maintenance & Service (Read-only display parity)
+  const maintSection = text("section", "space-y-3 rounded-xl border border-line bg-surface p-4", "");
+  const renderMaintSection = nextDevice => {
+    maintSection.replaceChildren();
+    maintSection.append(text("h3", "text-base font-semibold leading-snug text-ink", "Maintenance & Service"));
+    if (nextDevice.next_schedule) {
+      const dueDate = nextDevice.next_schedule.next_due_date || nextDevice.next_schedule.scheduled_date || "Scheduled";
+      const schedCard = text("div", "flex flex-col gap-2.5 rounded-lg border border-rule bg-raised/40 p-3.5 sm:flex-row sm:items-center sm:justify-between", "");
+      const schedLeft = text("div", "min-w-0 space-y-1", "");
+      schedLeft.append(
+        text("p", "text-xs font-medium text-muted", "Next scheduled maintenance"),
+        text("p", "text-sm font-semibold text-ink", dueDate),
+      );
+      schedCard.append(schedLeft);
+      if (nextDevice.next_schedule.interval_label) {
+        schedCard.append(text("span", "inline-flex items-center rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-ink", nextDevice.next_schedule.interval_label));
       }
-    });
-    actionsRow.append(button);
-  }
-  programSelect.addEventListener("change", () => {
-    if (startButton) startButton.disabled = programSelect.disabled || !availablePrograms.includes(programSelect.value);
-  });
-
-  cmdPanel.append(actionsRow);
-
-  cmdPanel.append(cmdStatus);
-  diagPanel.append(cmdPanel);
-
-  const historyWrap = text("section", "rounded-md border border-line bg-surface p-4 space-y-4", "");
-  historyWrap.append(text("h3", "text-base font-semibold text-ink", "Recent commands"));
-  const historyFilter = text("label", "flex w-full flex-col gap-2 text-sm font-medium text-ink sm:max-w-xs", "Timeframe");
-  const historyPeriod = text("select", "min-h-11 w-full rounded-md border border-control bg-canvas px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent", "");
-  for (const [value, label] of [["today", "Today"], ["week", "Past 7 days"], ["month", "Past 30 days"], ["all", "All time"]]) {
-    const option = text("option", "", label);
-    option.value = value;
-    historyPeriod.append(option);
-  }
-  historyPeriod.value = "week";
-  historyPeriod.disabled = !enabled;
-  historyFilter.append(historyPeriod);
-  historyWrap.append(historyFilter);
-  const historyList = text("ul", "space-y-2", "");
-  historyList.setAttribute("aria-live", "polite");
-  historyWrap.append(historyList);
-  const historyPager = text("div", "flex flex-col gap-2 border-t border-rule pt-3 sm:flex-row sm:items-center sm:justify-between", "");
-  const historyPageLabel = text("p", "text-sm text-muted tabular-nums", "Page 1 of 1");
-  const historyButtons = text("div", "flex gap-2", "");
-  const pagerClass = "min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-  const previousPage = text("button", pagerClass, "Previous");
-  const nextPage = text("button", pagerClass, "Next");
-  previousPage.type = nextPage.type = "button";
-  previousPage.disabled = nextPage.disabled = true;
-  historyButtons.append(previousPage, nextPage);
-  historyPager.append(historyPageLabel, historyButtons);
-  historyWrap.append(historyPager);
-  diagPanel.append(historyWrap);
-
-  let historyPage = 1;
-  let historyPages = 1;
-  let historyRequest = 0;
-  const loadHistory = async () => {
-    const requestId = ++historyRequest;
-    historyList.replaceChildren(text("li", "text-sm text-muted", "Loading commands"));
-    previousPage.disabled = nextPage.disabled = true;
-    try {
-      const query = new URLSearchParams({ period: historyPeriod.value, page: String(historyPage) });
-      const response = await fetch(`/api/dashboard/machines/${encodeURIComponent(device.source_id)}/commands?${query}`, { credentials: "same-origin" });
-      if (!response.ok) throw new Error("Command history unavailable");
-      const payload = await response.json();
-      if (requestId !== historyRequest) return;
-      if (!Array.isArray(payload.commands) || !Number.isInteger(payload.page) || !Number.isInteger(payload.total_pages)) throw new Error("Command history unavailable");
-      historyPage = payload.page;
-      historyPages = payload.total_pages;
-      historyList.replaceChildren();
-      for (const item of payload.commands) {
-        const row = text("li", "min-w-0 rounded-md border border-line bg-raised/40 p-3", "");
-        const fields = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-3", "");
-        for (const [label, value] of [["Action", item.action?.replaceAll("_", " ") || "Unknown"], ["Result", item.status || "Unknown"], ["Issued", dateLabel(item.issued_at)]]) {
-          const field = text("div", "min-w-0", "");
-          field.append(text("dt", "text-xs text-muted", label), text("dd", "mt-1 break-words text-sm text-ink", value));
-          fields.append(field);
-        }
-        row.append(fields);
-        if (item.reason) row.append(text("p", "mt-2 text-sm text-warning", item.reason));
-        historyList.append(row);
-      }
-      if (!payload.commands.length) historyList.append(text("li", "text-sm text-muted", "No commands in this timeframe"));
-      historyPageLabel.textContent = `Page ${historyPage} of ${historyPages}`;
-      previousPage.disabled = historyPage <= 1;
-      nextPage.disabled = historyPage >= historyPages;
-    } catch {
-      if (requestId !== historyRequest) return;
-      historyList.replaceChildren(text("li", "text-sm text-warning", "Command history unavailable"));
+      maintSection.append(schedCard);
+    } else {
+      maintSection.append(text("p", "rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-sm text-muted", "Scheduled maintenance is managed in the SpinSense web app."));
     }
   };
-  historyPeriod.addEventListener("change", () => { historyPage = 1; loadHistory(); });
-  previousPage.addEventListener("click", () => { if (historyPage > 1) { historyPage -= 1; loadHistory(); } });
-  nextPage.addEventListener("click", () => { if (historyPage < historyPages) { historyPage += 1; loadHistory(); } });
-  if (enabled) loadHistory();
-  else historyList.append(text("li", "text-sm text-muted", "Local command history is unavailable"));
+  renderMaintSection(device);
+  diagPanel.append(maintSection);
 
+  // Recent commands (Read-only local command history with Timeframe & 5/page pagination)
+  const commandsSection = text("section", "space-y-4 rounded-xl border border-line bg-surface p-4", "");
+  commandsSection.append(text("h3", "text-base font-semibold leading-snug text-ink", "Recent commands"));
+  const cmdFilterLabel = text("label", "flex w-full flex-col gap-2 text-sm font-medium text-ink sm:max-w-xs", "Timeframe");
+  const cmdPeriodSelect = text(
+    "select",
+    "min-h-11 sm:min-h-10 w-full rounded-xl border border-control/80 bg-canvas px-3.5 py-2 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+    "",
+  );
+  for (const [val, lbl] of [["today", "Today"], ["week", "Past 7 days"], ["month", "Past 30 days"], ["all", "All time"]]) {
+    const opt = text("option", "", lbl); opt.value = val; cmdPeriodSelect.append(opt);
+  }
+  cmdPeriodSelect.value = "week";
+  cmdFilterLabel.append(cmdPeriodSelect);
+
+  const cmdList = text("ul", "space-y-2", "");
+  cmdList.setAttribute("aria-live", "polite");
+  const cmdPager = text("div", "flex flex-col gap-2 border-t border-rule pt-3 sm:flex-row sm:items-center sm:justify-between", "");
+  const cmdPageLabel = text("p", "text-sm tabular-nums text-muted", "Page 1 of 1");
+  const cmdPagerBtns = text("div", "flex gap-2", "");
+  const cmdPrevBtn = text("button", "inline-flex min-h-11 sm:min-h-8 flex-1 sm:flex-initial cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-3 py-1 text-xs font-medium text-ink transition-colors enabled:hover:border-control disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent", "Previous");
+  const cmdNextBtn = text("button", "inline-flex min-h-11 sm:min-h-8 flex-1 sm:flex-initial cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-3 py-1 text-xs font-medium text-ink transition-colors enabled:hover:border-control disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent", "Next");
+  cmdPrevBtn.type = "button";
+  cmdNextBtn.type = "button";
+  cmdPagerBtns.append(cmdPrevBtn, cmdNextBtn);
+  cmdPager.append(cmdPageLabel, cmdPagerBtns);
+
+  let allCommands = Array.isArray(device.recent_commands) ? device.recent_commands : [];
+  let cmdPage = 1;
+  const CMD_PAGE_SIZE = 5;
+  const renderCommandsList = () => {
+    const filteredCmds = filterMachineCommandsByPeriod(allCommands, cmdPeriodSelect.value);
+    const totalCmdPages = Math.max(1, Math.ceil(filteredCmds.length / CMD_PAGE_SIZE));
+    cmdPage = Math.min(Math.max(1, cmdPage), totalCmdPages);
+    const pagedCmds = filteredCmds.slice((cmdPage - 1) * CMD_PAGE_SIZE, cmdPage * CMD_PAGE_SIZE);
+    cmdList.replaceChildren();
+    if (!pagedCmds.length) {
+      cmdList.append(text("li", "text-sm text-muted", "No commands in this timeframe"));
+    } else {
+      for (const cmd of pagedCmds) {
+        const li = text("li", "min-w-0 rounded-lg border border-line bg-raised/40 p-3", "");
+        const grid = text("dl", "grid grid-cols-1 gap-3 sm:grid-cols-3", "");
+        for (const [kLabel, kVal] of [
+          ["Action", String(cmd.action || "Unknown").replaceAll("_", " ")],
+          ["Result", cmd.status || "Unknown"],
+          ["Issued", dateLabel(cmd.issued_at)],
+        ]) {
+          const col = text("div", "min-w-0", "");
+          col.append(text("dt", "text-xs text-muted", kLabel), text("dd", "mt-1 break-words text-sm text-ink", kVal));
+          grid.append(col);
+        }
+        li.append(grid);
+        if (cmd.reason) li.append(text("p", "mt-2 text-sm text-warning", cmd.reason));
+        cmdList.append(li);
+      }
+    }
+    cmdPageLabel.textContent = `Page ${cmdPage} of ${totalCmdPages}`;
+    cmdPrevBtn.disabled = cmdPage <= 1;
+    cmdNextBtn.disabled = cmdPage >= totalCmdPages;
+  };
+  cmdPeriodSelect.addEventListener("change", () => { cmdPage = 1; renderCommandsList(); });
+  cmdPrevBtn.addEventListener("click", () => { cmdPage = Math.max(1, cmdPage - 1); renderCommandsList(); });
+  cmdNextBtn.addEventListener("click", () => { cmdPage += 1; renderCommandsList(); });
+  renderCommandsList();
+  commandsSection.append(cmdFilterLabel, cmdList, cmdPager);
+  diagPanel.append(commandsSection);
+
+  // --- TAB 2: Statistics & Revenue ---
   const statsPanel = text("div", "hidden space-y-4", "");
   tabPanels.statistics = statsPanel;
   let activeStatisticsChart = null;
   const statsControls = text("div", "flex flex-col gap-3 sm:flex-row", "");
-  const metricSelect = text("select", "min-h-11 w-full rounded-md border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto", "");
+  const metricSelect = text("select", "min-h-11 sm:min-h-10 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto", "");
   metricSelect.setAttribute("aria-label", "Chart metric");
   for (const [value, label] of [["cycles", "Completed cycles"], ["running", "Running minutes"], ["revenue", "Estimated revenue"]]) {
     const option = text("option", "", label); option.value = value; metricSelect.append(option);
   }
   metricSelect.value = "cycles";
-  const periodSelect = text("select", "min-h-11 w-full rounded-md border border-control bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent sm:w-auto", "");
+  const periodSelect = text("select", "min-h-11 sm:min-h-10 w-full rounded-xl border border-control/80 bg-canvas px-3.5 text-sm text-ink transition-colors enabled:hover:border-control enabled:hover:bg-raised/40 focus:outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto", "");
   periodSelect.setAttribute("aria-label", "Chart period");
-  for (const [value, label] of [["day", "Today"], ["week", "Past 7 days"], ["month", "Past 30 days"]]) {
+  for (const [value, label] of [["day", "Today"], ["week", "Past 7 days"], ["month", "Past 30 days"], ["all", "All time"]]) {
     const option = text("option", "", label); option.value = value; periodSelect.append(option);
   }
   periodSelect.value = "day";
@@ -2207,17 +2014,17 @@ function createMachineDetailModal(device, triggerButtonId) {
       ["Actual running minutes", (summary.running_seconds / 60).toFixed(1)],
       ["Estimated revenue", `RM ${Number(summary.estimated_revenue_myr).toFixed(2)}`],
     ]) {
-      const item = text("div", "rounded-md border border-rule bg-raised p-4", "");
-      item.append(text("dt", "text-xs text-muted", label), text("dd", "mt-2 text-2xl font-semibold tabular-nums text-ink", value));
+      const item = text("div", "rounded-lg border border-line bg-raised/40 p-4", "");
+      item.append(text("dt", "text-xs text-muted", label), text("dd", "mt-1.5 text-2xl font-semibold leading-tight tabular-nums text-ink", value));
       figures.append(item);
     }
     statsContent.append(figures);
     const events = Array.isArray(statsData.events) ? statsData.events : [];
     if (!events.length) {
-      statsContent.append(text("p", "rounded-md border border-rule bg-raised p-4 text-sm text-muted", "No recorded cycles in this period"));
+      statsContent.append(text("p", "rounded-lg border border-rule bg-raised p-4 text-sm text-muted", "No recorded cycles in this period"));
     } else {
       const metric = metricSelect.value;
-      const chart = text("figure", "space-y-4 rounded-md border border-rule bg-raised p-4", "");
+      const chart = text("figure", "space-y-4 rounded-lg border border-rule bg-raised p-4", "");
       chart.dataset.chartKind = `chartjs-${metric}`;
       const title = metric === "cycles" ? "Completed cycles by period" : metric === "running" ? "Actual running minutes by period" : "Estimated revenue by period";
       chart.append(text("h3", "text-base font-semibold text-ink", title));
@@ -2236,7 +2043,7 @@ function createMachineDetailModal(device, triggerButtonId) {
         const completedPrograms = [...new Set(events.filter(event => event.outcome === "completed").map(event => event.program_id))];
         const palette = ["accent", "positive", "warning", "navy-selected", "muted", "control"];
         const datasets = metric === "cycles" ? completedPrograms.map((id, index) => ({
-          label: id === "quick" ? "Quick" : id === "standard" ? "Standard" : id,
+          label: programDisplayName(id, null),
           data: statsData.series.map(row => events.filter(event => event.outcome === "completed" && event.program_id === id && event.local_date === row.timestamp).length),
           backgroundColor: color(palette[index % palette.length]), borderRadius: 3,
         })) : [{ label: metric === "running" ? "Running minutes" : "Estimated revenue (RM)",
@@ -2252,17 +2059,21 @@ function createMachineDetailModal(device, triggerButtonId) {
             plugins: { legend: { display: metric === "cycles", labels: { color: color("ink") } },
               tooltip: { callbacks: { label: context => `${context.dataset.label}: ${metric === "revenue" ? "RM " : ""}${context.parsed.y}${metric === "running" ? " min" : ""}` } } } } });
       } else chart.append(text("p", "text-sm text-warning", "Chart unavailable; use the data table below."));
-      const tableWrap = text("div", "overflow-x-auto rounded-md border border-rule", "");
+      const tableWrap = text("div", "overflow-x-auto rounded-xl border border-rule", "");
       const table = text("table", "w-full min-w-96 text-sm", "");
-      const head = text("thead", "bg-raised text-muted", "");
+      const head = text("thead", "border-b border-rule bg-raised/40 text-xs font-medium text-muted", "");
       const headingRow = text("tr", "", "");
-      for (const label of ["Date (Malaysia)", "Completed cycles", "Stopped cycles", "Running minutes", "Estimated revenue"]) headingRow.append(text("th", "px-4 py-3 text-left font-semibold", label));
+      headingRow.append(text("th", "px-4 py-3 text-left font-medium", "Date (Malaysia)"));
+      for (const label of ["Completed cycles", "Stopped cycles", "Running minutes", "Estimated revenue"]) {
+        headingRow.append(text("th", "px-4 py-3 text-right font-medium", label));
+      }
       head.append(headingRow); table.append(head);
       const body = text("tbody", "divide-y divide-rule", "");
       for (const row of statsData.series) {
         const tr = text("tr", "bg-surface", "");
-        for (const value of [row.timestamp, String(row.cycles), String(row.stopped), (row.running_seconds / 60).toFixed(1), `RM ${Number(row.revenue_myr).toFixed(2)}`]) {
-          tr.append(text("td", "px-4 py-3 tabular-nums text-ink", value));
+        tr.append(text("td", "px-4 py-3 tabular-nums text-ink", row.timestamp));
+        for (const value of [String(row.cycles), String(row.stopped), (row.running_seconds / 60).toFixed(1), `RM ${Number(row.revenue_myr).toFixed(2)}`]) {
+          tr.append(text("td", "px-4 py-3 text-right tabular-nums whitespace-nowrap text-ink", value));
         }
         body.append(tr);
       }
@@ -2270,7 +2081,6 @@ function createMachineDetailModal(device, triggerButtonId) {
     }
     const attempts = summary.stopped + summary.faulted + summary.interrupted;
     if (attempts) statsContent.append(text("p", "text-xs text-muted", `${attempts} other recorded attempts are excluded from completed cycles and estimated revenue.`));
-    statsContent.append(text("p", "text-xs text-muted", "Recorded simulator cycles only. Revenue is an estimate, not a payment record."));
   }
   async function loadStatistics() {
     statsData = null; renderStatistics();
@@ -2279,336 +2089,114 @@ function createMachineDetailModal(device, triggerButtonId) {
       if (!response.ok) throw new Error("Recorded statistics unavailable");
       statsData = await response.json(); renderStatistics();
     } catch {
-      statsContent.replaceChildren(text("p", "rounded-md border border-warning bg-raised p-4 text-sm text-warning", "Recorded statistics unavailable"));
+      statsContent.replaceChildren(text("p", "rounded-lg border border-warning bg-raised p-4 text-sm text-warning", "Recorded statistics unavailable"));
     }
   }
   metricSelect.addEventListener("change", renderStatistics);
   periodSelect.addEventListener("change", loadStatistics);
   tabButtons.statistics.addEventListener("click", loadStatistics);
 
-  // Saved programs come from the ESP32's confirmed state, not local form drafts.
-  const progsPanel = text("div", "hidden space-y-3", "");
+  // --- TAB 3: Programs Catalog (Read-only on Pi gateway; 2-column grid matching Web) ---
+  const progsPanel = text("div", "hidden space-y-4", "");
   tabPanels.programs = progsPanel;
-  const catalogHead = text("div", "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", "");
-  catalogHead.append(text("h3", "text-base font-semibold text-ink", "Saved programs"));
-  const addProgramButton = text("button", "min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-semibold text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:bg-raised disabled:text-muted", "Add program");
-  addProgramButton.type = "button";
-  catalogHead.append(addProgramButton);
-  const catalogStatus = text("p", "text-xs text-muted empty:hidden", "");
-  catalogStatus.setAttribute("role", "status");
-  progsPanel.append(catalogHead, catalogStatus);
-  const programList = text("ul", "space-y-2", "");
-  let currentPrograms = (observation && observation.programs && typeof observation.programs === "object")
-    ? { ...observation.programs }
-    : {};
-  let deleteBusy = false;
-
-  async function deleteCreatedProgram(id, displayName) {
-    if (typeof window.confirm === "function" && !window.confirm(`Delete program "${displayName}" from ${device.label}?`)) return;
-    deleteBusy = true;
-    renderProgramCatalog();
-    catalogStatus.className = "text-xs text-muted";
-    catalogStatus.textContent = "Delete request queued. Awaiting machine result.";
-    try {
-      const submitted = await submitMachine(device.source_id, "delete_program", { program_id: id });
-      for (let attempt = 0; attempt < 20 && dialog.open; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        const history = await fetch(`/api/dashboard/machines/${encodeURIComponent(device.source_id)}/commands?period=all&page=1`, { cache: "no-store" });
-        if (!history.ok) continue;
-        const record = (await history.json()).commands?.find(item => item.command_id === submitted.command_id);
-        if (!record || ["queued", "published"].includes(record.status)) continue;
-        if (record.status !== "succeeded") {
-          catalogStatus.className = "text-xs text-warning";
-          catalogStatus.textContent = `Delete ${record.status}${record.reason ? `: ${record.reason}` : "."}`;
-          deleteBusy = false;
-          renderProgramCatalog();
-          return;
-        }
-        const response = await fetch("/api/dashboard/machines", { cache: "no-store" });
-        if (!response.ok) continue;
-        const updatedDevice = (await response.json()).devices?.find(item => item.source_id === device.source_id);
-        const updatedCatalog = updatedDevice?.observation?.programs;
-        if (updatedCatalog && typeof updatedCatalog === "object" && !(id in updatedCatalog)) {
-          currentPrograms = { ...updatedCatalog };
-          if (observation) observation.programs = currentPrograms;
-          if (typeof editingProgramId !== "undefined" && editingProgramId === id) {
-            livePane.classList.add("hidden");
-          }
-          deleteBusy = false;
-          renderProgramCatalog();
-          catalogStatus.className = "text-xs text-positive";
-          catalogStatus.textContent = `Deleted "${displayName}" from machine.`;
-          return;
-        }
-        catalogStatus.className = "text-xs text-muted";
-        catalogStatus.textContent = "Machine applied delete. Waiting for updated catalog.";
-      }
-      catalogStatus.className = "text-xs text-warning";
-      catalogStatus.textContent = "Result unknown. Check command history before trying again.";
-    } catch (error) {
-      catalogStatus.className = "text-xs text-negative";
-      catalogStatus.textContent = error.message;
-    } finally {
-      deleteBusy = false;
-      renderProgramCatalog();
-    }
-  }
-
-  function renderProgramCatalog() {
+  progsPanel.append(text("h3", "text-base font-semibold leading-snug text-ink", "Saved programs"));
+  const progsContent = text("div", "", "");
+  let lastProgramsJson = "";
+  const renderProgramsCatalog = nextObservation => {
+    const currentPrograms = (nextObservation && nextObservation.programs && typeof nextObservation.programs === "object")
+      ? nextObservation.programs
+      : {};
+    const serialized = JSON.stringify(currentPrograms);
+    if (serialized === lastProgramsJson) return;
+    lastProgramsJson = serialized;
+    progsContent.replaceChildren();
     const programIds = Object.keys(currentPrograms).sort();
-    addProgramButton.disabled = deleteBusy || !enabled || !isFresh || effectiveStatus !== "IDLE" || programIds.length >= 6;
-    programList.replaceChildren();
+    if (!programIds.length) {
+      progsContent.append(text("p", "text-sm text-muted", "No verified program data is available."));
+      return;
+    }
+    const programList = text("ul", "grid grid-cols-1 gap-3 md:grid-cols-2", "");
     for (const id of programIds) {
       const saved = currentPrograms[id];
-      const displayName = saved?.name || (id === "quick" ? "Quick" : id === "standard" ? "Standard" : id);
-      const item = text("li", "rounded-md border border-rule bg-raised p-4 text-sm text-ink", "");
-      const itemHead = text("div", "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", "");
-      itemHead.append(text("h4", "text-base font-semibold text-ink", displayName));
-      const actionRow = text("div", "flex flex-wrap items-center gap-2 shrink-0", "");
-      const edit = text("button", "min-h-11 min-w-11 rounded-md border border-control bg-navy px-4 text-sm font-semibold text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:bg-raised disabled:text-muted", "Edit");
-      edit.type = "button";
-      edit.disabled = deleteBusy || !enabled || !isFresh || effectiveStatus !== "IDLE";
-      edit.addEventListener("click", () => openProgramForm(id));
-      actionRow.append(edit);
-      if (/^p_[a-f0-9]{12}$/.test(id)) {
-        const del = text(
-          "button",
-          "min-h-11 min-w-11 rounded-md border border-negative/40 bg-negative/10 px-4 text-sm font-semibold text-negative transition-colors enabled:hover:bg-negative enabled:hover:text-surface focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted",
-          "Delete",
-        );
-        del.type = "button";
-        del.setAttribute("aria-label", `Delete ${displayName}`);
-        del.disabled = deleteBusy || !enabled || !isFresh || effectiveStatus !== "IDLE";
-        del.addEventListener("click", () => deleteCreatedProgram(id, displayName));
-        actionRow.append(del);
+      if (!saved || typeof saved !== "object") continue;
+      const item = text("li", "rounded-lg border border-rule bg-raised/40 p-4 text-sm text-ink", "");
+      item.append(text("h4", "text-sm font-semibold leading-snug text-ink", programDisplayName(id, saved)));
+      const details = text("dl", "mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2", "");
+      for (const [label, val] of [
+        ["Cycle rate", `RM ${String(saved.price_myr ?? "Unknown")}`],
+        ["Cycle time", `${String(saved.duration_seconds ?? "Unknown")} seconds`],
+      ]) {
+        const field = text("div", "", "");
+        field.append(text("dt", "text-xs text-muted", label), text("dd", "text-sm tabular-nums text-ink", val));
+        details.append(field);
       }
-      itemHead.append(actionRow);
-      item.append(itemHead);
-      if (saved) {
-        const details = text("dl", "mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2", "");
-        for (const [label, val] of [["Cycle rate", `RM ${saved.price_myr}`], ["Cycle time", `${saved.duration_seconds} seconds`]]) {
-          const field = text("div", "", "");
-          field.append(text("dt", "text-xs text-muted", label), text("dd", "text-sm tabular-nums text-ink", val));
-          details.append(field);
-        }
-        item.append(details);
-      }
+      item.append(details);
       programList.append(item);
     }
-  }
-  renderProgramCatalog();
-  progsPanel.append(programList);
-  // --- TAB 4: Read-only vendor parameter reference ---
+    progsContent.append(programList);
+  };
+  renderProgramsCatalog(observation);
+  progsPanel.append(progsContent);
+
+  // --- TAB 4: Parameters (11 Category Sub-Tabs + Spec Grid + Reference matching Web) ---
   const paramsPanel = text("div", "hidden space-y-5", "");
   tabPanels.parameters = paramsPanel;
 
   const paramSubBar = text("div", "flex flex-wrap gap-2 border-b border-rule pb-3", "");
-  const paramSubPanes = {};
+  paramSubBar.setAttribute("role", "tablist");
+  paramSubBar.setAttribute("aria-label", "Vendor parameter categories");
   const paramSubButtons = {};
+  const paramPane = text("div", "space-y-4 rounded-xl border border-line bg-surface p-5", "");
+  let activeParamGroup = "machine";
 
-  const livePane = text("div", "hidden rounded-md border border-line bg-surface p-4 space-y-4 md:p-5", "");
-  const liveHead = text("div", "border-b border-rule pb-3", "");
-  const editorTitle = text("h3", "text-base font-semibold text-ink", "Program editor");
-  liveHead.append(editorTitle);
-  livePane.append(liveHead);
-
-  const requiredSettings = device.type === "dryer"
-    ? ["program_id", "price_myr", "duration_seconds", "target_temperature_c"]
-    : ["program_id", "price_myr", "duration_seconds", "target_temperature_c", "water_level", "spin_rpm"];
-  const canEditSettings = enabled && isFresh && effectiveStatus === "IDLE" && requiredSettings.every(key => settings[key] != null);
-  if (!canEditSettings) {
-    const restrictNote = text("div", "rounded border border-warning/30 bg-warning/10 p-3 text-xs text-ink", "");
-    restrictNote.append(
-      text("p", "font-semibold text-warning", "Modifications Restricted"),
-      text("p", "mt-0.5 text-muted", "Programs can be changed only while the machine is connected and idle."),
-    );
-    livePane.append(restrictNote);
-  }
-
-  const formStatus = text("p", "text-xs text-muted", "");
-  formStatus.setAttribute("role", "status");
-
-  const form = text("form", "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", "");
-  const fields = [
-    ["name", "Program name", "text"],
-    ["price_myr", "Cycle Rate (MYR)", "number"],
-    ["duration_seconds", "Default Duration (Seconds)", "number"],
-    ["target_temperature_c", "Operating Temperature (°C)", "number"],
-    ...(device.type === "dryer" ? [] : [
-      ["water_level", "Water Level Setting", "select", [["low", "Low (Economic load)"], ["medium", "Medium (Standard load)"], ["high", "High (Full drum)"]]],
-      ["spin_rpm", "Maximum Spin Speed (RPM)", "number"],
-    ]),
-  ];
-
-  for (const [key, label, kind, options] of fields) {
-    const box = text("label", "flex flex-col gap-1.5 text-xs font-medium text-ink", label);
-    const input = document.createElement(kind === "select" ? "select" : "input");
-    input.name = key;
-    input.disabled = !canEditSettings;
-    input.className = "min-h-11 w-full rounded-md border border-control bg-canvas px-3 py-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-    if (kind === "select") {
-      const missing = text("option", "", "Unavailable");
-      missing.value = "";
-      input.append(missing);
-      for (const [val, name] of options) {
-        const option = text("option", "", name);
-        option.value = val;
-        input.append(option);
+  const selectParamGroup = groupKey => {
+    activeParamGroup = groupKey;
+    for (const [gKey] of VENDOR_PARAMETER_GROUPS) {
+      const btn = paramSubButtons[gKey];
+      const active = gKey === activeParamGroup;
+      if (btn) {
+        btn.setAttribute("aria-selected", String(active));
+        btn.className = active
+          ? "inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-full border border-navy bg-navy px-3 py-1 text-xs font-semibold text-ink transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          : "inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-full border border-line bg-raised px-3 py-1 text-xs font-medium text-ink transition-all duration-150 enabled:hover:border-control enabled:hover:bg-raised/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
       }
-    } else {
-      input.type = kind === "text" ? "text" : "number";
-      input.required = true;
-      if (kind === "text") { input.maxLength = 18; input.pattern = "[A-Za-z0-9][A-Za-z0-9 -]{0,17}"; }
-      else input.step = key === "price_myr" ? "0.01" : "1";
     }
-    input.value = settings[key] ?? "";
-    box.append(input);
-    form.append(box);
-  }
-
-  const saveRow = text("div", "flex flex-col gap-2 border-t border-rule pt-4 sm:col-span-2 sm:flex-row sm:justify-end lg:col-span-3", "");
-  const cancelEdit = text("button", "min-h-11 min-w-11 rounded-md border border-control bg-navy px-5 text-sm text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent", "Cancel");
-  cancelEdit.type = "button";
-  cancelEdit.addEventListener("click", () => livePane.classList.add("hidden"));
-  const saveBtn = text(
-    "button",
-    "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-ink bg-ink px-5 py-2 text-xs font-semibold text-surface transition-colors enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted",
-    "Save program",
-  );
-  saveBtn.type = "submit";
-  saveBtn.disabled = !canEditSettings;
-  saveRow.append(cancelEdit, saveBtn);
-  form.append(saveRow);
-
-  let editingProgramId = null;
-  let creatingProgram = false;
-  function openProgramForm(id) {
-    creatingProgram = !id;
-    editingProgramId = id || `p_${Math.floor(Math.random() * 2 ** 48).toString(16).padStart(12, "0")}`;
-    const selected = id ? currentPrograms[id] : null;
-    editorTitle.textContent = id ? `Edit ${selected?.name || id}` : "Add program";
-    for (const key of requiredSettings) {
-      if (key !== "program_id" && form.elements[key]) form.elements[key].value = selected?.[key] ?? settings[key] ?? "";
-    }
-    form.elements.name.value = selected?.name || (id === "quick" ? "Quick" : id === "standard" ? "Standard" : "");
-    formStatus.textContent = "";
-    livePane.classList.remove("hidden");
-    form.elements.name.focus();
-  }
-  addProgramButton.addEventListener("click", () => openProgramForm(null));
-
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (typeof window.confirm === "function" && !window.confirm(`Save program on ${device.label}?`)) return;
-    const data = new FormData(form);
-    const args = {
-      program_id: editingProgramId,
-      ...(creatingProgram ? { create: true } : {}),
-      name: String(data.get("name") || "").trim(),
-      price_myr: data.get("price_myr"),
-      duration_seconds: Number(data.get("duration_seconds")),
-      target_temperature_c: Number(data.get("target_temperature_c")),
-      water_level: device.type === "dryer" ? null : data.get("water_level"),
-      spin_rpm: device.type === "dryer" ? null : Number(data.get("spin_rpm")),
-    };
-    try {
-      saveBtn.disabled = true;
-      const submitted = await submitMachine(device.source_id, "set_settings", args);
-      formStatus.textContent = "Program request queued. Awaiting machine result.";
-      for (let attempt = 0; attempt < 20 && dialog.open; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        const history = await fetch(`/api/dashboard/machines/${encodeURIComponent(device.source_id)}/commands?period=all&page=1`, { cache: "no-store" });
-        if (!history.ok) continue;
-        const record = (await history.json()).commands?.find(item => item.command_id === submitted.command_id);
-        if (!record || ["queued", "published"].includes(record.status)) continue;
-        if (record.status !== "succeeded") {
-          formStatus.textContent = `Program ${record.status}${record.reason ? `: ${record.reason}` : "."}`;
-          saveBtn.disabled = record.status === "unknown";
-          return;
-        }
-        const response = await fetch("/api/dashboard/machines", { cache: "no-store" });
-        if (!response.ok) continue;
-        const updatedDevice = (await response.json()).devices?.find(item => item.source_id === device.source_id);
-        const updatedCatalog = updatedDevice?.observation?.programs;
-        const updated = updatedCatalog?.[args.program_id];
-        if (updated && updated.name === args.name && String(updated.price_myr) === String(Number(args.price_myr).toFixed(2)) && updated.duration_seconds === args.duration_seconds) {
-          currentPrograms = { ...updatedCatalog };
-          if (observation) observation.programs = currentPrograms;
-          renderProgramCatalog();
-          saveBtn.disabled = false;
-          livePane.classList.add("hidden");
-          catalogStatus.className = "text-xs text-positive";
-          catalogStatus.textContent = `Saved "${updated.name}" on machine.`;
-          return;
-        }
-        formStatus.textContent = "Machine applied the command. Waiting for updated state.";
-      }
-      formStatus.textContent = "Result unknown. Check command history before trying again.";
-    } catch (error) {
-      formStatus.textContent = error.message;
-      saveBtn.disabled = false;
-    }
-  });
-
-  livePane.append(form, formStatus);
-  progsPanel.append(livePane);
-
-  // Sub-tabs 2-12: Vendor Parameter Categories (Dummy Reference matching MachineDetailModal.tsx)
-  for (const [groupKey, spec] of Object.entries(VENDOR_GROUP_SPECS)) {
-    const pane = text("div", "hidden rounded-md border border-line bg-surface p-5 space-y-4", "");
+    const spec = VENDOR_GROUP_SPECS[activeParamGroup] || { title: groupKey, items: [] };
+    paramPane.replaceChildren();
     const pHead = text("div", "border-b border-rule pb-3", "");
-    pHead.append(text("h3", "text-xs font-semibold text-ink", spec.title));
-    pane.append(pHead);
-    const dl = text("dl", "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", "");
+    pHead.append(text("h3", "text-base font-semibold leading-snug text-ink", spec.title));
+    const pGrid = text("dl", "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", "");
     for (const [dtLabel, ddVal, isDisabled] of spec.items) {
-      const itemBox = text("div", "rounded border border-rule bg-raised/30 p-3", "");
-      itemBox.append(
+      const box = text("div", "rounded-lg border border-rule bg-raised/30 p-3", "");
+      box.append(
         text("dt", "text-xs text-muted", dtLabel),
         text("dd", isDisabled ? "mt-1 text-sm font-semibold text-faint line-through" : "mt-1 text-sm font-semibold text-ink", ddVal),
       );
-      dl.append(itemBox);
+      pGrid.append(box);
     }
-    pane.append(dl);
-    paramSubPanes[groupKey] = pane;
-  }
+    paramPane.append(pHead, pGrid);
+  };
 
   for (const [gKey, gLabel] of VENDOR_PARAMETER_GROUPS) {
-    const pBtn = text(
-      "button",
-      gKey === "machine"
-        ? "min-h-11 rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-        : "min-h-11 rounded-md bg-raised/40 px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
-      gLabel,
-    );
-    pBtn.type = "button";
-    pBtn.addEventListener("click", () => {
-      for (const [k] of VENDOR_PARAMETER_GROUPS) {
-        const active = k === gKey;
-        paramSubButtons[k].className = active
-          ? "min-h-11 rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-          : "min-h-11 rounded-md bg-raised/40 px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
-        paramSubPanes[k]?.classList.toggle("hidden", !active);
-      }
-    });
-    paramSubButtons[gKey] = pBtn;
-    paramSubBar.append(pBtn);
+    const subBtn = text("button", "", gLabel);
+    subBtn.type = "button";
+    subBtn.setAttribute("role", "tab");
+    subBtn.addEventListener("click", () => selectParamGroup(gKey));
+    paramSubButtons[gKey] = subBtn;
+    paramSubBar.append(subBtn);
   }
-  paramSubPanes.machine?.classList.remove("hidden");
-
-  paramsPanel.append(paramSubBar);
-  for (const [groupKey] of Object.entries(VENDOR_GROUP_SPECS)) {
-    paramsPanel.append(paramSubPanes[groupKey]);
-  }
+  selectParamGroup("machine");
+  paramsPanel.append(paramSubBar, paramPane);
 
   // Vendor Parameter Reference Catalog (from /static/vendor-parameters.json)
   const reference = text("details", "mt-4 border-t border-rule pt-4", "");
-  reference.append(text("summary", "min-h-11 cursor-pointer text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent", "Vendor parameter reference"));
+  reference.append(text("summary", "flex min-h-11 cursor-pointer items-center text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent", "Vendor parameter reference"));
   reference.append(text("p", "mt-2 text-xs text-muted", "Unverified vendor fields are unavailable."));
   const groups = text("div", "mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2", "");
   getVendorCatalog().then(catalog => {
     for (const [group, fieldsList] of Object.entries(catalog)) {
-      const item = text("section", "min-w-0 rounded-md border border-rule bg-raised p-3", "");
-      item.append(text("h6", "text-xs font-semibold text-ink", group));
+      const item = text("section", "min-w-0 rounded-lg border border-rule bg-raised/40 p-4", "");
+      item.append(text("h4", "text-sm font-semibold leading-snug text-ink", group));
       const list = text("ul", "mt-2 space-y-1", "");
       for (const field of fieldsList) list.append(text("li", "break-words text-xs text-muted", `${field}: unavailable`));
       item.append(list);
@@ -2623,39 +2211,108 @@ function createMachineDetailModal(device, triggerButtonId) {
   tabBody.append(diagPanel, statsPanel, progsPanel, paramsPanel);
   dialog.append(tabBody);
 
-  return { dialog, selectTab };
-}
+  let currentDevice = device;
+  let currentComputed = computed;
+  let prevStatus = effectiveStatus;
 
-// --- Full-Width Machine Row & Stacked Card (Matched Layout & Typography with safetyCard) ---
-function machineRowCard(device) {
-  const computed = getMachineComputed(device);
-  const { observation, isFresh, badge, effectiveStatus, isWasher, remainingSecs, remainingMins } = computed;
-  const enabled = device.controls_enabled === true && device.source_kind === "simulated";
-  const triggerId = `parameters-open-${device.source_id}`;
-  const { dialog, selectTab } = createMachineDetailModal(device, triggerId);
+  const updateDevice = nextDevice => {
+    if (!nextDevice) return;
+    currentDevice = nextDevice;
+    currentComputed = getMachineComputed(nextDevice);
+    const nextStatus = currentComputed.effectiveStatus;
+    const nextWasher = currentComputed.isWasher;
+    const nextIncidentsCount = typeof nextDevice.active_incidents_count === "number" ? nextDevice.active_incidents_count : 0;
+
+    renderIcon(nextWasher);
+    dialogTitle.textContent = nextDevice.label;
+    typeMeta.textContent = nextDevice.type.replaceAll("_", " ");
+    renderIncidentBar(nextIncidentsCount);
+    renderDiagAlerts(nextDevice, currentComputed);
+    renderHwGrid(nextDevice);
+    renderTestingTiles(nextDevice, currentComputed);
+    renderSensorGrid(nextWasher);
+    renderMaintSection(nextDevice);
+    allCommands = Array.isArray(nextDevice.recent_commands) ? nextDevice.recent_commands : [];
+    renderCommandsList();
+    renderProgramsCatalog(currentComputed.observation);
+
+    if (prevStatus === "RUNNING" && nextStatus !== "RUNNING" && activeTab === "statistics") {
+      loadStatistics();
+    }
+    prevStatus = nextStatus;
+  };
+
+  const tickCountdown = () => {
+    estimateValEl.textContent = formatRemainingEstimateText(
+      currentDevice?.source_id,
+      currentComputed.effectiveStatus,
+      currentComputed.isFresh,
+      currentComputed.remainingSecs,
+    );
+  };
 
   const openModal = (initialTab = "diagnostics") => {
+    if (activeMachineDialog && activeMachineDialog !== dialog && activeMachineDialog.open) {
+      activeMachineDialog.close();
+    }
+    if (typeof document.body?.append === "function" && dialog.parentNode !== document.body) {
+      dialog.remove?.();
+      document.body.append(dialog);
+    }
     activeMachineDialog = dialog;
+    activeMachineModal = {
+      sourceId: currentDevice.source_id,
+      dialog,
+      triggerButtonId,
+      updateDevice,
+      tickCountdown,
+      getActiveTab: () => activeTab,
+    };
     selectTab(initialTab);
-    dialog.showModal();
+    tickCountdown();
+    if (!dialog.open) dialog.showModal();
   };
+
+  dialog.addEventListener("close", () => {
+    if (activeMachineDialog === dialog) activeMachineDialog = null;
+    if (activeMachineModal?.dialog === dialog) activeMachineModal = null;
+    dialog.remove?.();
+    refresh().finally(() => byId(triggerButtonId)?.focus());
+  });
+
+  return { dialog, selectTab, openModal, updateDevice, tickCountdown };
+}
+
+// --- Full-Width Machine Row & Stacked Card (1:1 Layout & Details Match with MachineCard.tsx) ---
+function machineRowCard(device) {
+  const computed = getMachineComputed(device);
+  const { observation, isFresh, badge, effectiveStatus, isWasher, remainingSecs } = computed;
+  const activeIncidentsCount = typeof device.active_incidents_count === "number" ? device.active_incidents_count : 0;
+  const triggerId = `parameters-open-${device.source_id}`;
+  const { dialog, openModal } = createMachineDetailModal(device, triggerId);
 
   const card = text(
     "article",
-    "flex min-w-0 w-full flex-col gap-4 rounded-md border border-line bg-surface p-4 sm:p-5 md:p-6",
+    "group flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-stretch sm:p-5 md:p-6",
     "",
   );
   card.setAttribute("aria-label", `${device.label} (${badge.label})`);
 
-  // Tier 1: Machine Identity (Device ID only) & Status Badge Row (matching safetyCard Tier 1)
-  const tier1 = text("div", "flex min-w-0 items-center gap-3.5", "");
-  const vesselWrap = text("div", "flex size-16 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/40 p-1.5", "");
-  vesselWrap.append(isWasher ? createWasherSvg(effectiveStatus, "size-12 shrink-0") : createDryerSvg(effectiveStatus, "size-12 shrink-0"));
+  // Left Square Machine Illustration Box (matching MachineCard.tsx aspect-square slot)
+  const mediaBox = text(
+    "div",
+    "flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-rule bg-raised/40 sm:w-40 md:w-44",
+    "",
+  );
+  mediaBox.append(isWasher ? createWasherSvg(effectiveStatus, "size-28") : createDryerSvg(effectiveStatus, "size-28"));
 
-  const idRow = text("div", "flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4", "");
+  const contentCol = text("div", "flex min-w-0 flex-1 flex-col justify-between gap-4", "");
+
+  // Tier 1: Machine Identity (Device ID only) & Status Badge Row
+  const tier1 = text("div", "flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4", "");
   const titleMeta = text("div", "min-w-0", "");
-  titleMeta.append(text("h2", "min-w-0 break-words text-base font-semibold leading-normal text-ink", device.label));
-  const identity = text("dl", "mt-2 grid grid-cols-1 gap-y-1 text-xs", "");
+  titleMeta.append(text("h3", "min-w-0 break-words text-base font-semibold leading-normal text-ink", device.label));
+  const identity = text("dl", "mt-1.5 grid grid-cols-1 gap-y-1 text-xs", "");
   const deviceIdField = text("div", "min-w-0", "");
   deviceIdField.append(
     text("dt", "text-faint", "Device ID"),
@@ -2664,31 +2321,26 @@ function machineRowCard(device) {
   identity.append(deviceIdField);
   titleMeta.append(identity);
 
-  const badgeWrap = text("div", "flex max-w-full flex-wrap items-center gap-2 shrink-0", "");
-  const statusPill = text("span", `inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`, "");
+  const badgeWrap = text("div", "flex shrink-0 max-w-full flex-wrap items-center gap-2", "");
+  if (activeIncidentsCount > 0) {
+    const attnPill = text(
+      "span",
+      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-negative/40 bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative",
+      "",
+    );
+    attnPill.append(iconAlertTriangle("size-3.5 shrink-0"), text("span", "", "Attention!"));
+    badgeWrap.append(attnPill);
+  }
+  const statusPill = text(
+    "span",
+    `inline-flex max-w-full shrink-0 items-center gap-2 whitespace-normal break-words rounded-lg border px-2.5 py-1 text-xs font-medium ${badge.wrapper}`,
+    "",
+  );
   statusPill.append(text("span", `size-2 shrink-0 rounded-full ${badge.dot}`, ""), text("span", "", badge.label));
   badgeWrap.append(statusPill);
+  tier1.append(titleMeta, badgeWrap);
 
-  idRow.append(titleMeta, badgeWrap);
-  tier1.append(vesselWrap, idRow);
-  card.append(tier1);
-
-  // Tier 2: Horizontal 3-Box Detail Grid (row-stacked pairs, matching safetyCard font sizing)
-  const tier2 = text("div", "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3", "");
-
-  const makeRowBox = (rows) => {
-    const box = text("dl", "flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4", "");
-    rows.forEach(([label, valText], idx) => {
-      const item = text("div", idx > 0 ? "min-w-0 border-t border-rule/60 pt-2.5" : "min-w-0", "");
-      item.append(
-        text("dt", "text-xs leading-normal text-muted truncate", label),
-        text("dd", "mt-1 min-w-0 break-words text-sm font-semibold leading-normal tabular-nums text-ink", valText),
-      );
-      box.append(item);
-    });
-    return box;
-  };
-
+  // Tier 2: Compact Single-Row Detail Strip (exact 4 items from MachineCard.tsx)
   const machineStateText = effectiveStatus === "RUNNING"
     ? "Running"
     : effectiveStatus === "PAUSED"
@@ -2697,104 +2349,47 @@ function machineRowCard(device) {
         ? "Idle"
         : effectiveStatus === "ERROR"
           ? (observation?.fault_code ? `Fault (${observation.fault_code})` : "Fault")
-          : "Offline";
-  const remEstimateVal = isFresh && remainingSecs !== null ? `${remainingSecs} s (${remainingMins} min)` : "—";
+          : effectiveStatus === "MAINTENANCE"
+            ? (observation?.fault_code ? `Under maintenance (${observation.fault_code})` : "Under maintenance")
+            : "Offline";
+  const remEstimateVal = formatRemainingEstimateText(device.source_id, effectiveStatus, isFresh, remainingSecs);
+  const capacityText = device.capacity_kg == null ? "Unavailable" : `${number(device.capacity_kg, 1)} kg`;
+  const categoryText = device.type === "washer_dryer" ? "Washer / Dryer" : isWasher ? "Washer" : "Dryer";
 
-  const cycleBox = makeRowBox([
+  const tier2 = text(
+    "dl",
+    "grid grid-cols-2 gap-3 rounded-lg border border-line bg-raised/40 p-3.5 lg:grid-cols-4 lg:divide-x lg:divide-rule/60",
+    "",
+  );
+  let remainingDd = null;
+  const detailItems = [
     ["Machine state", machineStateText],
     ["Remaining estimate", remEstimateVal],
-  ]);
-
-  const specsBox = makeRowBox([
-    ["Capacity", device.capacity_kg == null ? "Unavailable" : `${number(device.capacity_kg, 1)} kg`],
-    ["Category", device.type === "washer_dryer" ? "Washer / Dryer" : isWasher ? "Washer" : "Dryer"],
-  ]);
-
-  const telemetryBox = makeRowBox([
-    ["Last sample", lastUpdate(observation)],
-    ["Freshness", freshnessText(observation)],
-  ]);
-
-  tier2.append(cycleBox, specsBox, telemetryBox);
-  card.append(tier2);
-
-  // Tier 3: Action Controls & Modal Trigger Footer
-  const tier3 = text("div", "flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", "");
-  const canStart = enabled && isFresh && (effectiveStatus === "IDLE" || effectiveStatus === "PAUSED");
-  const canPause = enabled && isFresh && effectiveStatus === "RUNNING";
-  const canStop = enabled && isFresh && (effectiveStatus === "RUNNING" || effectiveStatus === "PAUSED");
-
-  const actionError = text("p", "hidden rounded-md border-l-2 border-negative bg-raised px-4 py-3 text-xs text-ink", "");
-  actionError.setAttribute("role", "alert");
-
-  const controlsGroup = text("div", "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center", "");
-  controlsGroup.setAttribute("role", "group");
-  controlsGroup.setAttribute("aria-label", "Cycle controls");
-
-  const makeRowActionBtn = (label, iconNode, cmdAction, isEnabled, styleClass) => {
-    const btn = text("button", styleClass, "");
-    btn.type = "button";
-    btn.disabled = !isEnabled;
-    btn.append(iconNode, text("span", "", label));
-    btn.addEventListener("click", async () => {
-      if (cmdAction === "start") {
-        openModal("diagnostics");
-        return;
-      }
-      actionError.classList.add("hidden");
-      btn.disabled = true;
-      try {
-        await submitMachine(device.source_id, cmdAction);
-      } catch (err) {
-        actionError.textContent = err.message || `Failed to execute ${cmdAction}`;
-        actionError.classList.remove("hidden");
-      } finally {
-        btn.disabled = !isEnabled;
-      }
-    });
-    return btn;
-  };
-
-  controlsGroup.append(
-    makeRowActionBtn(
-      effectiveStatus === "PAUSED" ? "Resume" : "Start",
-      iconPlay("size-3.5 shrink-0"),
-      effectiveStatus === "PAUSED" ? "resume" : "start",
-      canStart,
-      "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-ink bg-ink px-3.5 py-2 text-xs font-semibold text-surface transition-colors duration-150 enabled:hover:border-muted enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted",
-    ),
-    makeRowActionBtn(
-      "Pause",
-      iconPause("size-3.5 shrink-0"),
-      "pause",
-      canPause,
-      "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted",
-    ),
-    makeRowActionBtn(
-      "Stop",
-      iconSquare("size-3.5 shrink-0"),
-      "stop",
-      canStop,
-      "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-negative bg-negative px-3.5 py-2 text-xs font-semibold text-surface transition-colors duration-150 enabled:hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-control disabled:bg-raised disabled:text-muted",
-    ),
-  );
-
-  if (effectiveStatus === "IDLE" || effectiveStatus === "ERROR") {
-    const unlockBtn = text(
-      "button",
-      "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-      "",
+    ["Capacity", capacityText],
+    ["Category", categoryText],
+  ];
+  detailItems.forEach(([label, valText], idx) => {
+    const cell = text("div", idx > 0 ? "min-w-0 lg:pl-3" : "min-w-0", "");
+    const ddEl = text("dd", "mt-1 min-w-0 break-words text-sm font-semibold leading-normal tabular-nums text-ink", valText);
+    if (label === "Remaining estimate") remainingDd = ddEl;
+    cell.append(
+      text("dt", "truncate text-xs leading-normal text-muted", label),
+      ddEl,
     );
-    unlockBtn.type = "button";
-    unlockBtn.append(iconUnlock("size-3.5 shrink-0"), text("span", "", "Unlock door"));
-    unlockBtn.addEventListener("click", () => openModal("diagnostics"));
-    controlsGroup.append(unlockBtn);
+    tier2.append(cell);
+  });
+  if (remainingDd) {
+    activeCardRemainingUpdaters.push(() => {
+      remainingDd.textContent = formatRemainingEstimateText(device.source_id, effectiveStatus, isFresh, remainingSecs);
+    });
   }
 
+  // Tier 3: Modal Trigger Footer (no local controls)
+  const tier3 = text("div", "flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end", "");
   const secondaryGroup = text("div", "flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center", "");
   const detailsBtn = text(
     "button",
-    "inline-flex min-h-11 min-w-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto",
+    "inline-flex min-h-11 sm:min-h-8 w-full sm:w-auto cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-control/70 bg-raised px-3 py-1 text-xs font-medium text-ink transition-all duration-150 ease-out enabled:hover:border-accent/70 enabled:hover:bg-raised/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
     "",
   );
   detailsBtn.type = "button";
@@ -2802,32 +2397,32 @@ function machineRowCard(device) {
   detailsBtn.append(iconSliders("size-4 shrink-0 text-muted"), text("span", "", "Details & parameters"));
   detailsBtn.addEventListener("click", () => openModal("diagnostics"));
   secondaryGroup.append(detailsBtn);
+  tier3.append(secondaryGroup);
 
-  if (enabled && device.source_id === "washer-sim-01") {
-    const checkoutLink = text(
-      "a",
-      "inline-flex min-h-11 min-w-11 w-full items-center justify-center rounded-md border border-control bg-navy px-3.5 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto",
-      "Create demo QR",
-    );
-    checkoutLink.href = "/demo/new?source_id=washer-sim-01";
-    secondaryGroup.append(checkoutLink);
-  }
-
-  tier3.append(controlsGroup, secondaryGroup);
-  card.append(tier3, actionError, dialog);
+  contentCol.append(tier1, tier2, tier3);
+  card.append(mediaBox, contentCol, dialog);
   return card;
+}
+
+function tickMachineCountdowns() {
+  for (const updateCardRemaining of activeCardRemainingUpdaters) {
+    updateCardRemaining();
+  }
+  if (activeMachineModal?.dialog?.open) {
+    activeMachineModal.tickCountdown();
+  }
 }
 
 // --- Machine Fleet View (Full-Width Stacked Row Layout) ---
 function renderMachines(snapshot) {
   lastMachinesSnapshot = snapshot;
-  if (activeMachineDialog?.open) return;
+  activeCardRemainingUpdaters = [];
   const root = byId("machinesContent");
   root.replaceChildren();
-  const allDevices = (snapshot.devices || []).map(device => ({
-    ...device,
-    controls_enabled: snapshot.local_controls_enabled,
-  }));
+  const allDevices = Array.isArray(snapshot.devices) ? snapshot.devices : [];
+  for (const device of allDevices) {
+    syncMachineRuntimeTimer(device, getMachineComputed(device));
+  }
   if (!allDevices.length) {
     root.append(empty("No approved machines on this gateway."));
     return;
@@ -2855,7 +2450,7 @@ function renderMachines(snapshot) {
 
   // Child 0: Overview & Quick Filters Bar
   const filterHeaderWrap = text("div", "space-y-4", "");
-  const filterPanel = text("div", "rounded-md border border-line bg-surface p-3.5 sm:p-4 md:p-5 space-y-4", "");
+  const filterPanel = text("div", "rounded-xl border border-line bg-surface p-3.5 sm:p-4 md:p-5 space-y-4", "");
 
   const typeGroup = text("div", "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center", "");
   typeGroup.setAttribute("role", "group");
@@ -2869,9 +2464,9 @@ function renderMachines(snapshot) {
     const active = machineTypeFilter === filterKey;
     const btn = text(
       "button",
-      `${extraClass} inline-flex min-h-11 items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-md px-3 py-2 sm:px-3.5 text-xs sm:text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      `${extraClass} inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full px-3.5 py-2 sm:px-4 text-xs sm:text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         active
-          ? "border border-ink bg-ink font-semibold text-surface"
+          ? "border border-navy bg-navy font-semibold text-ink"
           : "border border-line bg-raised/40 text-muted hover:border-control hover:bg-raised hover:text-ink"
       }`.trim(),
       "",
@@ -2908,7 +2503,7 @@ function renderMachines(snapshot) {
     const active = machineStatusFilter === sKey;
     const btn = text(
       "button",
-      `inline-flex min-h-11 items-center justify-center rounded-md px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      `inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full px-3.5 py-2 text-xs sm:text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         active ? activeClasses : "border border-line bg-raised/40 font-medium text-muted hover:border-control hover:bg-raised hover:text-ink"
       }`,
       `${sLabel} (${count})`,
@@ -2923,11 +2518,11 @@ function renderMachines(snapshot) {
   };
 
   statusGroup.append(
-    makeStatusBtn("all", "All", totalCount, "border border-control bg-navy-selected font-semibold text-ink"),
-    makeStatusBtn("RUNNING", "Running", runningCount, "border border-control bg-navy-selected font-semibold text-ink"),
-    makeStatusBtn("IDLE", "Idle", idleCount, "border border-control bg-navy-selected font-semibold text-ink"),
-    makeStatusBtn("ERROR", "Error", errorCount, "border border-control bg-navy-selected font-semibold text-ink"),
-    makeStatusBtn("OFFLINE", "Offline", offlineCount, "border border-control bg-navy-selected font-semibold text-ink"),
+    makeStatusBtn("all", "All", totalCount, "border border-navy bg-navy font-semibold text-ink"),
+    makeStatusBtn("RUNNING", "Running", runningCount, "border border-navy bg-navy font-semibold text-ink"),
+    makeStatusBtn("IDLE", "Idle", idleCount, "border border-navy bg-navy font-semibold text-ink"),
+    makeStatusBtn("ERROR", "Error", errorCount, "border border-navy bg-navy font-semibold text-ink"),
+    makeStatusBtn("OFFLINE", "Offline", offlineCount, "border border-navy bg-navy font-semibold text-ink"),
   );
 
   statusRowWrap.append(statusGroup);
@@ -2945,7 +2540,7 @@ function renderMachines(snapshot) {
     }
     fleetSection.append(cardsContainer);
   } else {
-    const emptyFilter = text("div", "flex flex-col items-center justify-center rounded-md border border-line bg-surface p-12 text-center", "");
+    const emptyFilter = text("div", "flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-12 text-center", "");
     emptyFilter.append(
       iconWasher("size-10 text-faint"),
       text("h3", "mt-3 text-sm font-semibold text-ink", "No Machines Match Filter"),
@@ -2953,7 +2548,7 @@ function renderMachines(snapshot) {
     );
     const resetBtn = text(
       "button",
-      "mt-4 inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-control bg-navy px-3.5 py-2 text-sm font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent",
+      "mt-4 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-navy px-5 py-2 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent",
       "Reset Filters",
     );
     resetBtn.type = "button";
@@ -2967,6 +2562,13 @@ function renderMachines(snapshot) {
   }
 
   root.append(fleetSection);
+
+  if (activeMachineModal?.dialog?.open) {
+    const updatedModalDevice = allDevices.find(d => d.source_id === activeMachineModal.sourceId);
+    if (updatedModalDevice) {
+      activeMachineModal.updateDevice(updatedModalDevice);
+    }
+  }
 }
 
 // --- Full-Width LPG & Safety Row & Stacked Card (Modeled on MachineRowCard.tsx) ---
@@ -2995,14 +2597,14 @@ function safetyCard(device) {
   const validEstPpm = typeof estPpm === "number" && Number.isFinite(estPpm);
   const card = text(
     "article",
-    "flex min-w-0 w-full flex-col gap-4 rounded-md border border-line bg-surface p-4 sm:p-5 md:p-6",
+    "flex min-w-0 w-full flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:p-5 md:p-6",
     "",
   );
   card.setAttribute("aria-label", `${device.label} (${freshnessText(observation)})`);
 
   // Tier 1: Node Identity (Device ID only) & Freshness / Cloud Delivery Column
   const tier1 = text("div", "flex min-w-0 items-center gap-3.5", "");
-  const vesselWrap = text("div", "flex size-16 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/40 p-1.5", "");
+  const vesselWrap = text("div", "flex size-16 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/40 p-1.5", "");
   vesselWrap.append(createCylinderSvg(validPercent ? percent : null, "UNKNOWN", isMaintenance, "size-14"));
 
   const idRow = text("div", "flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4", "");
@@ -3020,11 +2622,11 @@ function safetyCard(device) {
   const headerStatusCol = text("div", "flex flex-col items-end gap-1.5 shrink-0", "");
   const badgeWrap = text("div", "flex flex-wrap items-center justify-end gap-2", "");
   if (isMaintenance) {
-    const maintPill = text("span", "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-warning/30 bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning", "");
+    const maintPill = text("span", "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning", "");
     maintPill.append(iconWrench("size-3.5 shrink-0"), text("span", "", "Maintenance"));
     badgeWrap.append(maintPill);
   }
-  const freshPill = text("span", `inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded border px-2.5 py-1 text-xs font-medium ${freshnessBadgeClass}`, "");
+  const freshPill = text("span", `inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium ${freshnessBadgeClass}`, "");
   freshPill.append(text("span", `size-2 rounded-full ${freshnessDotClass}`, ""), text("span", "", freshnessText(observation)));
   badgeWrap.append(freshPill);
 
@@ -3052,7 +2654,7 @@ function safetyCard(device) {
   };
 
   // Box 1: Fuel Mass & Reported Level (or Tank-Swap Paused State)
-  const fuelBox = text("div", "flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4", "");
+  const fuelBox = text("div", "flex flex-col justify-between gap-2.5 rounded-lg border border-line bg-raised/40 p-3.5 md:p-4", "");
   if (isMaintenance) {
     const pausedTop = text("dl", "flex flex-wrap items-baseline justify-between gap-2", "");
     pausedTop.append(
@@ -3131,7 +2733,7 @@ function safetyCard(device) {
   }
 
   const makeRowBox = rows => {
-    const box = text("dl", "flex flex-col justify-between gap-2.5 rounded-md border border-line bg-raised/40 p-3.5 md:p-4", "");
+    const box = text("dl", "flex flex-col justify-between gap-2.5 rounded-lg border border-line bg-raised/40 p-3.5 md:p-4", "");
     rows.forEach(([label, valText, valColorClass = "text-ink"], idx) => {
       const item = text("div", idx > 0 ? "min-w-0 border-t border-rule/60 pt-2.5" : "min-w-0", "");
       item.append(
@@ -3159,38 +2761,19 @@ function safetyCard(device) {
   tier2.append(fuelBox, gasBox, envBox);
   card.append(tier2);
 
-  // Tier 3: Last Sample Provenance + Mobile-first Maintenance & Gas Baseline Controls
+  // Tier 3: Last Sample Provenance + Read-Only Cloud Management Note
   const tier3Wrap = text("div", "flex flex-col gap-3 border-t border-rule pt-3 lg:flex-row lg:items-center lg:justify-between", "");
   const tier3Meta = text("dl", "grid grid-cols-1 gap-y-1 text-xs", "");
   const lastSampleField = text("div", "min-w-0", "");
   lastSampleField.append(text("dt", "text-faint", "Last sample"), text("dd", "mt-0.5 text-muted", lastUpdate(observation)));
   tier3Meta.append(lastSampleField);
 
-  const actionRow = text("div", "flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center shrink-0", "");
-  const baselineBtn = text(
-    "button",
-    "inline-flex min-h-11 w-full items-center justify-center rounded-md border border-control bg-raised/60 px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-    gasInfo.ppm_calibrated ? "Recalibrate gas" : "Calibrate clean air",
+  const managedBadge = text(
+    "span",
+    "inline-flex items-center rounded-lg border border-rule bg-raised/60 px-3 py-1.5 text-xs text-muted shrink-0",
+    "Calibration, swaps & incidents managed in SpinSense web app",
   );
-  baselineBtn.type = "button";
-  baselineBtn.addEventListener("click", () => openGasBaselineModal(device));
-
-  const maintBtn = text(
-    "button",
-    isMaintenance
-      ? "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border border-positive/40 bg-positive/15 px-3.5 py-2 text-xs font-semibold text-positive transition-colors hover:bg-positive/25 focus-visible:outline-2 focus-visible:outline-accent sm:w-auto"
-      : "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border border-warning/40 bg-warning/15 px-3.5 py-2 text-xs font-semibold text-warning transition-colors hover:bg-warning/25 focus-visible:outline-2 focus-visible:outline-accent sm:w-auto",
-    "",
-  );
-  maintBtn.type = "button";
-  maintBtn.append(iconWrench("size-3.5 shrink-0"), text("span", "", isMaintenance ? "Complete tank swap" : "Start tank swap"));
-  maintBtn.addEventListener("click", () => {
-    if (isMaintenance) openCompleteMaintenanceModal(device);
-    else openStartMaintenanceModal(device);
-  });
-
-  actionRow.append(baselineBtn, maintBtn);
-  tier3Wrap.append(tier3Meta, actionRow);
+  tier3Wrap.append(tier3Meta, managedBadge);
   card.append(tier3Wrap);
 
   return card;
@@ -3494,20 +3077,20 @@ function pushToastNotification(item) {
   const isSticky = item.severity === "negative";
   const toast = text(
     "div",
-    `pointer-events-auto flex w-full items-start gap-3 rounded-md border ${visuals.borderClass} bg-surface p-3.5 text-ink shadow-xl`,
+    `pointer-events-auto flex w-full items-start gap-3 rounded-xl border ${visuals.borderClass} bg-surface p-3.5 text-ink shadow-xl`,
     "",
   );
   toast.setAttribute("role", isSticky ? "alert" : "status");
   if (isSticky) toast.dataset.sticky = "true";
 
-  const iconWrap = text("div", "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/60", "");
+  const iconWrap = text("div", "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/60", "");
   iconWrap.append(visuals.icon);
 
   const body = text("div", "min-w-0 flex-1", "");
   const headerRow = text("div", "flex items-center justify-between gap-2", "");
   headerRow.append(
     text("p", "truncate text-xs font-semibold text-ink", item.title || "Notification"),
-    text("span", `shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${visuals.badgeClass}`, visuals.kindLabel),
+    text("span", `shrink-0 rounded-lg border px-1.5 py-0.5 text-[10px] font-medium ${visuals.badgeClass}`, visuals.kindLabel),
   );
   body.append(
     headerRow,
@@ -3517,7 +3100,7 @@ function pushToastNotification(item) {
 
   const closeBtn = text(
     "button",
-    "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+    "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
     "",
   );
   closeBtn.type = "button";
@@ -3547,7 +3130,7 @@ function buildNotificationListItem(item, compact = false) {
   const visuals = notificationVisuals(item);
   const li = text("li", compact ? "px-4 py-3 transition-colors hover:bg-raised/40" : "px-4 py-3.5 sm:px-5 transition-colors hover:bg-raised/30", "");
   const row = text("div", "flex items-start gap-3", "");
-  const iconWrap = text("div", "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-rule bg-raised/60", "");
+  const iconWrap = text("div", "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-raised/60", "");
   iconWrap.append(visuals.icon);
 
   const content = text("div", "min-w-0 flex-1", "");
@@ -3555,11 +3138,11 @@ function buildNotificationListItem(item, compact = false) {
   const leftMeta = text("div", "flex min-w-0 flex-wrap items-center gap-2", "");
   leftMeta.append(
     text("span", "truncate text-xs font-semibold text-ink", item.title || "Notification"),
-    text("span", `rounded border px-1.5 py-0.5 text-[11px] font-medium ${visuals.badgeClass}`, visuals.kindLabel),
+    text("span", `rounded-lg border px-1.5 py-0.5 text-[11px] font-medium ${visuals.badgeClass}`, visuals.kindLabel),
   );
   if (!compact) {
     const categoryLabel = item.category === "lpg" ? "LPG & Safety" : "Machine";
-    leftMeta.append(text("span", "rounded border border-rule bg-raised/40 px-1.5 py-0.5 text-[11px] text-muted", categoryLabel));
+    leftMeta.append(text("span", "rounded-lg border border-rule bg-raised/40 px-1.5 py-0.5 text-[11px] text-muted", categoryLabel));
   }
   topLine.append(
     leftMeta,
@@ -3642,14 +3225,14 @@ function openNotificationsModal() {
 
   const dialog = text(
     "dialog",
-    "fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-md border border-control bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex",
+    "fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex",
     "",
   );
   dialog.setAttribute("aria-labelledby", "allNotificationsTitle");
 
   const header = text("div", "flex items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-5", "");
   const headerLeft = text("div", "flex min-w-0 items-center gap-2.5", "");
-  const iconBox = text("div", "flex size-10 shrink-0 items-center justify-center rounded-md border border-line bg-raised/60", "");
+  const iconBox = text("div", "flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60", "");
   iconBox.append(iconBell("size-5 text-accent"));
   const title = text("h2", "truncate text-base font-semibold text-ink sm:text-lg", "Notifications");
   title.id = "allNotificationsTitle";
@@ -3657,7 +3240,7 @@ function openNotificationsModal() {
 
   const closeBtn = text(
     "button",
-    "inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-control bg-raised/40 text-muted transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+    "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted transition-colors hover:border-line hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
     "",
   );
   closeBtn.type = "button";
@@ -3683,7 +3266,7 @@ function openNotificationsModal() {
   pagerWrap.id = "notificationsModalPager";
   const pageLabel = text("p", "text-xs sm:text-sm text-muted tabular-nums", "Page 1 of 1");
   const pagerButtons = text("div", "flex gap-2", "");
-  const pagerBtnClass = "inline-flex min-h-11 min-w-11 flex-1 sm:flex-initial items-center justify-center rounded-md border border-control bg-navy px-4 text-sm font-medium text-ink transition-colors enabled:hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
+  const pagerBtnClass = "inline-flex min-h-11 min-w-11 flex-1 sm:flex-initial cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-sm font-medium text-ink transition-colors enabled:hover:border-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
   const previousBtn = text("button", pagerBtnClass, "Previous");
   const nextBtn = text("button", pagerBtnClass, "Next");
   previousBtn.type = "button";
@@ -3716,8 +3299,8 @@ function openNotificationsModal() {
       btn.textContent = `${label} (${count})`;
       btn.setAttribute("aria-pressed", String(active));
       btn.className = active
-        ? "inline-flex min-h-11 items-center justify-center rounded-md border border-control bg-navy-selected px-3.5 py-2 text-xs font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent"
-        : "inline-flex min-h-11 items-center justify-center rounded-md border border-line bg-raised/40 px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
+        ? "inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-navy bg-navy px-4 py-2 text-xs font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+        : "inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-raised/40 px-4 py-2 text-xs font-medium text-muted transition-colors hover:border-control hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
     }
 
     const totalCount = filtered.length;
@@ -3902,8 +3485,13 @@ byId("refreshButton").addEventListener("click", () => {
   refresh();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+window.addEventListener?.("focus", () => { if (!document.hidden && !paused) refresh(); });
 refresh();
-setInterval(() => { if (!document.hidden && !paused) refresh(); }, 4000);
+const pollIntervalMs = page === "machines" || page === "safety" ? 2000 : 4000;
+setInterval(() => { if (!document.hidden && !paused) refresh(); }, pollIntervalMs);
+if (page === "machines") {
+  setInterval(() => { if (!document.hidden && !paused) tickMachineCountdowns(); }, 1000);
+}
 
 if (page === "overview") {
   if (typeof document.querySelectorAll === "function") {
@@ -3976,22 +3564,18 @@ if (page === "overview") {
   let setupAuthenticated = false;
   let setupPollTimer = null;
 
-  const loginModal = byId("installerLoginModal");
-  const openLoginBtn = byId("openInstallerLoginBtn");
+  const unlockWrap = byId("installerUnlockWrap");
   const logoutBtn = byId("installerLogoutBtn");
-  const closeLoginBtn = byId("closeInstallerLoginBtn");
-  const cancelLoginBtn = byId("cancelInstallerLoginBtn");
   const loginForm = byId("installerLoginForm");
   const loginError = byId("installerLoginError");
-  const usernameInput = byId("installerUsername");
-  const passwordInput = byId("installerPassword");
+  const codeInput = byId("installerCodeInput");
   const submitLoginBtn = byId("submitInstallerLoginBtn");
 
   function setInstallerAuthUi(authenticated) {
     setupAuthenticated = authenticated;
-    openLoginBtn?.classList.toggle("hidden", authenticated);
+    unlockWrap?.classList.toggle("hidden", authenticated);
     logoutBtn?.classList.toggle("hidden", !authenticated);
-    byId("openResetPasswordsBtn")?.classList.toggle("hidden", !authenticated);
+    logoutBtn?.classList.toggle("inline-flex", authenticated);
     if (!authenticated) {
       byId("setupContent")?.classList.add("hidden");
       if (setupPollTimer) {
@@ -4011,12 +3595,6 @@ if (page === "overview") {
     if (!loginError) return;
     loginError.textContent = "";
     loginError.classList.add("hidden");
-  }
-
-  function closeLoginModal() {
-    if (loginModal && loginModal.open) {
-      loginModal.close();
-    }
   }
 
   async function updateSetup() {
@@ -4066,33 +3644,17 @@ if (page === "overview") {
     }
   }
 
-  openLoginBtn?.addEventListener("click", () => {
-    clearLoginError();
-    if (passwordInput) passwordInput.value = "";
-    if (loginModal && !loginModal.open) {
-      loginModal.showModal();
-      usernameInput?.focus();
-    }
-  });
-
-  closeLoginBtn?.addEventListener("click", closeLoginModal);
-  cancelLoginBtn?.addEventListener("click", closeLoginModal);
-  loginModal?.addEventListener("click", event => {
-    if (event.target === loginModal) closeLoginModal();
-  });
-
   loginForm?.addEventListener("submit", async event => {
     event.preventDefault();
     clearLoginError();
-    const username = usernameInput?.value.trim() || "";
-    const password = passwordInput?.value || "";
-    if (!username || !password) {
-      showLoginError("Enter both installer username and password.");
+    const code = codeInput?.value.trim() || "";
+    if (!code) {
+      showLoginError("Enter the installer code.");
       return;
     }
     if (submitLoginBtn) {
       submitLoginBtn.disabled = true;
-      submitLoginBtn.textContent = "Signing in…";
+      submitLoginBtn.textContent = "Unlocking…";
     }
     try {
       const response = await fetch("/api/setup/login", {
@@ -4102,20 +3664,19 @@ if (page === "overview") {
           Accept: "application/json",
           "X-Requested-With": "fetch",
         },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ code }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        showLoginError(result.error || "Incorrect installer username or password.");
-        if (passwordInput) {
-          passwordInput.value = "";
-          passwordInput.focus();
+        showLoginError(result.error || "Incorrect installer code.");
+        if (codeInput) {
+          codeInput.value = "";
+          codeInput.focus();
         }
         return;
       }
       setupCsrf = result.csrf_token || "";
-      if (passwordInput) passwordInput.value = "";
-      closeLoginModal();
+      if (codeInput) codeInput.value = "";
       setInstallerAuthUi(true);
       await updateSetup();
     } catch {
@@ -4123,7 +3684,7 @@ if (page === "overview") {
     } finally {
       if (submitLoginBtn) {
         submitLoginBtn.disabled = false;
-        submitLoginBtn.textContent = "Sign in";
+        submitLoginBtn.textContent = "Unlock setup";
       }
     }
   });
@@ -4136,6 +3697,7 @@ if (page === "overview") {
       });
     } finally {
       setupCsrf = "";
+      clearLoginError();
       setInstallerAuthUi(false);
     }
   });
@@ -4146,39 +3708,86 @@ if (page === "overview") {
   const cancelResetBtn = byId("cancelResetPasswordsBtn");
   const resetForm = byId("resetPasswordsForm");
   const resetTarget = byId("resetTargetSelect");
+  const resetStaffUserWrap = byId("resetStaffUserWrap");
+  const resetStaffUserInput = byId("resetStaffUser");
   const resetCurrentWrap = byId("resetCurrentPassWrap");
   const resetCurrentInput = byId("resetCurrentPass");
+  const resetNewPassLabel = byId("resetNewPassLabel");
   const resetNewInput = byId("resetNewPass");
+  const resetNoticeWrap = byId("resetNoticeWrap");
   const resetNotice = byId("resetPasswordNotice");
+  const copyResetCredsBtn = byId("copyResetCredsBtn");
   const submitResetBtn = byId("submitResetPasswordsBtn");
   const genResetBtn = byId("genResetPassBtn");
+  let lastSavedCredentialText = "";
 
-  function showResetNotice(msg, isError) {
-    if (!resetNotice) return;
+  function generateStaffPassword(len = 14) {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+    const arr = new Uint8Array(len);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, b => chars[b % chars.length]).join("");
+  }
+
+  function generateInstallerCode() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const arr = new Uint8Array(12);
+    crypto.getRandomValues(arr);
+    const raw = Array.from(arr, b => chars[b % chars.length]).join("");
+    return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  }
+
+  function showResetNotice(msg, isError, copyText = "") {
+    if (!resetNotice || !resetNoticeWrap) return;
+    resetNoticeWrap.classList.remove("hidden");
     resetNotice.textContent = msg;
     resetNotice.className = isError
-      ? "rounded-md border border-negative/40 bg-negative/10 px-3 py-2.5 text-sm font-medium text-negative"
-      : "rounded-md border border-positive/40 bg-positive/10 px-3 py-2.5 text-sm font-medium text-positive";
+      ? "rounded-lg border border-negative/40 bg-negative/10 px-3 py-2.5 text-sm font-medium text-negative"
+      : "rounded-lg border border-positive/40 bg-positive/10 px-3 py-2.5 text-sm font-medium text-positive";
+    lastSavedCredentialText = isError ? "" : copyText;
+    if (copyResetCredsBtn) {
+      copyResetCredsBtn.textContent = "Copy updated credential";
+      copyResetCredsBtn.classList.toggle("hidden", !lastSavedCredentialText);
+      copyResetCredsBtn.classList.toggle("inline-flex", Boolean(lastSavedCredentialText));
+    }
   }
 
   function syncResetTargetUi() {
     const isInstaller = resetTarget?.value === "installer";
+    resetStaffUserWrap?.classList.toggle("hidden", isInstaller);
     resetCurrentWrap?.classList.toggle("hidden", !isInstaller);
     if (resetCurrentInput) resetCurrentInput.required = Boolean(isInstaller);
+    if (resetNewPassLabel) {
+      resetNewPassLabel.textContent = isInstaller
+        ? "New installer code (min 8 chars)"
+        : "New staff password (min 8 chars)";
+    }
+    if (genResetBtn) {
+      genResetBtn.textContent = isInstaller ? "Generate code" : "Generate password";
+    }
   }
 
   resetTarget?.addEventListener("change", syncResetTargetUi);
   genResetBtn?.addEventListener("click", () => {
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-    const arr = new Uint8Array(14);
-    crypto.getRandomValues(arr);
     if (resetNewInput) {
-      resetNewInput.value = Array.from(arr, b => chars[b % chars.length]).join("");
+      resetNewInput.value = resetTarget?.value === "installer"
+        ? generateInstallerCode()
+        : generateStaffPassword();
     }
   });
 
+  copyResetCredsBtn?.addEventListener("click", async () => {
+    if (!lastSavedCredentialText || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(lastSavedCredentialText);
+      copyResetCredsBtn.textContent = "Copied!";
+    } catch {}
+  });
+
   openResetBtn?.addEventListener("click", () => {
-    if (resetNotice) resetNotice.classList.add("hidden");
+    resetNoticeWrap?.classList.add("hidden");
+    copyResetCredsBtn?.classList.add("hidden");
+    lastSavedCredentialText = "";
+    if (resetStaffUserInput) resetStaffUserInput.value = "";
     if (resetCurrentInput) resetCurrentInput.value = "";
     if (resetNewInput) resetNewInput.value = "";
     syncResetTargetUi();
@@ -4194,6 +3803,9 @@ if (page === "overview") {
 
   resetForm?.addEventListener("submit", async event => {
     event.preventDefault();
+    const target = resetTarget?.value || "staff";
+    const newSecret = resetNewInput?.value || "";
+    const newUsername = resetStaffUserInput?.value.trim() || "";
     if (submitResetBtn) {
       submitResetBtn.disabled = true;
       submitResetBtn.textContent = "Saving…";
@@ -4208,26 +3820,31 @@ if (page === "overview") {
           "X-Setup-CSRF": setupCsrf,
         },
         body: JSON.stringify({
-          target: resetTarget?.value || "staff",
-          current_password: resetCurrentInput?.value || "",
-          new_password: resetNewInput?.value || "",
+          target,
+          new_username: target === "staff" ? newUsername : "",
+          current_code: target === "installer" ? (resetCurrentInput?.value || "") : "",
+          new_password: newSecret,
         }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        showResetNotice(result.error || "Unable to update password.", true);
+        showResetNotice(result.error || "Unable to update credential.", true);
         return;
       }
       if (result.csrf_token) setupCsrf = result.csrf_token;
+      const copyText = target === "installer"
+        ? `Installer Code: ${newSecret.trim()}`
+        : `Staff Username: ${result.staff_username || newUsername || "staff"}\nStaff Password: ${newSecret}`;
+      if (resetStaffUserInput) resetStaffUserInput.value = "";
       if (resetCurrentInput) resetCurrentInput.value = "";
       if (resetNewInput) resetNewInput.value = "";
-      showResetNotice(result.message || "Password updated.", false);
+      showResetNotice(result.message || "Credential updated.", false, copyText);
     } catch {
       showResetNotice("Could not reach the Pi dashboard server.", true);
     } finally {
       if (submitResetBtn) {
         submitResetBtn.disabled = false;
-        submitResetBtn.textContent = "Save Password";
+        submitResetBtn.textContent = "Save";
       }
     }
   });
@@ -4257,6 +3874,21 @@ if (page === "overview") {
       notice.textContent = error instanceof Error ? error.message : "Pairing failed";
     }
   });
+
+  if (typeof document.querySelectorAll === "function") {
+    document.querySelectorAll("[data-password-toggle]").forEach(toggleBtn => {
+      toggleBtn.addEventListener("click", () => {
+        const input = byId(toggleBtn.dataset.passwordToggle);
+        if (!input) return;
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        toggleBtn.setAttribute("aria-pressed", String(show));
+        toggleBtn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+        toggleBtn.querySelector("[data-eye-open]")?.classList.toggle("hidden", show);
+        toggleBtn.querySelector("[data-eye-closed]")?.classList.toggle("hidden", !show);
+      });
+    });
+  }
 
   if (byId("setupContent")) {
     updateSetup();
