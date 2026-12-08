@@ -16,7 +16,8 @@ class MachineEngine {
  public:
   static constexpr size_t kMaxPendingSamples = 12;
   static constexpr size_t kMaxPendingEvents = 8;
-  DynamicJsonDocument data{49152};
+  static constexpr size_t kJsonCapacity = 28672;
+  DynamicJsonDocument data{kJsonCapacity};
   String bootId;
   bool ready = false;
   bool interruptedOnBoot = false;
@@ -62,20 +63,40 @@ class MachineEngine {
 
   void begin() {
     ready = LittleFS.begin(true);
-    if (!ready) return;
+    if (!ready) {
+      Serial.printf("[MachineEngine] LittleFS.begin failed (free=%u maxAlloc=%u)\n",
+                    ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+      return;
+    }
+    if (data.capacity() < kJsonCapacity) {
+      Serial.printf("[MachineEngine] JSON pool alloc failed: cap=%u/%u (free=%u maxAlloc=%u)\n",
+                    (unsigned)data.capacity(), (unsigned)kJsonCapacity,
+                    ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+      ready = false;
+      return;
+    }
     bootId = uuid();
     String saved;
     if (LittleFS.exists("/washer.json")) {
       File input = LittleFS.open("/washer.json", "r");
-      if (!input) { ready = false; return; }
+      if (!input) {
+        Serial.println("[MachineEngine] Failed opening /washer.json for read");
+        ready = false;
+        return;
+      }
       saved = input.readString();
       input.close();
     }
-    if (saved.length() && deserializeJson(data, saved) != DeserializationError::Ok) {
+    DeserializationError err = saved.length() ? deserializeJson(data, saved) : DeserializationError::Ok;
+    if (saved.length() && err != DeserializationError::Ok) {
+      Serial.printf("[MachineEngine] deserializeJson failed (%s) len=%u cap=%u free=%u maxAlloc=%u\n",
+                    err.c_str(), (unsigned)saved.length(), (unsigned)data.capacity(),
+                    ESP.getFreeHeap(), ESP.getMaxAllocHeap());
       ready = false; // Damaged state must never silently become an idle machine.
       return;
     }
     if (!saved.length()) {
+      Serial.println("[MachineEngine] No /washer.json found; initializing default idle state");
       data.to<JsonObject>();
       data["state"] = "idle";
       data["fault_code"] = nullptr;
@@ -93,9 +114,20 @@ class MachineEngine {
       save();
     }
     if (!data["state"].is<const char *>() || !data["programs"].is<JsonObject>()) {
+      Serial.printf("[MachineEngine] Invalid schema in stored state (stateValid=%d programsValid=%d)\n",
+                    (int)data["state"].is<const char *>(),
+                    (int)data["programs"].is<JsonObject>());
       ready = false;
       return;
     }
+    Serial.printf("[MachineEngine] Ready: state=%s programs=%u bytes=%u mem=%u/%u free=%u maxAlloc=%u\n",
+                  data["state"].as<const char *>(),
+                  (unsigned)data["programs"].as<JsonObject>().size(),
+                  (unsigned)saved.length(),
+                  (unsigned)data.memoryUsage(),
+                  (unsigned)data.capacity(),
+                  ESP.getFreeHeap(),
+                  ESP.getMaxAllocHeap());
     interruptedOnBoot = String(data["state"].as<const char *>()) == "running" ||
                         String(data["state"].as<const char *>()) == "paused";
     lastTickMs = uptimeMs();

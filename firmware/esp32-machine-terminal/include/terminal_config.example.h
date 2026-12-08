@@ -10,9 +10,16 @@
 #define TERMINAL_BRANCH_ID "dbf2290f-9cc3-4c9b-85fc-b9496f0840f6"
 // ESP32 VSPI: SCL/SCK=18, SDA/MOSI=23; change only after checking your board
 // wiring.
+// 2.8" Main Control TFT (VSPI: SCK=18, MOSI=23)
 #define TERMINAL_TFT_CS 5
 #define TERMINAL_TFT_DC 16
 #define TERMINAL_TFT_RST 17
+// 2.0" Secondary Drum TFT (HSPI: SCL=14, SDA=13)
+#define TERMINAL_DRUM_SCK 14
+#define TERMINAL_DRUM_MOSI 13
+#define TERMINAL_DRUM_CS 27
+#define TERMINAL_DRUM_DC 21
+#define TERMINAL_DRUM_RST 22
 #define TERMINAL_BUTTON_QUICK 32
 #define TERMINAL_BUTTON_STANDARD 33
 #define TERMINAL_BUTTON_BACK 25
