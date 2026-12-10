@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
@@ -23,6 +24,7 @@ class BranchMapPane extends StatefulWidget {
     this.onSwitchToList,
     this.hasActiveFilters = false,
     this.onClearFilters,
+    this.isLoading = false,
   });
 
   final List<PublicBranchSummary> branches;
@@ -35,6 +37,7 @@ class BranchMapPane extends StatefulWidget {
   final VoidCallback? onSwitchToList;
   final bool hasActiveFilters;
   final VoidCallback? onClearFilters;
+  final bool isLoading;
 
   @override
   State<BranchMapPane> createState() => _BranchMapPaneState();
@@ -42,15 +45,60 @@ class BranchMapPane extends StatefulWidget {
 
 class _BranchMapPaneState extends State<BranchMapPane> {
   static const LatLng _defaultCenter = LatLng(3.1390, 101.6869); // Klang Valley fallback
+  static const int _fallbackErrorThreshold = 3;
+
   late final MapController _controller;
+  http.Client? _ownedHttpClient;
+  NetworkTileProvider? _ownedTileProvider;
+
   bool _tileLoadFailed = false;
+  bool _loadedAnyTile = false;
+  bool _usingFallback = false;
+  int _primaryErrorCount = 0;
+  bool _mapReady = false;
   bool _hasFittedOnce = false;
 
   @override
   void initState() {
     super.initState();
     _controller = widget.mapController ?? MapController();
+    if (widget.tileProvider == null) {
+      final client = http.Client();
+      _ownedHttpClient = client;
+      _ownedTileProvider = NetworkTileProvider(
+        httpClient: client,
+        silenceExceptions: true,
+      );
+    }
   }
+
+  @override
+  void didUpdateWidget(covariant BranchMapPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_mapReady && !_hasFittedOnce && _mappableBranches.isNotEmpty) {
+      _hasFittedOnce = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitAllPins();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedTileProvider?.dispose();
+    _ownedHttpClient?.close();
+    super.dispose();
+  }
+
+  String get _activeTileUrl =>
+      _usingFallback ? AppConfig.osmFallbackTileUrlTemplate : AppConfig.osmTileUrlTemplate;
+
+  bool get _hasDistinctFallback {
+    final fallback = AppConfig.osmFallbackTileUrlTemplate.trim();
+    return fallback.isNotEmpty && fallback != AppConfig.osmTileUrlTemplate.trim();
+  }
+
+  bool get _isCartoAttribution => _activeTileUrl.contains('cartocdn.com');
 
   List<PublicBranchSummary> get _mappableBranches =>
       widget.branches.where((b) => b.hasCoordinates).toList();
@@ -65,8 +113,8 @@ class _BranchMapPaneState extends State<BranchMapPane> {
     return null;
   }
 
-  void _fitAllPins() {
-    final points = _mappableBranches
+  List<LatLng> _collectFitPoints(List<PublicBranchSummary> mappable) {
+    final points = mappable
         .map((b) => LatLng(b.latitude!, b.longitude!))
         .toList();
     if (widget.customerCoordinates != null) {
@@ -77,6 +125,11 @@ class _BranchMapPaneState extends State<BranchMapPane> {
         ),
       );
     }
+    return points;
+  }
+
+  void _fitAllPins() {
+    final points = _collectFitPoints(_mappableBranches);
     if (points.isEmpty) return;
 
     if (points.length == 1) {
@@ -93,8 +146,28 @@ class _BranchMapPaneState extends State<BranchMapPane> {
     );
   }
 
+  void _markTileLoaded() {
+    if (_loadedAnyTile) return;
+    _loadedAnyTile = true;
+  }
+
   void _markTileError() {
     if (_tileLoadFailed || !mounted) return;
+    if (!_loadedAnyTile && !_usingFallback && _hasDistinctFallback) {
+      _primaryErrorCount += 1;
+      if (_primaryErrorCount < _fallbackErrorThreshold) {
+        return;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_loadedAnyTile && !_usingFallback) {
+          setState(() {
+            _usingFallback = true;
+          });
+        }
+      });
+      return;
+    }
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_tileLoadFailed) {
         setState(() => _tileLoadFailed = true);
@@ -104,11 +177,40 @@ class _BranchMapPaneState extends State<BranchMapPane> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isLoading && widget.branches.isEmpty) {
+      return Container(
+        color: SpinSenseColors.canvas,
+        alignment: Alignment.center,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: SpinSenseColors.accent),
+            SizedBox(height: 12),
+            Text(
+              'Loading map...',
+              style: TextStyle(color: SpinSenseColors.muted, fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    }
+
     final mappable = _mappableBranches;
     final selected = _selectedBranch;
-    final initialCenter = mappable.isNotEmpty
-        ? LatLng(mappable.first.latitude!, mappable.first.longitude!)
-        : _defaultCenter;
+    final fitPoints = _collectFitPoints(mappable);
+    final initialCenter = fitPoints.isNotEmpty ? fitPoints.first : _defaultCenter;
+    final initialCameraFit = fitPoints.length > 1
+        ? CameraFit.coordinates(
+            coordinates: fitPoints,
+            padding: const EdgeInsets.fromLTRB(48, 64, 48, 120),
+            maxZoom: 15,
+          )
+        : null;
+    final activeUrl = _activeTileUrl;
+    final activeSubdomains = activeUrl.contains('{s}')
+        ? const ['a', 'b', 'c', 'd']
+        : const <String>[];
+    final effectiveTileProvider = widget.tileProvider ?? _ownedTileProvider;
 
     final markers = <Marker>[
       if (widget.customerCoordinates != null)
@@ -164,22 +266,42 @@ class _BranchMapPaneState extends State<BranchMapPane> {
             mapController: _controller,
             options: MapOptions(
               initialCenter: initialCenter,
-              initialZoom: mappable.length == 1 ? 14 : 11,
+              initialZoom: fitPoints.length == 1 ? 14 : 11,
+              initialCameraFit: initialCameraFit,
+              backgroundColor: SpinSenseColors.canvas,
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
               onMapReady: () {
+                _mapReady = true;
                 if (!_hasFittedOnce && mappable.isNotEmpty) {
                   _hasFittedOnce = true;
-                  _fitAllPins();
                 }
               },
             ),
             children: [
               TileLayer(
-                urlTemplate: AppConfig.osmTileUrlTemplate,
+                key: ValueKey<String>(activeUrl),
+                urlTemplate: activeUrl,
+                subdomains: activeSubdomains,
+                maxZoom: 19,
+                maxNativeZoom: 19,
+                panBuffer: 0,
+                keepBuffer: 2,
+                retinaMode: false,
+                tileDisplay: const TileDisplay.fadeIn(
+                  duration: Duration(milliseconds: 120),
+                ),
                 userAgentPackageName: AppConfig.osmTileUserAgentPackageName,
-                tileProvider: widget.tileProvider,
+                tileProvider: effectiveTileProvider,
+                tileBuilder: (context, tileWidget, tile) {
+                  if (!_loadedAnyTile &&
+                      !tile.loadError &&
+                      tile.loadFinishedAt != null) {
+                    _markTileLoaded();
+                  }
+                  return tileWidget;
+                },
                 errorTileCallback: (_, _, _) => _markTileError(),
               ),
               MarkerLayer(markers: markers),
@@ -204,13 +326,15 @@ class _BranchMapPaneState extends State<BranchMapPane> {
                       );
                     },
                     borderRadius: BorderRadius.circular(4),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       child: Text(
-                        '© OpenStreetMap contributors',
+                        _isCartoAttribution
+                            ? '© OpenStreetMap contributors · © CARTO'
+                            : '© OpenStreetMap contributors',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 11,
                           color: SpinSenseColors.muted,
                         ),

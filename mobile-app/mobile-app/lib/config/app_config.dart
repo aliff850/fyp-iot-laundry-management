@@ -9,6 +9,11 @@ class AppConfig {
 
   static const String osmTileUrlTemplate = String.fromEnvironment(
     'OSM_TILE_URL_TEMPLATE',
+    defaultValue: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+  );
+
+  static const String osmFallbackTileUrlTemplate = String.fromEnvironment(
+    'OSM_FALLBACK_TILE_URL_TEMPLATE',
     defaultValue: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   );
 

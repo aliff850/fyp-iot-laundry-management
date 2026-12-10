@@ -50,6 +50,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   DiscoveryFilterState _filters = const DiscoveryFilterState();
   String _appliedQuery = '';
   _MobilePane _mobilePane = _MobilePane.list;
+  bool _hasOpenedMobileMap = false;
 
   bool _isLoading = true;
   bool _isLoadingMore = false;
@@ -327,6 +328,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       _selectedBranchId = branch.branchId;
       if (isCompact) {
         _mobilePane = _MobilePane.map;
+        _hasOpenedMobileMap = true;
       }
     });
     if (branch.hasCoordinates) {
@@ -423,7 +425,12 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                           ],
                           selected: {_mobilePane},
                           onSelectionChanged: (sel) {
-                            setState(() => _mobilePane = sel.first);
+                            setState(() {
+                              _mobilePane = sel.first;
+                              if (sel.first == _MobilePane.map) {
+                                _hasOpenedMobileMap = true;
+                              }
+                            });
                           },
                         ),
                 ),
@@ -453,6 +460,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                               flex: 6,
                               child: BranchMapPane(
                                 branches: _branches,
+                                isLoading: _isLoading,
                                 selectedBranchId: _selectedBranchId,
                                 customerCoordinates: _customerCoords,
                                 mapController: _mapController,
@@ -467,29 +475,39 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                             ),
                           ],
                         )
-                      : (_mobilePane == _MobilePane.list
-                          ? _buildListPane(isCompact: true)
-                          : BranchMapPane(
-                              branches: _branches,
-                              selectedBranchId: _selectedBranchId,
-                              customerCoordinates: _customerCoords,
-                              mapController: _mapController,
-                              tileProvider: widget.tileProvider,
-                              hasActiveFilters:
-                                  _appliedQuery.isNotEmpty || _filters.hasActiveFilters,
-                              onClearFilters: _clearAllFilters,
-                              onSelectBranch: (b) =>
-                                  setState(() => _selectedBranchId = b.branchId),
-                              onOpenBranch: _openBranchDetail,
-                              onSwitchToList: () =>
-                                  setState(() => _mobilePane = _MobilePane.list),
-                            )),
+                      : _buildMobileBody(),
                 ),
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildMobileBody() {
+    if (!_hasOpenedMobileMap && _mobilePane == _MobilePane.list) {
+      return _buildListPane(isCompact: true);
+    }
+    return IndexedStack(
+      index: _mobilePane == _MobilePane.list ? 0 : 1,
+      children: [
+        _buildListPane(isCompact: true),
+        BranchMapPane(
+          branches: _branches,
+          isLoading: _isLoading,
+          selectedBranchId: _selectedBranchId,
+          customerCoordinates: _customerCoords,
+          mapController: _mapController,
+          tileProvider: widget.tileProvider,
+          hasActiveFilters:
+              _appliedQuery.isNotEmpty || _filters.hasActiveFilters,
+          onClearFilters: _clearAllFilters,
+          onSelectBranch: (b) => setState(() => _selectedBranchId = b.branchId),
+          onOpenBranch: _openBranchDetail,
+          onSwitchToList: () => setState(() => _mobilePane = _MobilePane.list),
+        ),
+      ],
     );
   }
 

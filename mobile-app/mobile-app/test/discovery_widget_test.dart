@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:mobile_app/services/location_service.dart';
 import 'package:mobile_app/services/public_api_service.dart';
 import 'package:mobile_app/theme/spinsense_theme.dart';
 import 'package:mobile_app/widgets/branch_banner_image.dart';
+import 'package:mobile_app/widgets/branch_map_pane.dart';
 
 class _FakeLocationService implements LocationService {
   _FakeLocationService(this.result);
@@ -252,7 +254,7 @@ void main() {
     expect(find.text('AW'), findsAtLeastNWidgets(1));
     expect(find.text('Subang Annex'), findsOneWidget);
     expect(find.text('No map pin'), findsOneWidget);
-    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors · © CARTO'), findsOneWidget);
   });
 
   testWidgets('shows non-blocking tile failure notice while keeping list visible', (
@@ -611,6 +613,88 @@ void main() {
 
     expect(find.textContaining('browser settings'), findsOneWidget);
     expect(find.widgetWithText(TextButton, 'Settings'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mobile DiscoveryScreen defers map mount until opened and preserves map state across List-Map toggles', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/public/organizations') {
+        return http.Response('{"organizations": []}', 200);
+      }
+      return http.Response(multiOrgResponse, 200);
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: DiscoveryScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          tileProvider: _BlankMemoryTileProvider(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // List-first mobile visitors do not mount or request tiles until Map is tapped.
+    expect(find.byType(BranchMapPane), findsNothing);
+
+    await tester.tap(find.text('Map'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BranchMapPane), findsOneWidget);
+    final firstMapState = tester.state(find.byType(BranchMapPane));
+
+    // Returning to List preserves the BranchMapPane inside IndexedStack for instant switch-back.
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BranchMapPane, skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.text('Map'));
+    await tester.pumpAndSettle();
+    expect(identical(tester.state(find.byType(BranchMapPane)), firstMapState), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wide DiscoveryScreen defers tile mount while initial branches load and cleans up cleanly', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final branchesCompleter = Completer<http.Response>();
+    final client = MockClient((req) async {
+      if (req.url.path == '/public/organizations') {
+        return http.Response('{"organizations": []}', 200);
+      }
+      return branchesCompleter.future;
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: DiscoveryScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          tileProvider: _BlankMemoryTileProvider(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Loading map...'), findsOneWidget);
+    expect(find.byType(FlutterMap), findsNothing);
+
+    branchesCompleter.complete(http.Response(multiOrgResponse, 200));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Loading map...'), findsNothing);
+    expect(find.byType(FlutterMap), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors · © CARTO'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
