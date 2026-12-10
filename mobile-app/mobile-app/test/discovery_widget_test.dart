@@ -254,7 +254,7 @@ void main() {
     expect(find.text('AW'), findsAtLeastNWidgets(1));
     expect(find.text('Subang Annex'), findsOneWidget);
     expect(find.text('No map pin'), findsOneWidget);
-    expect(find.text('© OpenStreetMap contributors · © CARTO'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
   });
 
   testWidgets('shows non-blocking tile failure notice while keeping list visible', (
@@ -694,7 +694,7 @@ void main() {
 
     expect(find.text('Loading map...'), findsNothing);
     expect(find.byType(FlutterMap), findsOneWidget);
-    expect(find.text('© OpenStreetMap contributors · © CARTO'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
