@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'web_notification_bridge.dart';
 
 enum NotificationPermissionState {
   granted,
@@ -30,7 +31,11 @@ abstract class CustomerNotificationDriver {
 class FlutterCustomerNotificationDriver implements CustomerNotificationDriver {
   FlutterCustomerNotificationDriver({
     FlutterLocalNotificationsPlugin? plugin,
-  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+    WebNotificationBridge? webBridge,
+    @visibleForTesting bool? isWebOverride,
+  })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+        _webBridge = webBridge ?? createWebNotificationBridge(),
+        _isWebOverride = isWebOverride;
 
   static const String _alertChannelId = 'spinsense_cycle_alerts';
   static const String _alertChannelName = 'Cycle Completion Alerts';
@@ -45,10 +50,14 @@ class FlutterCustomerNotificationDriver implements CustomerNotificationDriver {
   static const int foregroundWatchNotificationId = 9001;
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final WebNotificationBridge _webBridge;
+  final bool? _isWebOverride;
   bool _initialized = false;
 
+  bool get _isWeb => _isWebOverride ?? kIsWeb;
+
   bool get _isAndroidNative =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !_isWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   Future<void> initialize({required NotificationTapCallback onTap}) async {
@@ -113,8 +122,14 @@ class FlutterCustomerNotificationDriver implements CustomerNotificationDriver {
 
   @override
   Future<NotificationPermissionState> requestPermission() async {
+    if (_isWeb) {
+      // Trigger optional browser notification prompt on user gesture while keeping
+      // in-app SnackBar alerts armed even if browser notifications are declined or unsupported.
+      await _webBridge.requestPermission();
+      return NotificationPermissionState.granted;
+    }
     if (!_isAndroidNative) {
-      // Chrome / non-Android runtimes fall back to in-app foreground banners.
+      // Non-Android runtimes fall back to in-app foreground banners.
       return NotificationPermissionState.granted;
     }
     try {
@@ -196,6 +211,14 @@ class FlutterCustomerNotificationDriver implements CustomerNotificationDriver {
     required String body,
     required String payload,
   }) async {
+    if (_isWeb) {
+      _webBridge.showNotification(
+        title: title,
+        body: body,
+        tag: 'spinsense-$notificationId',
+      );
+      return;
+    }
     if (!_isAndroidNative) return;
     try {
       await _plugin.show(

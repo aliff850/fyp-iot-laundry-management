@@ -36,5 +36,21 @@ void main() {
         HoursStatus.hoursUnknown,
       );
     });
+
+    test('GeolocatorLocationService guards settings calls and uses browser copy on Web', () async {
+      const webService = GeolocatorLocationService(isWebOverride: true);
+      expect(
+        webService.deniedForeverMessage(),
+        contains('browser settings'),
+      );
+      expect(await webService.openLocationSettings(), isFalse);
+      expect(await webService.openAppSettings(), isFalse);
+
+      const nativeService = GeolocatorLocationService(isWebOverride: false);
+      expect(
+        nativeService.deniedForeverMessage(),
+        contains('Android settings'),
+      );
+    });
   });
 }

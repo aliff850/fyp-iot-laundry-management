@@ -6,6 +6,31 @@ import 'package:mobile_app/models/public_models.dart';
 import 'package:mobile_app/services/cycle_watch_coordinator.dart';
 import 'package:mobile_app/services/local_notification_service.dart';
 import 'package:mobile_app/services/public_api_service.dart';
+import 'package:mobile_app/services/web_notification_bridge.dart';
+
+class _FakeWebNotificationBridge implements WebNotificationBridge {
+  int permissionRequests = 0;
+  bool permissionResult = false;
+  final List<({String title, String body, String? tag})> shown = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<bool> requestPermission() async {
+    permissionRequests += 1;
+    return permissionResult;
+  }
+
+  @override
+  void showNotification({
+    required String title,
+    required String body,
+    String? tag,
+  }) {
+    shown.add((title: title, body: body, tag: tag));
+  }
+}
 
 class _FakeNotificationDriver implements CustomerNotificationDriver {
   NotificationPermissionState permissionToReturn =
@@ -328,5 +353,29 @@ void main() {
     expect(navigatedBranchId, 'b-99');
     expect(coordinator.isWatching('m-1'), isTrue);
     expect(branchPollCount, greaterThanOrEqualTo(1));
+  });
+
+  test('FlutterCustomerNotificationDriver routes Web permissions and alerts through WebNotificationBridge without blocking on denial', () async {
+    final webBridge = _FakeWebNotificationBridge()..permissionResult = false;
+    final driver = FlutterCustomerNotificationDriver(
+      webBridge: webBridge,
+      isWebOverride: true,
+    );
+
+    await driver.initialize(onTap: (_) {});
+    final perm = await driver.requestPermission();
+    expect(perm, NotificationPermissionState.granted);
+    expect(webBridge.permissionRequests, 1);
+
+    await driver.showCycleAlert(
+      notificationId: 42,
+      title: 'Cycle finished — Washer #01',
+      body: 'Your machine is ready.',
+      payload: '{"branch_id":"b-1"}',
+    );
+    expect(webBridge.shown, hasLength(1));
+    expect(webBridge.shown.first.title, 'Cycle finished — Washer #01');
+    expect(webBridge.shown.first.tag, 'spinsense-42');
+    expect(await driver.openNotificationSettings(), isFalse);
   });
 }

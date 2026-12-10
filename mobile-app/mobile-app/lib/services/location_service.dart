@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 enum LocationOutcome {
@@ -44,9 +45,18 @@ abstract class LocationService {
 class GeolocatorLocationService implements LocationService {
   const GeolocatorLocationService({
     this.timeout = const Duration(seconds: 10),
-  });
+    @visibleForTesting bool? isWebOverride,
+  }) : _isWebOverride = isWebOverride;
 
   final Duration timeout;
+  final bool? _isWebOverride;
+
+  bool get _isWeb => _isWebOverride ?? kIsWeb;
+
+  @visibleForTesting
+  String deniedForeverMessage() => _isWeb
+      ? 'Location access is blocked in your browser. Allow location permission for this site in your browser settings.'
+      : 'Location access is blocked in Android settings. Open app settings to allow foreground location.';
 
   @override
   Future<LocationLookupResult> requestForegroundLocation() async {
@@ -74,10 +84,9 @@ class GeolocatorLocationService implements LocationService {
       }
 
       if (permission == LocationPermission.deniedForever) {
-        return const LocationLookupResult(
+        return LocationLookupResult(
           outcome: LocationOutcome.deniedForever,
-          message:
-              'Location access is blocked in Android settings. Open app settings to allow foreground location.',
+          message: deniedForeverMessage(),
         );
       }
 
@@ -108,10 +117,24 @@ class GeolocatorLocationService implements LocationService {
   }
 
   @override
-  Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
+  Future<bool> openLocationSettings() async {
+    if (_isWeb) return false;
+    try {
+      return await Geolocator.openLocationSettings();
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
-  Future<bool> openAppSettings() => Geolocator.openAppSettings();
+  Future<bool> openAppSettings() async {
+    if (_isWeb) return false;
+    try {
+      return await Geolocator.openAppSettings();
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 /// Computes great-circle distance in kilometers without transmitting coordinates.

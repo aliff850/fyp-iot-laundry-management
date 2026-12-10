@@ -13,6 +13,7 @@ import 'package:mobile_app/theme/spinsense_theme.dart';
 import 'package:mobile_app/widgets/branch_banner_image.dart';
 import 'package:mobile_app/widgets/branch_images_gallery.dart';
 import 'package:mobile_app/widgets/peak_demand_hours_card.dart';
+import 'package:mobile_app/widgets/public_machine_sheet.dart';
 import 'package:mobile_app/widgets/weekly_hours_card.dart';
 
 void main() {
@@ -860,6 +861,71 @@ void main() {
       find.textContaining('Structured weekly hours have not been configured'),
       findsNothing,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PublicMachineSheetBody displays Web tab-open reminder when watching in browser mode', (
+    tester,
+  ) async {
+    final machine = PublicMachine.fromJson({
+      'machine_id': 'm-web-1',
+      'source_id': 'w1',
+      'label': 'Washer #01',
+      'device_type': 'washer',
+      'capacity_kg': 14,
+      'capabilities': {'supports_wash': true, 'supports_dry': false},
+      'availability': 'in_use',
+      'remaining_seconds_estimate': 600,
+      'source_kind': 'simulated',
+      'freshness': 'fresh',
+    });
+
+    final coordinator = CycleWatchCoordinator(
+      apiService: PublicApiService(
+        baseUrl: 'https://x.test',
+        client: MockClient((_) async => http.Response('{}', 200)),
+      ),
+      notifications: _TestNotificationDriver(),
+      storage: InMemoryWatchStorage(),
+      fastPollInterval: const Duration(minutes: 5),
+      normalPollInterval: const Duration(minutes: 5),
+    );
+
+    await coordinator.armWatch(
+      branchId: 'b-web-1',
+      branchName: 'Web Branch',
+      machine: machine,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: Scaffold(
+          body: PublicMachineSheetBody(
+            machine: machine,
+            branchId: 'b-web-1',
+            branchName: 'Web Branch',
+            watchCoordinator: coordinator,
+            isWebOverride: true,
+            onReportProblem: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Finish alert active — we will notify you as soon as this cycle finishes.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Keep this browser tab open for live completion alerts (native lock-screen alerts require the Android app).',
+      ),
+      findsOneWidget,
+    );
+    coordinator.dispose();
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 }

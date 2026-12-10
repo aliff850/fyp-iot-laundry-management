@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -21,12 +22,15 @@ class DiscoveryScreen extends StatefulWidget {
     this.locationService,
     this.tileProvider,
     this.watchCoordinator,
+    this.isWebOverride,
   });
 
   final PublicApiService? apiService;
   final LocationService? locationService;
   final TileProvider? tileProvider;
   final CycleWatchCoordinator? watchCoordinator;
+  @visibleForTesting
+  final bool? isWebOverride;
 
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
@@ -426,6 +430,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                 if (_locationBanner != null && !_locationBanner!.isGranted)
                   _LocationNoticeBanner(
                     result: _locationBanner!,
+                    isWeb: widget.isWebOverride ?? kIsWeb,
                     onDismiss: () => setState(() => _locationBanner = null),
                     onOpenSettings: () async {
                       if (_locationBanner!.outcome == LocationOutcome.serviceDisabled) {
@@ -814,19 +819,22 @@ class _SearchAndFilterBar extends StatelessWidget {
 class _LocationNoticeBanner extends StatelessWidget {
   const _LocationNoticeBanner({
     required this.result,
+    required this.isWeb,
     required this.onDismiss,
     required this.onOpenSettings,
   });
 
   final LocationLookupResult result;
+  final bool isWeb;
   final VoidCallback onDismiss;
   final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
     final canOpenSettings =
-        result.outcome == LocationOutcome.deniedForever ||
-        result.outcome == LocationOutcome.serviceDisabled;
+        !isWeb &&
+        (result.outcome == LocationOutcome.deniedForever ||
+            result.outcome == LocationOutcome.serviceDisabled);
 
     return Container(
       width: double.infinity,

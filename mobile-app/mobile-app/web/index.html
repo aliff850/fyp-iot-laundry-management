@@ -18,21 +18,73 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#121318">
+  <meta name="description" content="Check live SpinSense washer and dryer availability, locate branches, and get cycle completion alerts.">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="mobile_app">
+  <meta name="apple-mobile-web-app-title" content="SpinSense">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>mobile_app</title>
+  <title>SpinSense — Live Laundry Availability</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #121318;
+      color: #F4F5F7;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #spinsense-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background-color: #121318;
+      z-index: 9999;
+    }
+    .spinsense-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid #2A2E3B;
+      border-top-color: #AA2A46;
+      border-radius: 50%;
+      animation: spinsense-spin 0.8s linear infinite;
+    }
+    .spinsense-boot-label {
+      font-size: 13px;
+      color: #A0A7B8;
+      letter-spacing: 0.2px;
+    }
+    @keyframes spinsense-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body>
+  <div id="spinsense-boot" aria-label="Loading SpinSense">
+    <div class="spinsense-spinner"></div>
+    <div class="spinsense-boot-label">Loading SpinSense...</div>
+  </div>
+  <script>
+    window.addEventListener("flutter-first-frame", function () {
+      var boot = document.getElementById("spinsense-boot");
+      if (boot) {
+        boot.remove();
+      }
+    });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/public_models.dart';
 import '../services/cycle_watch_coordinator.dart';
@@ -11,6 +12,7 @@ Future<void> showPublicMachineSheet({
   String? branchId,
   String? branchName,
   CycleWatchCoordinator? watchCoordinator,
+  @visibleForTesting bool? isWebOverride,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -21,6 +23,7 @@ Future<void> showPublicMachineSheet({
       branchId: branchId,
       branchName: branchName,
       watchCoordinator: watchCoordinator,
+      isWebOverride: isWebOverride,
       onReportProblem: () {
         Navigator.of(ctx).pop();
         onReportProblem();
@@ -37,6 +40,7 @@ class PublicMachineSheetBody extends StatelessWidget {
     this.branchId,
     this.branchName,
     this.watchCoordinator,
+    this.isWebOverride,
   });
 
   final PublicMachine machine;
@@ -44,6 +48,8 @@ class PublicMachineSheetBody extends StatelessWidget {
   final String? branchId;
   final String? branchName;
   final CycleWatchCoordinator? watchCoordinator;
+  @visibleForTesting
+  final bool? isWebOverride;
 
   String get _deviceCategoryLabel {
     switch (machine.deviceType) {
@@ -235,6 +241,7 @@ class PublicMachineSheetBody extends StatelessWidget {
             branchId: branchId,
             branchName: branchName,
             watchCoordinator: watchCoordinator,
+            isWebOverride: isWebOverride,
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -254,12 +261,14 @@ class _NotifyWhenFinishedSection extends StatefulWidget {
     required this.branchId,
     required this.branchName,
     required this.watchCoordinator,
+    this.isWebOverride,
   });
 
   final PublicMachine machine;
   final String? branchId;
   final String? branchName;
   final CycleWatchCoordinator? watchCoordinator;
+  final bool? isWebOverride;
 
   @override
   State<_NotifyWhenFinishedSection> createState() =>
@@ -385,22 +394,38 @@ class _NotifyWhenFinishedSectionState extends State<_NotifyWhenFinishedSection> 
                   borderRadius: SpinSenseRadii.cardBorder,
                   border: Border.all(color: SpinSenseColors.accent),
                 ),
-                child: const Row(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.notifications_active_rounded,
                       color: SpinSenseColors.positive,
                       size: 18,
                     ),
-                    SizedBox(width: 10),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        'Finish alert active — we will notify you as soon as this cycle finishes.',
-                        style: TextStyle(
-                          color: SpinSenseColors.ink,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Finish alert active — we will notify you as soon as this cycle finishes.',
+                            style: TextStyle(
+                              color: SpinSenseColors.ink,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          if (widget.isWebOverride ?? kIsWeb) ...[
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Keep this browser tab open for live completion alerts (native lock-screen alerts require the Android app).',
+                              style: TextStyle(
+                                color: SpinSenseColors.muted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],

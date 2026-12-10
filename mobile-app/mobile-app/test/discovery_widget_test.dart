@@ -575,4 +575,42 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('hides Android Settings button inside location notice banner when running on Web', (
+    tester,
+  ) async {
+    final client = MockClient((req) async {
+      if (req.url.path == '/public/organizations') {
+        return http.Response('{"organizations": []}', 200);
+      }
+      return http.Response('{"branches": [], "next_cursor": null}', 200);
+    });
+
+    final locationService = _FakeLocationService(
+      const LocationLookupResult(
+        outcome: LocationOutcome.deniedForever,
+        message: 'Location access is blocked in your browser. Allow location permission for this site in your browser settings.',
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: DiscoveryScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          locationService: locationService,
+          tileProvider: _BlankMemoryTileProvider(),
+          isWebOverride: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Near me'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('browser settings'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Settings'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

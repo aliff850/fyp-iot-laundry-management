@@ -421,3 +421,53 @@ def test_public_report_fresh_insert_generates_uuid_and_receipt(monkeypatch):
     assert receipt["report_id"] == str(DEV_2)
     assert receipt["reference_code"] == "RPT-12345678"
     assert receipt["received_at"] == "2026-11-30T09:00:00Z"
+
+
+def test_cors_allowed_origins_merges_operator_and_public_web_origins(monkeypatch):
+    monkeypatch.setenv("OPERATOR_ORIGINS", "https://spinsense.vercel.app/, http://localhost:3000 ")
+    monkeypatch.setenv("PUBLIC_WEB_ORIGINS", "https://aliff850.github.io/,https://spinsense.vercel.app")
+
+    origins = main._cors_allowed_origins()
+    assert origins == [
+        "https://spinsense.vercel.app",
+        "http://localhost:3000",
+        "https://aliff850.github.io",
+    ]
+
+
+def test_public_cors_preflight_allows_configured_public_web_origin(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+
+    monkeypatch.setenv("OPERATOR_ORIGINS", "https://spinsense.vercel.app")
+    monkeypatch.setenv("PUBLIC_WEB_ORIGINS", "https://aliff850.github.io")
+
+    cors_app = FastAPI()
+    cors_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=main._cors_allowed_origins(),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    cors_app.include_router(public_customer.router)
+
+    client = TestClient(cors_app)
+    allowed = client.options(
+        "/public/organizations",
+        headers={
+            "Origin": "https://aliff850.github.io",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "https://aliff850.github.io"
+
+    disallowed = client.options(
+        "/public/organizations",
+        headers={
+            "Origin": "https://untrusted.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert disallowed.headers.get("access-control-allow-origin") is None

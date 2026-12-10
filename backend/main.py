@@ -51,12 +51,30 @@ if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
         "auto_configure": False,
     }
 
+def _cors_allowed_origins() -> List[str]:
+    """Return deduplicated allowed browser origins from operator and public customer web env vars."""
+    operator_raw = os.getenv(
+        "OPERATOR_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
+    public_raw = os.getenv("PUBLIC_WEB_ORIGINS", "")
+    seen: set[str] = set()
+    origins: List[str] = []
+    for raw_group in (operator_raw, public_raw):
+        for origin in raw_group.split(","):
+            cleaned = origin.strip().rstrip("/")
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                origins.append(cleaned)
+    return origins
+
+
 app = FastAPI(**_FASTAPI_KWARGS)
 
-# Only explicitly configured operator origins may use cross-origin API requests.
+# Only explicitly configured operator and public customer web origins may use cross-origin API requests.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in os.getenv("OPERATOR_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if origin.strip()],
+    allow_origins=_cors_allowed_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
