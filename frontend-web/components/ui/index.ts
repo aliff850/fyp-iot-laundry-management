@@ -68,3 +68,10 @@ export {
   type ModalDialogProps,
   type ModalDialogSize,
 } from "./ModalDialog";
+
+export {
+  ConfirmDialog,
+  type ConfirmDialogDetail,
+  type ConfirmDialogProps,
+  type ConfirmDialogTone,
+} from "./ConfirmDialog";

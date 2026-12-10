@@ -36,7 +36,10 @@ import {
   type MachineModalTab,
 } from "@/components/workspace/machines/MachineCard";
 import { formatScheduleDateLabel } from "@/components/workspace/machines/MaintenanceScheduleModal";
-import { ProgramEditorModal } from "@/components/workspace/machines/ProgramEditorModal";
+import {
+  ProgramEditorModal,
+  type ProgramDraftPayload,
+} from "@/components/workspace/machines/ProgramEditorModal";
 import { getTodayMytIsoDate } from "@/components/workspace/machines/ScheduleMaintenanceModal";
 import { MachineCountdownTimer } from "@/components/workspace/machines/MachineCountdownTimer";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
@@ -51,7 +54,15 @@ import {
   VENDOR_PARAMETER_REFERENCE,
   type VendorGroupKey,
 } from "@/components/workspace/machines/vendorParameters";
-import { Button, Input, LinkButton, Select } from "@/components/ui";
+import {
+  Button,
+  ConfirmDialog,
+  type ConfirmDialogDetail,
+  type ConfirmDialogTone,
+  Input,
+  LinkButton,
+  Select,
+} from "@/components/ui";
 import {
   TimeframeSelect,
   type TimeframeOption,
@@ -133,6 +144,15 @@ const COMMAND_ACTIONS = [
 type HistoryPeriod = "today" | "week" | "month" | "all";
 type StatsMetric = "cycles" | "running" | "revenue";
 type StatsPeriod = "day" | "week" | "month" | "all";
+
+type PendingMachineConfirm =
+  | { kind: "start"; programId: string }
+  | {
+      kind: "command";
+      action: "pause" | "resume" | "stop" | "clear_fault";
+      args: Record<string, unknown>;
+    }
+  | { kind: "delete_program"; programId: string; programLabel: string };
 
 const CHART_PALETTE: ChartTokenName[] = [
   "accent",
@@ -447,7 +467,8 @@ export function MachineDetailModal({
   const [commandsError, setCommandsError] = useState(false);
   const [historyPeriod, setHistoryPeriod] = useState<HistoryPeriod>("week");
   const [historyPage, setHistoryPage] = useState(1);
-  const [confirmStartOpen, setConfirmStartOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] =
+    useState<PendingMachineConfirm | null>(null);
   const [isPending, startTransition] = useTransition();
 
   // Statistics tab state
@@ -545,7 +566,7 @@ export function MachineDetailModal({
   };
 
   const handleClose = () => {
-    setConfirmStartOpen(false);
+    setPendingConfirm(null);
     setCommands([]);
     onClose();
   };
@@ -666,14 +687,10 @@ export function MachineDetailModal({
   ) => {
     if (!machine || !canControl) return;
     if (action === "start") {
-      setConfirmStartOpen(true);
+      setPendingConfirm({ kind: "start", programId: selectedStartProgram });
       return;
     }
-    const confirmation = `Request ${action.replaceAll("_", " ")} for ${machine.label}?`;
-    if (typeof window.confirm === "function" && !window.confirm(confirmation)) {
-      return;
-    }
-    executeCommand(action, args);
+    setPendingConfirm({ kind: "command", action, args });
   };
 
   const openProgramForm = (id: string | null) => {
@@ -682,28 +699,20 @@ export function MachineDetailModal({
     setEditorOpen(true);
   };
 
-  const handleSaveProgram = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSaveProgram = async (draft: ProgramDraftPayload) => {
     if (!machine || !editingProgramId) return;
-    if (
-      typeof window.confirm === "function" &&
-      !window.confirm(`Save program on ${machine.label}?`)
-    ) {
-      return;
-    }
-    const form = new FormData(event.currentTarget);
     const args: Record<string, unknown> = {
-      program_id: editingProgramId,
-      ...(creatingProgram ? { create: true } : {}),
-      name: String(form.get("name") || "").trim(),
-      price_myr: String(form.get("price_myr") || ""),
-      duration_seconds: Number(form.get("duration_seconds")),
-      target_temperature_c: Number(form.get("target_temperature_c")),
+      program_id: draft.program_id,
+      ...(draft.create ? { create: true } : {}),
+      name: draft.name,
+      price_myr: draft.price_myr,
+      duration_seconds: draft.duration_seconds,
+      target_temperature_c: draft.target_temperature_c,
       ...(machine.type === "dryer"
         ? {}
         : {
-          water_level: String(form.get("water_level") || "medium"),
-          spin_rpm: Number(form.get("spin_rpm")),
+          water_level: draft.water_level ?? "medium",
+          spin_rpm: draft.spin_rpm ?? 0,
         }),
     };
 
@@ -788,14 +797,11 @@ export function MachineDetailModal({
     }
   };
 
-  const handleDeleteProgram = async (programId: string, programLabel: string) => {
+  const executeDeleteProgram = async (
+    programId: string,
+    programLabel: string,
+  ) => {
     if (!machine || !/^p_[a-f0-9]{12}$/.test(programId) || savingProgram) return;
-    if (
-      typeof window.confirm === "function" &&
-      !window.confirm(`Delete custom program "${programLabel}" from ${machine.label}?`)
-    ) {
-      return;
-    }
 
     const toastId = `machine-program-delete-${machine.source_id}`;
     setSavingProgram(true);
@@ -878,6 +884,15 @@ export function MachineDetailModal({
     } finally {
       setSavingProgram(false);
     }
+  };
+
+  const handleDeleteProgram = (programId: string, programLabel: string) => {
+    if (!machine || !/^p_[a-f0-9]{12}$/.test(programId) || savingProgram) return;
+    setPendingConfirm({
+      kind: "delete_program",
+      programId,
+      programLabel,
+    });
   };
 
   if (!machine || !badge) {
@@ -993,9 +1008,9 @@ export function MachineDetailModal({
     <dialog
       ref={dialogRef}
       onCancel={(event) => {
-        if (confirmStartOpen) {
+        if (pendingConfirm) {
           event.preventDefault();
-          setConfirmStartOpen(false);
+          setPendingConfirm(null);
         } else if (editorOpen) {
           event.preventDefault();
           if (!savingProgram) setEditorOpen(false);
@@ -1004,7 +1019,7 @@ export function MachineDetailModal({
       onClick={(event) => {
         if (
           event.target === dialogRef.current &&
-          !confirmStartOpen &&
+          !pendingConfirm &&
           !editorOpen &&
           !savingProgram
         ) {
@@ -1939,7 +1954,7 @@ export function MachineDetailModal({
                                 !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                               }
                               onClick={() =>
-                                void handleDeleteProgram(id, programDisplayName(id, saved))
+                                handleDeleteProgram(id, programDisplayName(id, saved))
                               }
                             >
                               Delete
@@ -2078,66 +2093,99 @@ export function MachineDetailModal({
         onClose={() => setEditorOpen(false)}
       />
 
-      {confirmStartOpen && (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby={`confirm-start-title-${machine.source_id}`}
-          aria-describedby={`confirm-start-desc-${machine.source_id}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setConfirmStartOpen(false);
-          }}
-          className="fixed inset-0 z-20 flex items-center justify-center bg-canvas/85 p-4"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-warning/40 bg-surface p-5 text-ink shadow-2xl">
-            <div className="flex items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/10">
-                <AlertTriangle className="size-5 text-warning" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 space-y-1.5">
-                <h3
-                  id={`confirm-start-title-${machine.source_id}`}
-                  className="text-base font-semibold leading-snug text-ink"
-                >
-                  Confirm Machine Start
-                </h3>
-                <p
-                  id={`confirm-start-desc-${machine.source_id}`}
-                  className="text-sm leading-relaxed text-muted"
-                >
-                  Ensure <span className="font-semibold text-ink">{machine.label}</span> is completely clear, no items or hands obstruct the drum, and the door is securely closed before starting{" "}
-                  <span className="font-semibold text-ink">
-                    {programDisplayName(selectedStartProgram, programsMap[selectedStartProgram])}
-                  </span>.
-                </p>
-              </div>
-            </div>
+      {(() => {
+        if (!pendingConfirm) return null;
 
-            <div className="flex flex-col-reverse gap-2.5 border-t border-rule pt-4 sm:flex-row sm:justify-end">
-              <Button
-                variant="subtle"
-                size="sm"
-                fullWidthOnMobile
-                onClick={() => setConfirmStartOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                fullWidthOnMobile
-                disabled={!canControl || !selectedStartProgram}
-                onClick={() => {
-                  setConfirmStartOpen(false);
-                  executeCommand("start", { program_id: selectedStartProgram });
-                }}
-              >
-                Confirm &amp; Start
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+        let tone: ConfirmDialogTone = "accent";
+        let title = "Confirm action";
+        let description: React.ReactNode = "";
+        let confirmLabel = "Confirm";
+        let confirmDisabled = false;
+        let details: ConfirmDialogDetail[] | undefined;
+
+        if (pendingConfirm.kind === "start") {
+          const programName = programDisplayName(
+            pendingConfirm.programId,
+            programsMap[pendingConfirm.programId],
+          );
+          tone = "warning";
+          title = "Confirm Machine Start";
+          description = (
+            <>
+              Ensure <span className="font-semibold text-ink">{machine.label}</span> is
+              completely clear, no items or hands obstruct the drum, and the door
+              is securely closed before starting{" "}
+              <span className="font-semibold text-ink">{programName}</span>.
+            </>
+          );
+          confirmLabel = "Confirm & Start";
+          confirmDisabled = !canControl || !pendingConfirm.programId;
+        } else if (pendingConfirm.kind === "command") {
+          const isStop = pendingConfirm.action === "stop";
+          const actionText = pendingConfirm.action.replaceAll("_", " ");
+          const verbMap: Record<typeof pendingConfirm.action, string> = {
+            pause: "Pause",
+            resume: "Resume",
+            stop: "Stop",
+            clear_fault: "Clear Fault",
+          };
+          const verb = verbMap[pendingConfirm.action];
+          tone = isStop ? "destructive" : "accent";
+          title = `Confirm ${verb}`;
+          description = (
+            <>
+              Send <span className="font-semibold text-ink">{actionText}</span> command to{" "}
+              <span className="font-semibold text-ink">{machine.label}</span>?
+            </>
+          );
+          confirmLabel = `Confirm & ${verb}`;
+          confirmDisabled = !canControl;
+        } else {
+          tone = "destructive";
+          title = "Delete Custom Program";
+          description = (
+            <>
+              Delete custom program{" "}
+              <span className="font-semibold text-ink">
+                {pendingConfirm.programLabel}
+              </span>{" "}
+              from <span className="font-semibold text-ink">{machine.label}</span>?
+            </>
+          );
+          details = [
+            { label: "Machine", value: machine.label },
+            { label: "Program", value: pendingConfirm.programLabel },
+          ];
+          confirmLabel = "Delete Program";
+          confirmDisabled = savingProgram;
+        }
+
+        const handleConfirm = () => {
+          const current = pendingConfirm;
+          setPendingConfirm(null);
+          if (current.kind === "start") {
+            executeCommand("start", { program_id: current.programId });
+          } else if (current.kind === "command") {
+            executeCommand(current.action, current.args);
+          } else {
+            void executeDeleteProgram(current.programId, current.programLabel);
+          }
+        };
+
+        return (
+          <ConfirmDialog
+            open
+            tone={tone}
+            title={title}
+            description={description}
+            details={details}
+            confirmLabel={confirmLabel}
+            confirmDisabled={confirmDisabled}
+            onCancel={() => setPendingConfirm(null)}
+            onConfirm={handleConfirm}
+          />
+        );
+      })()}
     </dialog>
   );
 }

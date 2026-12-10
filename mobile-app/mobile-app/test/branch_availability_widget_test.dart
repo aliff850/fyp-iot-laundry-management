@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_app/models/public_models.dart';
 import 'package:mobile_app/screens/branch_detail_screen.dart';
+import 'package:mobile_app/services/cycle_watch_coordinator.dart';
+import 'package:mobile_app/services/local_notification_service.dart';
 import 'package:mobile_app/services/public_api_service.dart';
 import 'package:mobile_app/theme/spinsense_theme.dart';
 import 'package:mobile_app/widgets/branch_banner_image.dart';
@@ -189,10 +191,137 @@ void main() {
 
     expect(find.text('Configured programs'), findsOneWidget);
     expect(find.text('Normal Wash'), findsOneWidget);
-    expect(find.text('Report problem'), findsOneWidget);
+    final notifyFinder = find.text('Notify me when finished');
+    final reportFinder = find.text('Report problem');
+    expect(notifyFinder, findsOneWidget);
+    expect(reportFinder, findsOneWidget);
+    expect(
+      tester.getRect(notifyFinder).bottom,
+      lessThan(tester.getRect(reportFinder).top),
+    );
+    expect(
+      find.text('Start your cycle at the machine, then tap Notify me when finished.'),
+      findsOneWidget,
+    );
     expect(find.text('Freshness'), findsNothing);
     expect(find.text('Last update'), findsNothing);
     expect(launchedUris, isEmpty);
+  });
+
+  testWidgets('arms and cancels Notify when finished on In use machines above Report problem and triggers completion notification', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    var dryerAvailable = false;
+    final client = MockClient((req) async {
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-watch',
+            'name': 'Glenmarie Branch',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {
+            'washers_available': 0,
+            'washers_total': 0,
+            'dryers_available': dryerAvailable ? 1 : 0,
+            'dryers_total': 1,
+            'washer_dryers_available': 0,
+            'washer_dryers_total': 0,
+            'total_available': dryerAvailable ? 1 : 0,
+            'total_machines': 1,
+          },
+          'machines': [
+            {
+              'machine_id': 'm-d1',
+              'source_id': 'd1',
+              'label': 'Dryer #01',
+              'device_type': 'dryer',
+              'capacity_kg': 14,
+              'capabilities': {'supports_wash': false, 'supports_dry': true},
+              'availability': dryerAvailable ? 'available' : 'in_use',
+              'remaining_seconds_estimate': dryerAvailable ? null : 45,
+              'source_kind': 'simulated',
+              'freshness': 'fresh',
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final apiService = PublicApiService(baseUrl: 'https://x.test', client: client);
+    final driver = _TestNotificationDriver();
+    final coordinator = CycleWatchCoordinator(
+      apiService: apiService,
+      notifications: driver,
+      storage: InMemoryWatchStorage(),
+      fastPollInterval: const Duration(minutes: 5),
+      normalPollInterval: const Duration(minutes: 5),
+    );
+    addTearDown(coordinator.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: apiService,
+          branchId: 'b-watch',
+          watchCoordinator: coordinator,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('Machine details'), 200);
+    await tester.ensureVisible(find.text('Machine details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Machine details'));
+    await tester.pumpAndSettle();
+
+    final notifyBtn = find.text('Notify me when finished');
+    final reportBtn = find.text('Report problem');
+    expect(notifyBtn, findsOneWidget);
+    expect(reportBtn, findsOneWidget);
+    expect(
+      tester.getRect(notifyBtn).bottom,
+      lessThan(tester.getRect(reportBtn).top),
+    );
+
+    await tester.ensureVisible(notifyBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(notifyBtn);
+    await tester.pumpAndSettle();
+
+    expect(coordinator.isWatching('m-d1'), isTrue);
+    expect(find.text('Cancel finish alert'), findsOneWidget);
+    expect(
+      find.text('Finish alert active — we will notify you as soon as this cycle finishes.'),
+      findsOneWidget,
+    );
+
+    // Close sheet and verify Alert set badge appears on the card
+    await tester.tap(find.byTooltip('Close machine details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alert set'), findsOneWidget);
+
+    // Server transitions machine to available -> triggers finish alert & removes badge
+    dryerAvailable = true;
+    await coordinator.pollBranch('b-watch');
+    await tester.pumpAndSettle();
+
+    expect(coordinator.isWatching('m-d1'), isFalse);
+    expect(driver.alerts, hasLength(1));
+    expect(driver.alerts.single, 'Cycle finished — Dryer #01');
+    expect(find.text('Alert set'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('displays Branch closed by operator reason on machine card when operator-closed', (
@@ -733,4 +862,38 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+}
+
+class _TestNotificationDriver implements CustomerNotificationDriver {
+  final List<String> alerts = [];
+
+  @override
+  Future<void> initialize({required NotificationTapCallback onTap}) async {}
+
+  @override
+  Future<String?> getLaunchPayload() async => null;
+
+  @override
+  Future<NotificationPermissionState> requestPermission() async =>
+      NotificationPermissionState.granted;
+
+  @override
+  Future<bool> openNotificationSettings() async => true;
+
+  @override
+  Future<void> syncForegroundWatch({
+    required int activeCount,
+    required String title,
+    required String body,
+  }) async {}
+
+  @override
+  Future<void> showCycleAlert({
+    required int notificationId,
+    required String title,
+    required String body,
+    required String payload,
+  }) async {
+    alerts.add(title);
+  }
 }

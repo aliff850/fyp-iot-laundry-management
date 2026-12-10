@@ -8,10 +8,12 @@ class PublicMachineCard extends StatelessWidget {
     super.key,
     required this.machine,
     required this.onInspect,
+    this.isWatching = false,
   });
 
   final PublicMachine machine;
   final VoidCallback onInspect;
+  final bool isWatching;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +57,16 @@ class PublicMachineCard extends StatelessWidget {
                   StatusBadge.fromMachineStatus(machine.availability),
                 ],
               ),
+              if (isWatching) ...[
+                const SizedBox(height: 10),
+                const StatusBadge(
+                  label: 'Alert set',
+                  icon: Icons.notifications_active_outlined,
+                  foreground: SpinSenseColors.ink,
+                  background: SpinSenseColors.navy,
+                  border: SpinSenseColors.accent,
+                ),
+              ],
               if (machine.deviceType == 'washer_dryer') ...[
                 const SizedBox(height: 10),
                 const Wrap(

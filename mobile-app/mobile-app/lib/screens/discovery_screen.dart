@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../models/public_models.dart';
+import '../services/cycle_watch_coordinator.dart';
 import '../services/location_service.dart';
 import '../services/public_api_service.dart';
 import '../theme/spinsense_theme.dart';
@@ -19,11 +20,13 @@ class DiscoveryScreen extends StatefulWidget {
     this.apiService,
     this.locationService,
     this.tileProvider,
+    this.watchCoordinator,
   });
 
   final PublicApiService? apiService;
   final LocationService? locationService;
   final TileProvider? tileProvider;
+  final CycleWatchCoordinator? watchCoordinator;
 
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
@@ -309,6 +312,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           branchId: branch.branchId,
           initialSummary: branch,
           distanceKm: _distancesKm[branch.branchId],
+          watchCoordinator: widget.watchCoordinator,
         ),
       ),
     );

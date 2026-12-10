@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/public_models.dart';
+import '../services/cycle_watch_coordinator.dart';
 import '../services/location_service.dart';
 import '../services/public_api_service.dart';
 import '../theme/spinsense_theme.dart';
@@ -24,6 +26,7 @@ class BranchDetailScreen extends StatefulWidget {
     this.initialSummary,
     this.distanceKm,
     this.launchExternalUrl,
+    this.watchCoordinator,
   });
 
   final PublicApiService apiService;
@@ -31,6 +34,7 @@ class BranchDetailScreen extends StatefulWidget {
   final PublicBranchSummary? initialSummary;
   final double? distanceKm;
   final UrlLaunchHandler? launchExternalUrl;
+  final CycleWatchCoordinator? watchCoordinator;
 
   @override
   State<BranchDetailScreen> createState() => _BranchDetailScreenState();
@@ -44,7 +48,25 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
   @override
   void initState() {
     super.initState();
+    widget.watchCoordinator?.addListener(_handleWatchCoordinatorChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.watchCoordinator?.removeListener(_handleWatchCoordinatorChanged);
+    super.dispose();
+  }
+
+  void _handleWatchCoordinatorChanged() {
+    if (!mounted) return;
+    final polled =
+        widget.watchCoordinator?.latestBranchAvailability(widget.branchId);
+    setState(() {
+      if (polled != null && !_isLoading) {
+        _data = polled;
+      }
+    });
   }
 
   Future<void> _load() async {
@@ -59,6 +81,9 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
         _data = result;
         _isLoading = false;
       });
+      if (widget.watchCoordinator != null) {
+        unawaited(widget.watchCoordinator!.processBranchAvailability(result));
+      }
     } on PublicApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -136,6 +161,9 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     showPublicMachineSheet(
       context: context,
       machine: machine,
+      branchId: branch.branchId,
+      branchName: branch.name,
+      watchCoordinator: widget.watchCoordinator,
       onReportProblem: () => _openReportScreen(branch, machine),
     );
   }
@@ -333,6 +361,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.washersAvailable,
                 totalCount: payload.summary.washersTotal,
                 machines: washers,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -343,6 +373,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.dryersAvailable,
                 totalCount: payload.summary.dryersTotal,
                 machines: dryers,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -353,6 +385,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.washerDryersAvailable,
                 totalCount: payload.summary.washerDryersTotal,
                 machines: combined,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -503,6 +537,7 @@ class _MachineCategorySection extends StatelessWidget {
     required this.availableCount,
     required this.totalCount,
     required this.machines,
+    required this.isWatching,
     required this.onInspect,
   });
 
@@ -510,6 +545,7 @@ class _MachineCategorySection extends StatelessWidget {
   final int availableCount;
   final int totalCount;
   final List<PublicMachine> machines;
+  final bool Function(PublicMachine) isWatching;
   final ValueChanged<PublicMachine> onInspect;
 
   @override
@@ -556,6 +592,7 @@ class _MachineCategorySection extends StatelessWidget {
                     if (i > 0) const SizedBox(height: 10),
                     PublicMachineCard(
                       machine: machines[i],
+                      isWatching: isWatching(machines[i]),
                       onInspect: () => onInspect(machines[i]),
                     ),
                   ],
@@ -574,6 +611,7 @@ class _MachineCategorySection extends StatelessWidget {
                       width: itemWidth,
                       child: PublicMachineCard(
                         machine: m,
+                        isWatching: isWatching(m),
                         onInspect: () => onInspect(m),
                       ),
                     ),

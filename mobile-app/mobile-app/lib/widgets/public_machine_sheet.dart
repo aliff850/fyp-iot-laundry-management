@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/public_models.dart';
+import '../services/cycle_watch_coordinator.dart';
 import '../theme/spinsense_theme.dart';
 import 'status_badge.dart';
 
@@ -7,6 +8,9 @@ Future<void> showPublicMachineSheet({
   required BuildContext context,
   required PublicMachine machine,
   required VoidCallback onReportProblem,
+  String? branchId,
+  String? branchName,
+  CycleWatchCoordinator? watchCoordinator,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -14,6 +18,9 @@ Future<void> showPublicMachineSheet({
     useSafeArea: true,
     builder: (ctx) => PublicMachineSheetBody(
       machine: machine,
+      branchId: branchId,
+      branchName: branchName,
+      watchCoordinator: watchCoordinator,
       onReportProblem: () {
         Navigator.of(ctx).pop();
         onReportProblem();
@@ -27,10 +34,16 @@ class PublicMachineSheetBody extends StatelessWidget {
     super.key,
     required this.machine,
     required this.onReportProblem,
+    this.branchId,
+    this.branchName,
+    this.watchCoordinator,
   });
 
   final PublicMachine machine;
   final VoidCallback onReportProblem;
+  final String? branchId;
+  final String? branchName;
+  final CycleWatchCoordinator? watchCoordinator;
 
   String get _deviceCategoryLabel {
     switch (machine.deviceType) {
@@ -217,6 +230,13 @@ class PublicMachineSheetBody extends StatelessWidget {
                 ),
           ),
           const SizedBox(height: 18),
+          _NotifyWhenFinishedSection(
+            machine: machine,
+            branchId: branchId,
+            branchName: branchName,
+            watchCoordinator: watchCoordinator,
+          ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: onReportProblem,
             icon: const Icon(Icons.flag_outlined, size: 18),
@@ -224,6 +244,249 @@ class PublicMachineSheetBody extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _NotifyWhenFinishedSection extends StatefulWidget {
+  const _NotifyWhenFinishedSection({
+    required this.machine,
+    required this.branchId,
+    required this.branchName,
+    required this.watchCoordinator,
+  });
+
+  final PublicMachine machine;
+  final String? branchId;
+  final String? branchName;
+  final CycleWatchCoordinator? watchCoordinator;
+
+  @override
+  State<_NotifyWhenFinishedSection> createState() =>
+      _NotifyWhenFinishedSectionState();
+}
+
+class _NotifyWhenFinishedSectionState extends State<_NotifyWhenFinishedSection> {
+  bool _busy = false;
+  bool _permissionDenied = false;
+
+  String? _ineligibleMessage(PublicMachineAvailabilityStatus status) {
+    switch (status) {
+      case PublicMachineAvailabilityStatus.available:
+        return 'Start your cycle at the machine, then tap Notify me when finished.';
+      case PublicMachineAvailabilityStatus.outOfService:
+      case PublicMachineAvailabilityStatus.maintenance:
+        return 'Finish alerts are unavailable while this machine is under service or out of service.';
+      case PublicMachineAvailabilityStatus.unknown:
+        return 'Finish alerts are unavailable while this machine is offline.';
+      case PublicMachineAvailabilityStatus.inUse:
+        return null;
+    }
+  }
+
+  Future<void> _onToggleWatch(
+    CycleWatchCoordinator coordinator, {
+    required bool currentlyWatching,
+    required PublicMachine liveMachine,
+  }) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _permissionDenied = false;
+    });
+
+    if (currentlyWatching) {
+      await coordinator.cancelWatch(liveMachine.machineId);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      return;
+    }
+
+    final targetBranchId = widget.branchId?.trim() ?? '';
+    if (targetBranchId.isEmpty) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+
+    final res = await coordinator.armWatch(
+      branchId: targetBranchId,
+      branchName: widget.branchName?.trim().isNotEmpty == true
+          ? widget.branchName!.trim()
+          : 'Branch',
+      machine: liveMachine,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _permissionDenied = res == ArmWatchResult.permissionDenied;
+    });
+  }
+
+  PublicMachine _resolveLatestMachine(CycleWatchCoordinator? coordinator) {
+    final branchId = widget.branchId;
+    if (coordinator == null || branchId == null) return widget.machine;
+    final latestBranch = coordinator.latestBranchAvailability(branchId);
+    if (latestBranch == null) return widget.machine;
+    for (final m in latestBranch.machines) {
+      if (m.machineId == widget.machine.machineId ||
+          m.sourceId == widget.machine.sourceId) {
+        return m;
+      }
+    }
+    return widget.machine;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final coordinator = widget.watchCoordinator;
+    if (coordinator == null) {
+      final hint = _ineligibleMessage(widget.machine.availability);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElevatedButton.icon(
+            onPressed: null,
+            icon: const Icon(Icons.notifications_none_outlined, size: 18),
+            label: const Text('Notify me when finished'),
+          ),
+          if (hint != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              hint,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: SpinSenseColors.muted,
+                  ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return ListenableBuilder(
+      listenable: coordinator,
+      builder: (context, _) {
+        final liveMachine = _resolveLatestMachine(coordinator);
+        final isWatching = coordinator.isWatching(liveMachine.machineId);
+        final isInUse =
+            liveMachine.availability == PublicMachineAvailabilityStatus.inUse;
+        final canArm = isInUse &&
+            widget.branchId != null &&
+            widget.branchId!.trim().isNotEmpty;
+        final hint = isWatching ? null : _ineligibleMessage(liveMachine.availability);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isWatching) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: SpinSenseColors.navy.withValues(alpha: 0.45),
+                  borderRadius: SpinSenseRadii.cardBorder,
+                  border: Border.all(color: SpinSenseColors.accent),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_active_rounded,
+                      color: SpinSenseColors.positive,
+                      size: 18,
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Finish alert active — we will notify you as soon as this cycle finishes.',
+                        style: TextStyle(
+                          color: SpinSenseColors.ink,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: SpinSenseColors.warning),
+                  foregroundColor: SpinSenseColors.ink,
+                ),
+                onPressed: _busy
+                    ? null
+                    : () => _onToggleWatch(
+                          coordinator,
+                          currentlyWatching: true,
+                          liveMachine: liveMachine,
+                        ),
+                icon: const Icon(
+                  Icons.notifications_off_outlined,
+                  size: 18,
+                  color: SpinSenseColors.warning,
+                ),
+                label: Text(_busy ? 'Updating...' : 'Cancel finish alert'),
+              ),
+            ] else ...[
+              ElevatedButton.icon(
+                onPressed: (!_busy && canArm)
+                    ? () => _onToggleWatch(
+                          coordinator,
+                          currentlyWatching: false,
+                          liveMachine: liveMachine,
+                        )
+                    : null,
+                icon: Icon(
+                  isInUse
+                      ? Icons.notifications_active_outlined
+                      : Icons.notifications_none_outlined,
+                  size: 18,
+                ),
+                label: Text(
+                  _busy ? 'Setting alert...' : 'Notify me when finished',
+                ),
+              ),
+              if (hint != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  hint,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: SpinSenseColors.muted,
+                      ),
+                ),
+              ],
+            ],
+            if (_permissionDenied) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: SpinSenseColors.raised,
+                  borderRadius: SpinSenseRadii.cardBorder,
+                  border: Border.all(color: SpinSenseColors.warning),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Notifications are blocked. Allow SpinSense notifications in Android settings to receive cycle finish alerts.',
+                      style: TextStyle(
+                        color: SpinSenseColors.ink,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => coordinator.openNotificationSettings(),
+                      icon: const Icon(Icons.settings_outlined, size: 16),
+                      label: const Text('Open notification settings'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
