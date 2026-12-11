@@ -1031,7 +1031,7 @@ export function MachineDetailModal({
       className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
     >
       {/* 1. Modal Header */}
-      <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-rule pb-4">
         <div className="flex min-w-0 flex-1 items-center gap-3.5">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
             {isWasher ? (
@@ -1072,7 +1072,7 @@ export function MachineDetailModal({
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex shrink-0 flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
             <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
@@ -1094,215 +1094,249 @@ export function MachineDetailModal({
         </div>
       )}
 
-      {/* 2. Modal Tab Selection Bar */}
-      <div
-        role="tablist"
-        aria-label="Machine detail sections"
-        className="mt-4 flex gap-1 overflow-x-auto border-b border-rule sm:gap-2"
-      >
-        {TAB_DEFS.filter((item) => role !== "machine_maintenance" || item.key !== "statistics").map((item) => {
-          const isSelected = tab === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleTabSelect(item.key)}
-              className={
-                isSelected
-                  ? "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                  : "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+      {/* 2. Modal Body Split: Persistent Left Sidebar + Right Tab Column */}
+      <div className="mt-4 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto lg:flex-row lg:gap-6 lg:overflow-hidden">
+        <aside
+          aria-label="Machine summary and photo"
+          className="flex shrink-0 flex-col gap-4 lg:w-72 lg:overflow-y-auto xl:w-80"
+        >
+          {/* Clickable Machine Image (direct upload/replace without an extra modal) */}
+          {(() => {
+            const displayedImageUrl =
+              imageOverride !== undefined
+                ? imageOverride
+                : (machine.image_url ?? null);
+
+            const handleImageFileSelected = async (
+              event: React.ChangeEvent<HTMLInputElement>,
+            ) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file || imageBusy) return;
+              const allowedTypes = new Set([
+                "image/png",
+                "image/jpeg",
+                "image/webp",
+              ]);
+              if (!allowedTypes.has(file.type)) {
+                notify({
+                  kind: "error",
+                  title: "Unsupported image format",
+                  message: "Please choose a PNG, JPEG, or WebP image.",
+                });
+                return;
               }
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 3. Modal Tab Body */}
-      <div className="mt-4 min-h-0 flex-1 space-y-5 overflow-y-auto">
-        {/* TAB 1: State & Diagnostics */}
-        {tab === "diagnostics" && (
-          <div className="space-y-5">
-            {/* Clickable Machine Image (direct upload/replace without an extra modal) */}
-            {(() => {
-              const displayedImageUrl =
-                imageOverride !== undefined
-                  ? imageOverride
-                  : (machine.image_url ?? null);
-
-              const handleImageFileSelected = async (
-                event: React.ChangeEvent<HTMLInputElement>,
-              ) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file || imageBusy) return;
-                const allowedTypes = new Set([
-                  "image/png",
-                  "image/jpeg",
-                  "image/webp",
-                ]);
-                if (!allowedTypes.has(file.type)) {
-                  notify({
-                    kind: "error",
-                    title: "Unsupported image format",
-                    message: "Please choose a PNG, JPEG, or WebP image.",
-                  });
-                  return;
-                }
-                if (file.size > 2 * 1024 * 1024) {
-                  notify({
-                    kind: "error",
-                    title: "Image too large",
-                    message: "Machine image must be 2 MB or smaller.",
-                  });
-                  return;
-                }
-                setImageBusy(true);
-                try {
-                  const dataBase64 = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      const raw = typeof reader.result === "string" ? reader.result : "";
-                      const commaIdx = raw.indexOf(",");
-                      resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
-                    };
-                    reader.onerror = () => reject(new Error("Could not read file"));
-                    reader.readAsDataURL(file);
-                  });
-                  const res = await saveMachineImage(branchId, machine.source_id, {
-                    content_type: file.type as "image/png" | "image/jpeg" | "image/webp",
-                    data_base64: dataBase64,
-                  });
-                  if (!res.ok) {
-                    notify({
-                      kind: "error",
-                      title: "Image upload failed",
-                      message: res.message,
-                    });
-                    return;
-                  }
-                  setImageOverride(res.value.image_url);
-                  notify({
-                    kind: "success",
-                    title: "Machine image saved",
-                    message: `Updated photo for ${machine.label}.`,
-                  });
-                  onCommandSent?.();
-                } catch {
+              if (file.size > 2 * 1024 * 1024) {
+                notify({
+                  kind: "error",
+                  title: "Image too large",
+                  message: "Machine image must be 2 MB or smaller.",
+                });
+                return;
+              }
+              setImageBusy(true);
+              try {
+                const dataBase64 = await new Promise<string>((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const raw = typeof reader.result === "string" ? reader.result : "";
+                    const commaIdx = raw.indexOf(",");
+                    resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
+                  };
+                  reader.onerror = () => reject(new Error("Could not read file"));
+                  reader.readAsDataURL(file);
+                });
+                const res = await saveMachineImage(branchId, machine.source_id, {
+                  content_type: file.type as "image/png" | "image/jpeg" | "image/webp",
+                  data_base64: dataBase64,
+                });
+                if (!res.ok) {
                   notify({
                     kind: "error",
                     title: "Image upload failed",
-                    message: "Could not upload the selected image.",
+                    message: res.message,
                   });
-                } finally {
-                  setImageBusy(false);
+                  return;
                 }
-              };
+                setImageOverride(res.value.image_url);
+                notify({
+                  kind: "success",
+                  title: "Machine image saved",
+                  message: `Updated photo for ${machine.label}.`,
+                });
+                onCommandSent?.();
+              } catch {
+                notify({
+                  kind: "error",
+                  title: "Image upload failed",
+                  message: "Could not upload the selected image.",
+                });
+              } finally {
+                setImageBusy(false);
+              }
+            };
 
-              const handleRemoveMachineImage = async () => {
-                if (imageBusy) return;
-                setImageBusy(true);
-                try {
-                  const res = await removeMachineImage(branchId, machine.source_id);
-                  if (!res.ok) {
-                    notify({
-                      kind: "error",
-                      title: "Remove failed",
-                      message: res.message,
-                    });
-                    return;
-                  }
-                  setImageOverride(null);
-                  notify({
-                    kind: "success",
-                    title: "Machine image removed",
-                    message: `Cleared photo for ${machine.label}.`,
-                  });
-                  onCommandSent?.();
-                } catch {
+            const handleRemoveMachineImage = async () => {
+              if (imageBusy) return;
+              setImageBusy(true);
+              try {
+                const res = await removeMachineImage(branchId, machine.source_id);
+                if (!res.ok) {
                   notify({
                     kind: "error",
                     title: "Remove failed",
-                    message: "Could not remove the machine image.",
+                    message: res.message,
                   });
-                } finally {
-                  setImageBusy(false);
+                  return;
                 }
-              };
+                setImageOverride(null);
+                notify({
+                  kind: "success",
+                  title: "Machine image removed",
+                  message: `Cleared photo for ${machine.label}.`,
+                });
+                onCommandSent?.();
+              } catch {
+                notify({
+                  kind: "error",
+                  title: "Remove failed",
+                  message: "Could not remove the machine image.",
+                });
+              } finally {
+                setImageBusy(false);
+              }
+            };
 
-              return (
-                <div className="space-y-2">
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleImageFileSelected}
-                    className="sr-only"
-                    aria-label={`Upload image for ${machine.label}`}
-                  />
-                  <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
-                    <button
-                      type="button"
-                      disabled={imageBusy}
-                      onClick={() => imageInputRef.current?.click()}
-                      aria-label={
-                        displayedImageUrl
-                          ? `Replace image for ${machine.label}`
-                          : `Upload image for ${machine.label}`
-                      }
-                      className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-56"
-                    >
-                      {displayedImageUrl ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={displayedImageUrl}
-                            alt={machine.label}
-                            className="h-full w-full object-contain"
-                          />
-                          <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-canvas/80 px-3 py-2 text-xs font-medium text-ink opacity-90 transition-opacity group-hover:opacity-100">
-                            <Upload className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              {imageBusy ? "Uploading..." : "Click image to replace"}
-                            </span>
+            return (
+              <div className="space-y-2">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageFileSelected}
+                  className="sr-only"
+                  aria-label={`Upload image for ${machine.label}`}
+                />
+                <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
+                  <button
+                    type="button"
+                    disabled={imageBusy}
+                    onClick={() => imageInputRef.current?.click()}
+                    aria-label={
+                      displayedImageUrl
+                        ? `Replace image for ${machine.label}`
+                        : `Upload image for ${machine.label}`
+                    }
+                    className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-52"
+                  >
+                    {displayedImageUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={displayedImageUrl}
+                          alt={machine.label}
+                          className="h-full w-full object-contain"
+                        />
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-canvas/80 px-3 py-2 text-xs font-medium text-ink opacity-90 transition-opacity group-hover:opacity-100">
+                          <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {imageBusy ? "Uploading..." : "Click image to replace"}
                           </span>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center gap-2 px-4 text-muted">
-                          <ImageOff className="size-8 text-faint" aria-hidden="true" />
-                          <span className="text-sm font-semibold text-ink">
-                            {imageBusy ? "Uploading..." : "No image"}
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                            <Upload className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>Click to upload image</span>
-                          </span>
-                        </div>
-                      )}
-                    </button>
-
-                    {displayedImageUrl && (
-                      <Button
-                        variant="destructive-subtle"
-                        size="sm"
-                        className="absolute right-2.5 top-2.5 z-10"
-                        disabled={imageBusy}
-                        onClick={handleRemoveMachineImage}
-                        aria-label={`Remove image for ${machine.label}`}
-                      >
-                        <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>Remove</span>
-                      </Button>
+                        </span>
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-2 px-4 text-muted">
+                        <ImageOff className="size-8 text-faint" aria-hidden="true" />
+                        <span className="text-sm font-semibold text-ink">
+                          {imageBusy ? "Uploading..." : "No image"}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                          <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>Click to upload image</span>
+                        </span>
+                      </div>
                     )}
-                  </div>
-                </div>
-              );
-            })()}
+                  </button>
 
-            {effectiveStatus === "MAINTENANCE" && (
+                  {displayedImageUrl && (
+                    <Button
+                      variant="destructive-subtle"
+                      size="sm"
+                      className="absolute right-2.5 top-2.5 z-10"
+                      disabled={imageBusy}
+                      onClick={handleRemoveMachineImage}
+                      aria-label={`Remove image for ${machine.label}`}
+                    >
+                      <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>Remove</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Live State & Countdown Summary beneath Machine Image */}
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+            <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
+              <dt className="text-xs font-medium text-muted">Machine status</dt>
+              <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
+                <span
+                  className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span>{badge.label}</span>
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
+              <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
+              <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
+                <MachineCountdownTimer
+                  key={countdownKey}
+                  initialSeconds={countdownInitialSeconds}
+                  isRunning={effectiveStatus === "RUNNING"}
+                  isPaused={effectiveStatus === "PAUSED"}
+                />
+              </dd>
+            </div>
+          </dl>
+        </aside>
+
+        {/* Right Column: Pinned Tab Navigation + Scrollable Active Tab Content */}
+        <div className="flex min-w-0 flex-1 flex-col lg:min-h-0 lg:overflow-hidden">
+          {/* Modal Tab Selection Bar */}
+          <div
+            role="tablist"
+            aria-label="Machine detail sections"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-rule sm:gap-2"
+          >
+            {TAB_DEFS.filter((item) => role !== "machine_maintenance" || item.key !== "statistics").map((item) => {
+              const isSelected = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleTabSelect(item.key)}
+                  className={
+                    isSelected
+                      ? "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  }
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Scrollable Tab Body */}
+          <div className="mt-4 min-h-0 flex-1 space-y-5 lg:overflow-y-auto lg:pr-1">
+            {/* TAB 1: State & Diagnostics */}
+            {tab === "diagnostics" && (
+              <div className="space-y-5">
+                {effectiveStatus === "MAINTENANCE" && (
               <div
                 role="status"
                 className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -1436,33 +1470,8 @@ export function MachineDetailModal({
               </div>
             </div>
 
-            {/* Live State & Countdown Summary */}
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
-                <dt className="text-xs font-medium text-muted">Machine status</dt>
-                <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
-                  <span
-                    className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
-                    aria-hidden="true"
-                  />
-                  <span>{badge.label}</span>
-                </dd>
-              </div>
-              <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
-                <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
-                <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
-                  <MachineCountdownTimer
-                    key={countdownKey}
-                    initialSeconds={countdownInitialSeconds}
-                    isRunning={effectiveStatus === "RUNNING"}
-                    isPaused={effectiveStatus === "PAUSED"}
-                  />
-                </dd>
-              </div>
-            </dl>
-
             {/* Sensor Grid (Unavailable until provider supplies verified readings) */}
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {isWasher && (
                 <>
                   <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
@@ -2020,7 +2029,7 @@ export function MachineDetailModal({
                   {VENDOR_GROUP_SPECS[activeParamGroup].title}
                 </h3>
               </div>
-              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {VENDOR_GROUP_SPECS[activeParamGroup].items.map(
                   ([dtLabel, ddVal, isDisabled]) => (
                     <div
@@ -2078,6 +2087,8 @@ export function MachineDetailModal({
             </details>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       <ProgramEditorModal
@@ -2538,7 +2549,7 @@ export function LpgDetailModal({
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex shrink-0 flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
             <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />

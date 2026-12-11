@@ -229,15 +229,22 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(lpgViewSrc).toContain("onDeviceRenamed=");
     expect(modalSrc).toContain("saveLpgNodeLabel(branchId, device.source_id, cleaned)");
 
-    const hwIdx = modalSrc.indexOf("Hardware Identity");
+    const asideIdx = modalSrc.indexOf('aria-label="Machine summary and photo"');
+    const tablistIdx = modalSrc.indexOf('aria-label="Machine detail sections"');
     const statusIdx = modalSrc.indexOf("Machine status");
     const estimateIdx = modalSrc.indexOf("Remaining estimate");
+    const rightScrollIdx = modalSrc.indexOf("lg:overflow-y-auto lg:pr-1");
+    const hwIdx = modalSrc.indexOf("Hardware Identity");
     const sensorIdx = modalSrc.indexOf("Water level");
     const testingIdx = modalSrc.indexOf("Machine Testing");
-    expect(hwIdx).toBeGreaterThan(-1);
-    expect(statusIdx).toBeGreaterThan(hwIdx);
+
+    expect(asideIdx).toBeGreaterThan(-1);
+    expect(statusIdx).toBeGreaterThan(asideIdx);
     expect(estimateIdx).toBeGreaterThan(statusIdx);
-    expect(sensorIdx).toBeGreaterThan(estimateIdx);
+    expect(tablistIdx).toBeGreaterThan(estimateIdx);
+    expect(rightScrollIdx).toBeGreaterThan(tablistIdx);
+    expect(hwIdx).toBeGreaterThan(rightScrollIdx);
+    expect(sensorIdx).toBeGreaterThan(hwIdx);
     expect(testingIdx).toBeGreaterThan(sensorIdx);
   });
 
