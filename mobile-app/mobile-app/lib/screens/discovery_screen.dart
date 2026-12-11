@@ -65,6 +65,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
   Map<String, double> _distancesKm = const {};
   bool _nearMeSortActive = false;
   bool _nearMeAllPagesLoaded = false;
+  int _nearMeFocusEpoch = 0;
+  int _fitAllEpoch = 0;
   LocationLookupResult? _locationBanner;
   bool _isRefreshingSilently = false;
   bool _isForeground = true;
@@ -357,12 +359,23 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
         _nearMeAllPagesLoaded = resolvedPage.nextCursor == null;
         _isLocatingNearMe = false;
         _errorMessage = null;
+        _selectedBranchId = null;
+        _nearMeFocusEpoch += 1;
       });
     } on PublicApiException catch (e) {
       if (!mounted) return;
+      final sortedFallback = _branches.isEmpty
+          ? null
+          : _sortByDistance(_branches, coords);
       setState(() {
+        if (sortedFallback != null) {
+          _branches = sortedFallback.$1;
+          _distancesKm = sortedFallback.$2;
+        }
         _isLocatingNearMe = false;
         _errorMessage = e.message;
+        _selectedBranchId = null;
+        _nearMeFocusEpoch += 1;
       });
     }
   }
@@ -374,6 +387,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
       _distancesKm = const {};
       _customerCoords = null;
       _locationBanner = null;
+      _selectedBranchId = null;
+      _nearMeFocusEpoch = 0;
+      _fitAllEpoch += 1;
     });
     _loadBranches(reset: true);
   }
@@ -562,6 +578,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                                 isLoading: _isLoading,
                                 selectedBranchId: _selectedBranchId,
                                 customerCoordinates: _customerCoords,
+                                nearMeFocusEpoch: _nearMeFocusEpoch,
+                                fitAllEpoch: _fitAllEpoch,
                                 mapController: _mapController,
                                 tileProvider: widget.tileProvider,
                                 hasActiveFilters:
@@ -599,6 +617,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
           isLoading: _isLoading,
           selectedBranchId: _selectedBranchId,
           customerCoordinates: _customerCoords,
+          nearMeFocusEpoch: _nearMeFocusEpoch,
+          fitAllEpoch: _fitAllEpoch,
           mapController: _mapController,
           tileProvider: widget.tileProvider,
           hasActiveFilters:

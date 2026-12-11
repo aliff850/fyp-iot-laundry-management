@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
@@ -11,6 +12,68 @@ import 'branch_banner_image.dart';
 import 'organization_logo_badge.dart';
 import 'status_badge.dart';
 
+/// Selects the camera bounding points for the user's location and closest branches.
+///
+/// Frames the customer's coordinates together with up to 3 closest branches
+/// inside a bounded local neighborhood (`min(25 km, max(closest * 2.5, 5 km))`)
+/// so distant outlier branches do not pull the zoom out across regions. When
+/// even the closest branch is over 100 km away (e.g. remote testing), falls
+/// back to the closest local cluster instead of zooming out globally.
+@visibleForTesting
+List<LatLng> buildNearMeCameraPoints(
+  List<PublicBranchSummary> mappable,
+  CustomerCoordinates customer,
+) {
+  final userPoint = LatLng(customer.latitude, customer.longitude);
+  final validBranches = mappable.where((b) => b.hasCoordinates).toList();
+  if (validBranches.isEmpty) return [userPoint];
+
+  final ranked = validBranches
+      .map(
+        (b) => (
+          branch: b,
+          km: haversineDistanceKm(
+            customer.latitude,
+            customer.longitude,
+            b.latitude!,
+            b.longitude!,
+          ),
+        ),
+      )
+      .toList()
+    ..sort((a, b) => a.km.compareTo(b.km));
+
+  final closestKm = ranked.first.km;
+  if (closestKm > 100.0) {
+    final anchor = ranked.first.branch;
+    return ranked
+        .where(
+          (entry) =>
+              haversineDistanceKm(
+                anchor.latitude!,
+                anchor.longitude!,
+                entry.branch.latitude!,
+                entry.branch.longitude!,
+              ) <=
+              25.0,
+        )
+        .take(3)
+        .map((e) => LatLng(e.branch.latitude!, e.branch.longitude!))
+        .toList();
+  }
+
+  final maxClusterKm = math.min(25.0, math.max(closestKm * 2.5, 5.0));
+  final nearby = <LatLng>[];
+  for (final entry in ranked) {
+    if (nearby.isEmpty || (entry.km <= maxClusterKm && nearby.length < 3)) {
+      nearby.add(LatLng(entry.branch.latitude!, entry.branch.longitude!));
+    } else {
+      break;
+    }
+  }
+  return [userPoint, ...nearby];
+}
+
 class BranchMapPane extends StatefulWidget {
   const BranchMapPane({
     super.key,
@@ -19,6 +82,8 @@ class BranchMapPane extends StatefulWidget {
     required this.onOpenBranch,
     this.selectedBranchId,
     this.customerCoordinates,
+    this.nearMeFocusEpoch = 0,
+    this.fitAllEpoch = 0,
     this.mapController,
     this.tileProvider,
     this.onSwitchToList,
@@ -31,6 +96,8 @@ class BranchMapPane extends StatefulWidget {
   final List<PublicBranchSummary> branches;
   final String? selectedBranchId;
   final CustomerCoordinates? customerCoordinates;
+  final int nearMeFocusEpoch;
+  final int fitAllEpoch;
   final MapController? mapController;
   final TileProvider? tileProvider;
   final ValueChanged<PublicBranchSummary> onSelectBranch;
@@ -59,6 +126,8 @@ class _BranchMapPaneState extends State<BranchMapPane> {
   int _primaryErrorCount = 0;
   bool _mapReady = false;
   bool _hasFittedOnce = false;
+  bool _pendingNearMeFit = false;
+  bool _pendingFitAll = false;
 
   @override
   void initState() {
@@ -77,10 +146,42 @@ class _BranchMapPaneState extends State<BranchMapPane> {
   @override
   void didUpdateWidget(covariant BranchMapPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.nearMeFocusEpoch != oldWidget.nearMeFocusEpoch &&
+        widget.nearMeFocusEpoch > 0 &&
+        widget.customerCoordinates != null) {
+      _hasFittedOnce = true;
+      _pendingFitAll = false;
+      if (_mapReady) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fitNearMeCluster();
+        });
+      } else {
+        _pendingNearMeFit = true;
+      }
+      return;
+    }
+
+    if (widget.fitAllEpoch != oldWidget.fitAllEpoch && widget.fitAllEpoch > 0) {
+      _pendingNearMeFit = false;
+      if (_mapReady && _mappableBranches.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fitAllPins();
+        });
+      } else if (_mappableBranches.isNotEmpty) {
+        _pendingFitAll = true;
+      }
+      return;
+    }
+
     if (_mapReady && !_hasFittedOnce && _mappableBranches.isNotEmpty) {
       _hasFittedOnce = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _fitAllPins();
+        if (!mounted) return;
+        if (widget.customerCoordinates != null && widget.nearMeFocusEpoch > 0) {
+          _fitNearMeCluster();
+        } else {
+          _fitAllPins();
+        }
       });
     }
   }
@@ -130,11 +231,21 @@ class _BranchMapPaneState extends State<BranchMapPane> {
     return points;
   }
 
+  bool _hasDistinctBounds(List<LatLng> points) {
+    if (points.length < 2) return false;
+    final first = points.first;
+    return points.any(
+      (p) =>
+          (p.latitude - first.latitude).abs() > 1e-6 ||
+          (p.longitude - first.longitude).abs() > 1e-6,
+    );
+  }
+
   void _fitAllPins() {
     final points = _collectFitPoints(_mappableBranches);
     if (points.isEmpty) return;
 
-    if (points.length == 1) {
+    if (!_hasDistinctBounds(points)) {
       _controller.move(points.first, 14);
       return;
     }
@@ -143,6 +254,29 @@ class _BranchMapPaneState extends State<BranchMapPane> {
       CameraFit.coordinates(
         coordinates: points,
         padding: const EdgeInsets.fromLTRB(48, 64, 48, 120),
+        maxZoom: 15,
+      ),
+    );
+  }
+
+  void _fitNearMeCluster() {
+    final customer = widget.customerCoordinates;
+    if (customer == null) {
+      _fitAllPins();
+      return;
+    }
+    final points = buildNearMeCameraPoints(_mappableBranches, customer);
+    if (points.isEmpty) return;
+
+    if (!_hasDistinctBounds(points)) {
+      _controller.move(points.first, 15);
+      return;
+    }
+
+    _controller.fitCamera(
+      CameraFit.coordinates(
+        coordinates: points,
+        padding: const EdgeInsets.fromLTRB(48, 76, 48, 96),
         maxZoom: 15,
       ),
     );
@@ -199,12 +333,19 @@ class _BranchMapPaneState extends State<BranchMapPane> {
 
     final mappable = _mappableBranches;
     final selected = _selectedBranch;
-    final fitPoints = _collectFitPoints(mappable);
+    final isNearMeInitial =
+        widget.customerCoordinates != null && widget.nearMeFocusEpoch > 0;
+    final fitPoints = isNearMeInitial
+        ? buildNearMeCameraPoints(mappable, widget.customerCoordinates!)
+        : _collectFitPoints(mappable);
+    final useDistinctBounds = _hasDistinctBounds(fitPoints);
     final initialCenter = fitPoints.isNotEmpty ? fitPoints.first : _defaultCenter;
-    final initialCameraFit = fitPoints.length > 1
+    final initialCameraFit = useDistinctBounds
         ? CameraFit.coordinates(
             coordinates: fitPoints,
-            padding: const EdgeInsets.fromLTRB(48, 64, 48, 120),
+            padding: isNearMeInitial
+                ? const EdgeInsets.fromLTRB(48, 76, 48, 96)
+                : const EdgeInsets.fromLTRB(48, 64, 48, 120),
             maxZoom: 15,
           )
         : null;
@@ -274,7 +415,9 @@ class _BranchMapPaneState extends State<BranchMapPane> {
             mapController: _controller,
             options: MapOptions(
               initialCenter: initialCenter,
-              initialZoom: fitPoints.length == 1 ? 14 : 11,
+              initialZoom: isNearMeInitial
+                  ? 15
+                  : (fitPoints.length == 1 ? 14 : 11),
               initialCameraFit: initialCameraFit,
               backgroundColor: SpinSenseColors.canvas,
               interactionOptions: const InteractionOptions(
@@ -287,8 +430,21 @@ class _BranchMapPaneState extends State<BranchMapPane> {
               },
               onMapReady: () {
                 _mapReady = true;
-                if (!_hasFittedOnce && mappable.isNotEmpty) {
+                if (!_hasFittedOnce &&
+                    (mappable.isNotEmpty ||
+                        widget.customerCoordinates != null)) {
                   _hasFittedOnce = true;
+                }
+                if (_pendingNearMeFit) {
+                  _pendingNearMeFit = false;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _fitNearMeCluster();
+                  });
+                } else if (_pendingFitAll) {
+                  _pendingFitAll = false;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _fitAllPins();
+                  });
                 }
               },
             ),
@@ -358,25 +514,51 @@ class _BranchMapPaneState extends State<BranchMapPane> {
               ),
             ),
           ),
-          if (mappable.isNotEmpty)
+          if (mappable.isNotEmpty || widget.customerCoordinates != null)
             Positioned(
               top: 12,
               right: 12,
               child: SafeArea(
                 bottom: false,
-                child: Tooltip(
-                  message: 'Fit all branches on map',
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: SpinSenseColors.navy,
-                      foregroundColor: SpinSenseColors.ink,
-                      side: const BorderSide(color: SpinSenseColors.control),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: _fitAllPins,
-                    icon: const Icon(Icons.fit_screen_outlined, size: 18),
-                    label: const Text('Fit pins'),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (mappable.isNotEmpty)
+                      Tooltip(
+                        message: 'Fit all branches on map',
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: SpinSenseColors.navy,
+                            foregroundColor: SpinSenseColors.ink,
+                            side: const BorderSide(color: SpinSenseColors.control),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          onPressed: _fitAllPins,
+                          icon: const Icon(Icons.fit_screen_outlined, size: 18),
+                          label: const Text('Fit pins'),
+                        ),
+                      ),
+                    if (widget.customerCoordinates != null) ...[
+                      if (mappable.isNotEmpty) const SizedBox(height: 8),
+                      Tooltip(
+                        message: 'Zoom to nearest branches',
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: SpinSenseColors.navy,
+                            foregroundColor: SpinSenseColors.positive,
+                            side: const BorderSide(color: SpinSenseColors.control),
+                            minimumSize: const Size(44, 44),
+                            fixedSize: const Size(44, 44),
+                            padding: EdgeInsets.zero,
+                            shape: const CircleBorder(),
+                          ),
+                          onPressed: _fitNearMeCluster,
+                          child: const Icon(Icons.my_location_rounded, size: 20),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -384,7 +566,9 @@ class _BranchMapPaneState extends State<BranchMapPane> {
             Positioned(
               top: 12,
               left: 12,
-              right: mappable.isNotEmpty ? 124 : 12,
+              right: (mappable.isNotEmpty || widget.customerCoordinates != null)
+                  ? 124
+                  : 12,
               child: SafeArea(
                 bottom: false,
                 child: Card(

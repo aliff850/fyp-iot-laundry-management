@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:mobile_app/models/public_models.dart';
 import 'package:mobile_app/screens/discovery_screen.dart';
 import 'package:mobile_app/services/location_service.dart';
 import 'package:mobile_app/services/public_api_service.dart';
@@ -822,4 +824,191 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  group('buildNearMeCameraPoints', () {
+    PublicBranchSummary branchAt(String id, {double? lat, double? lon}) {
+      return PublicBranchSummary(
+        branchId: id,
+        name: id,
+        organizationId: 'org-1',
+        organizationName: 'SpinCo',
+        timezone: 'Asia/Kuala_Lumpur',
+        latitude: lat,
+        longitude: lon,
+        serviceStatus: 'open',
+        hoursStatus: HoursStatus.openRegularHours,
+        availability: const MachineAvailabilitySummary(
+          washersAvailable: 1,
+          washersTotal: 1,
+          dryersAvailable: 0,
+          dryersTotal: 0,
+          washerDryersAvailable: 0,
+          washerDryersTotal: 0,
+          totalAvailable: 1,
+          totalMachines: 1,
+        ),
+      );
+    }
+
+    test('frames user and up to 3 closest branches while excluding distant outliers', () {
+      const user = CustomerCoordinates(latitude: 3.0565, longitude: 101.5540);
+      final points = buildNearMeCameraPoints(
+        [
+          branchAt('far-penang', lat: 5.4164, lon: 100.3327),
+          branchAt('outlier-35km', lat: 3.2500, lon: 101.8000),
+          branchAt('near-1', lat: 3.0570, lon: 101.5545),
+          branchAt('near-2', lat: 3.0680, lon: 101.5620),
+          branchAt('near-3', lat: 3.0738, lon: 101.5710),
+          branchAt('near-4-extra', lat: 3.0760, lon: 101.5750),
+        ],
+        user,
+      );
+
+      expect(points.length, 4); // user + max 3 nearby branches
+      expect(points.first, const LatLng(3.0565, 101.5540));
+      expect(points.contains(const LatLng(3.2500, 101.8000)), isFalse);
+      expect(points.contains(const LatLng(5.4164, 100.3327)), isFalse);
+      expect(points.contains(const LatLng(3.0760, 101.5750)), isFalse);
+    });
+
+    test('falls back to user point when zero branches have coordinates', () {
+      const user = CustomerCoordinates(latitude: 3.0565, longitude: 101.5540);
+      final points = buildNearMeCameraPoints([branchAt('no-coord')], user);
+      expect(points, [const LatLng(3.0565, 101.5540)]);
+    });
+
+    test('frames closest cluster when user is over 100 km from all branches', () {
+      const remoteUser = CustomerCoordinates(latitude: 1.3521, longitude: 103.8198); // Singapore
+      final points = buildNearMeCameraPoints(
+        [
+          branchAt('penang', lat: 5.4164, lon: 100.3327),
+          branchAt('shah-alam-1', lat: 3.0738, lon: 101.5183),
+          branchAt('kl-2', lat: 3.1390, lon: 101.6869),
+        ],
+        remoteUser,
+      );
+
+      expect(points.contains(const LatLng(1.3521, 103.8198)), isFalse);
+      expect(points.contains(const LatLng(5.4164, 100.3327)), isFalse);
+      expect(points, containsAll([
+        const LatLng(3.0738, 101.5183),
+        const LatLng(3.1390, 101.6869),
+      ]));
+    });
+  });
+
+  testWidgets(
+    'Near me on mobile Map pane zooms into user location and nearest branch, with Fit pins and re-center controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final grantedLocation = _FakeLocationService(
+        const LocationLookupResult(
+          outcome: LocationOutcome.granted,
+          coordinates: CustomerCoordinates(latitude: 3.0565, longitude: 101.5540),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: SpinSenseTheme.darkTheme,
+          home: DiscoveryScreen(
+            apiService: PublicApiService(
+              baseUrl: 'https://x.test',
+              client: twoPageClient(),
+            ),
+            locationService: grantedLocation,
+            tileProvider: _BlankMemoryTileProvider(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Map'));
+      await tester.pumpAndSettle();
+
+      final mapBefore = tester.widget<FlutterMap>(find.byType(FlutterMap));
+      final controller = mapBefore.mapController!;
+      final zoomBefore = controller.camera.zoom;
+
+      await tester.tap(find.text('Near me'));
+      await tester.pumpAndSettle();
+
+      const customerLatLng = LatLng(3.0565, 101.5540);
+      const nearLatLng = LatLng(3.0570, 101.5545);
+      const farLatLng = LatLng(3.2500, 101.8000);
+
+      final boundsAfterNearMe = controller.camera.visibleBounds;
+      expect(boundsAfterNearMe.contains(customerLatLng), isTrue);
+      expect(boundsAfterNearMe.contains(nearLatLng), isTrue);
+      expect(boundsAfterNearMe.contains(farLatLng), isFalse);
+      expect(controller.camera.zoom, greaterThan(zoomBefore));
+
+      // "Fit pins" zooms back out to include both near and far branches.
+      await tester.tap(find.text('Fit pins'));
+      await tester.pumpAndSettle();
+      final boundsAfterFitAll = controller.camera.visibleBounds;
+      expect(boundsAfterFitAll.contains(nearLatLng), isTrue);
+      expect(boundsAfterFitAll.contains(farLatLng), isTrue);
+
+      // Re-center button snaps back to customer + closest branch.
+      await tester.tap(find.byTooltip('Zoom to nearest branches'));
+      await tester.pumpAndSettle();
+      final boundsAfterRecenter = controller.camera.visibleBounds;
+      expect(boundsAfterRecenter.contains(customerLatLng), isTrue);
+      expect(boundsAfterRecenter.contains(nearLatLng), isTrue);
+      expect(boundsAfterRecenter.contains(farLatLng), isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Near me on mobile List pane pre-zooms Map to nearest branch once user opens Map tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final grantedLocation = _FakeLocationService(
+        const LocationLookupResult(
+          outcome: LocationOutcome.granted,
+          coordinates: CustomerCoordinates(latitude: 3.0565, longitude: 101.5540),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: SpinSenseTheme.darkTheme,
+          home: DiscoveryScreen(
+            apiService: PublicApiService(
+              baseUrl: 'https://x.test',
+              client: twoPageClient(),
+            ),
+            locationService: grantedLocation,
+            tileProvider: _BlankMemoryTileProvider(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Map has not mounted yet while user taps Near me on List tab.
+      expect(find.byType(BranchMapPane), findsNothing);
+      await tester.tap(find.text('Near me'));
+      await tester.pumpAndSettle();
+
+      // Switching to Map opens pre-zoomed onto customer + near branch.
+      await tester.tap(find.text('Map'));
+      await tester.pumpAndSettle();
+
+      final controller =
+          tester.widget<FlutterMap>(find.byType(FlutterMap)).mapController!;
+      final bounds = controller.camera.visibleBounds;
+      expect(bounds.contains(const LatLng(3.0565, 101.5540)), isTrue);
+      expect(bounds.contains(const LatLng(3.0570, 101.5545)), isTrue);
+      expect(bounds.contains(const LatLng(3.2500, 101.8000)), isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
