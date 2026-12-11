@@ -12,6 +12,7 @@ Future<void> showPublicMachineSheet({
   String? branchId,
   String? branchName,
   CycleWatchCoordinator? watchCoordinator,
+  ValueListenable<PublicBranchAvailabilityResponse?>? branchAvailabilityListenable,
   @visibleForTesting bool? isWebOverride,
 }) {
   return showModalBottomSheet<void>(
@@ -23,6 +24,7 @@ Future<void> showPublicMachineSheet({
       branchId: branchId,
       branchName: branchName,
       watchCoordinator: watchCoordinator,
+      branchAvailabilityListenable: branchAvailabilityListenable,
       isWebOverride: isWebOverride,
       onReportProblem: () {
         Navigator.of(ctx).pop();
@@ -40,6 +42,7 @@ class PublicMachineSheetBody extends StatelessWidget {
     this.branchId,
     this.branchName,
     this.watchCoordinator,
+    this.branchAvailabilityListenable,
     this.isWebOverride,
   });
 
@@ -48,11 +51,13 @@ class PublicMachineSheetBody extends StatelessWidget {
   final String? branchId;
   final String? branchName;
   final CycleWatchCoordinator? watchCoordinator;
+  final ValueListenable<PublicBranchAvailabilityResponse?>?
+      branchAvailabilityListenable;
   @visibleForTesting
   final bool? isWebOverride;
 
-  String get _deviceCategoryLabel {
-    switch (machine.deviceType) {
+  String _deviceCategoryLabelFor(PublicMachine m) {
+    switch (m.deviceType) {
       case 'dryer':
         return 'Dryer';
       case 'washer_dryer':
@@ -62,10 +67,50 @@ class PublicMachineSheetBody extends StatelessWidget {
     }
   }
 
+  PublicMachine _resolveLiveMachine() {
+    final fromNotifier = branchAvailabilityListenable?.value;
+    if (fromNotifier != null) {
+      for (final m in fromNotifier.machines) {
+        if (m.machineId == machine.machineId || m.sourceId == machine.sourceId) {
+          return m;
+        }
+      }
+    }
+    if (watchCoordinator != null && branchId != null) {
+      final fromWatch = watchCoordinator!.latestBranchAvailability(branchId!);
+      if (fromWatch != null) {
+        for (final m in fromWatch.machines) {
+          if (m.machineId == machine.machineId ||
+              m.sourceId == machine.sourceId) {
+            return m;
+          }
+        }
+      }
+    }
+    return machine;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final countdown = machine.formattedCountdownEstimate;
-    final reasonLabel = machine.availabilityReasonLabel;
+    final List<Listenable> listenables = [
+      ?branchAvailabilityListenable,
+      ?watchCoordinator,
+    ];
+    if (listenables.isEmpty) {
+      return _buildSheetContent(context, machine);
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge(listenables),
+      builder: (context, _) {
+        final liveMachine = _resolveLiveMachine();
+        return _buildSheetContent(context, liveMachine);
+      },
+    );
+  }
+
+  Widget _buildSheetContent(BuildContext context, PublicMachine liveMachine) {
+    final countdown = liveMachine.formattedCountdownEstimate;
+    final reasonLabel = liveMachine.availabilityReasonLabel;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -81,12 +126,12 @@ class PublicMachineSheetBody extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      machine.label,
+                      liveMachine.label,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      _deviceCategoryLabel,
+                      _deviceCategoryLabelFor(liveMachine),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: SpinSenseColors.muted,
                           ),
@@ -106,8 +151,8 @@ class PublicMachineSheetBody extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              StatusBadge.fromMachineStatus(machine.availability),
-              if (machine.deviceType == 'washer_dryer')
+              StatusBadge.fromMachineStatus(liveMachine.availability),
+              if (liveMachine.deviceType == 'washer_dryer')
                 const StatusBadge(
                   label: 'Single combined unit (Wash + Dry)',
                   icon: Icons.sync_alt_rounded,
@@ -156,16 +201,16 @@ class PublicMachineSheetBody extends StatelessWidget {
           const SizedBox(height: 12),
           _DetailRow(
             label: 'Capacity',
-            value: machine.capacityKg != null
-                ? '${machine.capacityKg!.toStringAsFixed(machine.capacityKg! % 1 == 0 ? 0 : 1)} kg'
+            value: liveMachine.capacityKg != null
+                ? '${liveMachine.capacityKg!.toStringAsFixed(liveMachine.capacityKg! % 1 == 0 ? 0 : 1)} kg'
                 : 'Unspecified',
           ),
           const SizedBox(height: 8),
           _DetailRow(
             label: 'Price',
-            value: machine.formattedHeadlinePrice ?? 'Price unavailable',
+            value: liveMachine.formattedHeadlinePrice ?? 'Price unavailable',
           ),
-          if (machine.programs.isNotEmpty) ...[
+          if (liveMachine.programs.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text(
               'Configured programs',
@@ -180,7 +225,7 @@ class PublicMachineSheetBody extends StatelessWidget {
               ),
               child: Column(
                 children: [
-                  for (var i = 0; i < machine.programs.length; i++) ...[
+                  for (var i = 0; i < liveMachine.programs.length; i++) ...[
                     if (i > 0) const Divider(),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -191,16 +236,16 @@ class PublicMachineSheetBody extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              machine.programs[i].name,
+                              liveMachine.programs[i].name,
                               style: const TextStyle(
                                 color: SpinSenseColors.ink,
                                 fontSize: 13,
                               ),
                             ),
                           ),
-                          if (machine.programs[i].durationSeconds != null) ...[
+                          if (liveMachine.programs[i].durationSeconds != null) ...[
                             Text(
-                              '${(machine.programs[i].durationSeconds! / 60).round()} min',
+                              '${(liveMachine.programs[i].durationSeconds! / 60).round()} min',
                               style: const TextStyle(
                                 color: SpinSenseColors.muted,
                                 fontSize: 12,
@@ -210,8 +255,8 @@ class PublicMachineSheetBody extends StatelessWidget {
                             const SizedBox(width: 12),
                           ],
                           Text(
-                            machine.programs[i].priceMyr != null
-                                ? '${machine.priceCurrency ?? 'MYR'} ${machine.programs[i].priceMyr!.toStringAsFixed(2)}'
+                            liveMachine.programs[i].priceMyr != null
+                                ? '${liveMachine.priceCurrency ?? 'MYR'} ${liveMachine.programs[i].priceMyr!.toStringAsFixed(2)}'
                                 : '—',
                             style: const TextStyle(
                               color: SpinSenseColors.ink,
@@ -237,7 +282,7 @@ class PublicMachineSheetBody extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           _NotifyWhenFinishedSection(
-            machine: machine,
+            machine: liveMachine,
             branchId: branchId,
             branchName: branchName,
             watchCoordinator: watchCoordinator,

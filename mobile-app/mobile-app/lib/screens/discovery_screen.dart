@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -23,6 +24,7 @@ class DiscoveryScreen extends StatefulWidget {
     this.tileProvider,
     this.watchCoordinator,
     this.isWebOverride,
+    this.pollInterval = const Duration(seconds: 20),
   });
 
   final PublicApiService? apiService;
@@ -31,12 +33,14 @@ class DiscoveryScreen extends StatefulWidget {
   final CycleWatchCoordinator? watchCoordinator;
   @visibleForTesting
   final bool? isWebOverride;
+  final Duration? pollInterval;
 
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
 }
 
-class _DiscoveryScreenState extends State<DiscoveryScreen> {
+class _DiscoveryScreenState extends State<DiscoveryScreen>
+    with WidgetsBindingObserver {
   late final PublicApiService _apiService;
   late final LocationService _locationService;
   final MapController _mapController = MapController();
@@ -62,19 +66,111 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   bool _nearMeSortActive = false;
   bool _nearMeAllPagesLoaded = false;
   LocationLookupResult? _locationBanner;
+  bool _isRefreshingSilently = false;
+  bool _isForeground = true;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _apiService = widget.apiService ?? PublicApiService();
     _locationService = widget.locationService ?? const GeolocatorLocationService();
     _loadInitial();
+    _startPolling();
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextForeground = state == AppLifecycleState.resumed;
+    if (_isForeground == nextForeground) return;
+    _isForeground = nextForeground;
+    if (_isForeground) {
+      unawaited(_silentRefreshBranches());
+    }
+  }
+
+  void _startPolling() {
+    final interval = widget.pollInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    _pollTimer = Timer.periodic(interval, (_) {
+      unawaited(_silentRefreshBranches());
+    });
+  }
+
+  Future<void> _silentRefreshBranches() async {
+    if (!mounted ||
+        !_isForeground ||
+        _isLoading ||
+        _isLoadingMore ||
+        _isRefreshingSilently) {
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) return;
+
+    _isRefreshingSilently = true;
+    try {
+      final firstPage = await _apiService.fetchBranches(
+        q: _appliedQuery.isEmpty ? null : _appliedQuery,
+        organizationId: _filters.organizationId,
+        machineType: _filters.machineType,
+        minCapacityKg: _filters.minCapacityKg,
+        availableOnly: _filters.availableOnly,
+        openNowOnly: _filters.openNowOnly,
+        limit: 20,
+      );
+      var refreshed = firstPage.branches;
+      var nextCursor = firstPage.nextCursor;
+      var nearComplete = _nearMeSortActive && nextCursor == null;
+
+      if (_nearMeSortActive && _customerCoords != null) {
+        if (nextCursor != null) {
+          final allPage = await _apiService.loadRemainingPagesForSort(
+            currentPage: firstPage,
+            q: _appliedQuery.isEmpty ? null : _appliedQuery,
+            organizationId: _filters.organizationId,
+            machineType: _filters.machineType,
+            minCapacityKg: _filters.minCapacityKg,
+            availableOnly: _filters.availableOnly,
+            openNowOnly: _filters.openNowOnly,
+          );
+          refreshed = allPage.branches;
+          nextCursor = allPage.nextCursor;
+          nearComplete = nextCursor == null;
+        }
+        final sorted = _sortByDistance(refreshed, _customerCoords!);
+        refreshed = sorted.$1;
+        if (!mounted) return;
+        setState(() {
+          _branches = refreshed;
+          _distancesKm = sorted.$2;
+          _nextCursor = nextCursor;
+          _nearMeAllPagesLoaded = nearComplete;
+          _errorMessage = null;
+        });
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _branches = refreshed;
+        _nextCursor = nextCursor;
+        _nearMeAllPagesLoaded = nearComplete;
+        _errorMessage = null;
+      });
+    } on PublicApiException {
+      // Preserve last loaded directory quietly on transient background refresh errors.
+    } finally {
+      _isRefreshingSilently = false;
+    }
   }
 
   Future<void> _loadInitial() async {
@@ -309,8 +405,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     _loadBranches(reset: true);
   }
 
-  void _openBranchDetail(PublicBranchSummary branch) {
-    Navigator.of(context).push(
+  Future<void> _openBranchDetail(PublicBranchSummary branch) async {
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => BranchDetailScreen(
           apiService: _apiService,
@@ -321,6 +417,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         ),
       ),
     );
+    if (mounted) {
+      unawaited(_silentRefreshBranches());
+    }
   }
 
   void _focusBranchOnMap(PublicBranchSummary branch, {required bool isCompact}) {

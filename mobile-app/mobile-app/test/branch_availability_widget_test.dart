@@ -1022,6 +1022,98 @@ void main() {
     expect(narrowWaRect.top, greaterThan(narrowDirRect.bottom));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('BranchDetailScreen auto-refreshes machine availability silently and updates an open PublicMachineSheet live', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    var washerAvailable = false;
+    var fetchCount = 0;
+
+    final client = MockClient((req) async {
+      fetchCount += 1;
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-live',
+            'name': 'Live Branch',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {
+            'washers_available': washerAvailable ? 1 : 0,
+            'washers_total': 1,
+            'dryers_available': 0,
+            'dryers_total': 0,
+            'washer_dryers_available': 0,
+            'washer_dryers_total': 0,
+            'total_available': washerAvailable ? 1 : 0,
+            'total_machines': 1,
+          },
+          'machines': [
+            {
+              'machine_id': 'm-w1',
+              'source_id': 'w1',
+              'label': 'Washer #01',
+              'device_type': 'washer',
+              'capacity_kg': 14,
+              'capabilities': {'supports_wash': true, 'supports_dry': false},
+              'availability': washerAvailable ? 'available' : 'in_use',
+              'remaining_seconds_estimate': washerAvailable ? null : 300,
+              'source_kind': 'simulated',
+              'freshness': 'fresh',
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          branchId: 'b-live',
+          pollInterval: const Duration(seconds: 8),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(fetchCount, 1);
+    expect(find.text('In use'), findsOneWidget);
+    expect(find.text('Est. 5 min remaining'), findsOneWidget);
+
+    // Open the bottom sheet while machine is In use.
+    await tester.scrollUntilVisible(find.text('Washer #01'), 150);
+    await tester.ensureVisible(find.text('Washer #01'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Washer #01'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('In use'), findsNWidgets(2));
+    expect(find.text('Notify me when finished'), findsOneWidget);
+
+    // Flip server state and advance past 8s poll interval without closing the sheet.
+    washerAvailable = true;
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+
+    expect(fetchCount, greaterThanOrEqualTo(2));
+    expect(find.text('Available'), findsNWidgets(2));
+    expect(
+      find.text('Start your cycle at the machine, then tap Notify me when finished.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _TestNotificationDriver implements CustomerNotificationDriver {

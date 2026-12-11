@@ -42,6 +42,7 @@ class BranchDetailScreen extends StatefulWidget {
     this.distanceKm,
     this.launchExternalUrl,
     this.watchCoordinator,
+    this.pollInterval = const Duration(seconds: 8),
   });
 
   final PublicApiService apiService;
@@ -50,38 +51,72 @@ class BranchDetailScreen extends StatefulWidget {
   final double? distanceKm;
   final UrlLaunchHandler? launchExternalUrl;
   final CycleWatchCoordinator? watchCoordinator;
+  final Duration? pollInterval;
 
   @override
   State<BranchDetailScreen> createState() => _BranchDetailScreenState();
 }
 
-class _BranchDetailScreenState extends State<BranchDetailScreen> {
+class _BranchDetailScreenState extends State<BranchDetailScreen>
+    with WidgetsBindingObserver {
+  final ValueNotifier<PublicBranchAvailabilityResponse?> _liveDataNotifier =
+      ValueNotifier<PublicBranchAvailabilityResponse?>(null);
+
   PublicBranchAvailabilityResponse? _data;
   bool _isLoading = true;
+  bool _isRefreshingSilently = false;
+  bool _isForeground = true;
+  bool _watchUpdatedDuringTick = false;
+  Timer? _pollTimer;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.watchCoordinator?.addListener(_handleWatchCoordinatorChanged);
     _load();
+    _startPolling();
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     widget.watchCoordinator?.removeListener(_handleWatchCoordinatorChanged);
+    _liveDataNotifier.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextForeground = state == AppLifecycleState.resumed;
+    if (_isForeground == nextForeground) return;
+    _isForeground = nextForeground;
+    if (_isForeground) {
+      unawaited(_silentRefresh());
+    }
+  }
+
+  void _startPolling() {
+    final interval = widget.pollInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    _pollTimer = Timer.periodic(interval, (_) {
+      unawaited(_silentRefresh());
+    });
   }
 
   void _handleWatchCoordinatorChanged() {
     if (!mounted) return;
     final polled =
         widget.watchCoordinator?.latestBranchAvailability(widget.branchId);
-    setState(() {
-      if (polled != null && !_isLoading) {
+    if (polled != null && !_isLoading) {
+      _watchUpdatedDuringTick = true;
+      _liveDataNotifier.value = polled;
+      setState(() {
         _data = polled;
-      }
-    });
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -92,6 +127,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     try {
       final result = await widget.apiService.fetchBranchAvailability(widget.branchId);
       if (!mounted) return;
+      _watchUpdatedDuringTick = false;
+      _liveDataNotifier.value = result;
       setState(() {
         _data = result;
         _isLoading = false;
@@ -105,6 +142,37 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
         _isLoading = false;
         _errorMessage = e.message;
       });
+    }
+  }
+
+  Future<void> _silentRefresh() async {
+    if (!mounted || !_isForeground || _isLoading || _isRefreshingSilently) {
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) return;
+
+    if (_watchUpdatedDuringTick) {
+      // Skip redundant fetch if CycleWatchCoordinator just refreshed this branch.
+      _watchUpdatedDuringTick = false;
+      return;
+    }
+
+    _isRefreshingSilently = true;
+    try {
+      final result = await widget.apiService.fetchBranchAvailability(widget.branchId);
+      if (!mounted) return;
+      _liveDataNotifier.value = result;
+      setState(() {
+        _data = result;
+        _errorMessage = null;
+      });
+      if (widget.watchCoordinator != null) {
+        unawaited(widget.watchCoordinator!.processBranchAvailability(result));
+      }
+    } on PublicApiException {
+      // Preserve last known state silently during transient background refresh errors.
+    } finally {
+      _isRefreshingSilently = false;
     }
   }
 
@@ -187,6 +255,7 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
       branchId: branch.branchId,
       branchName: branch.name,
       watchCoordinator: widget.watchCoordinator,
+      branchAvailabilityListenable: _liveDataNotifier,
       onReportProblem: () => _openReportScreen(branch, machine),
     );
   }

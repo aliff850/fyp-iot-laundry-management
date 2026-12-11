@@ -754,4 +754,72 @@ void main() {
     expect(find.text('View branch'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('DiscoveryScreen silently refreshes updated free machine counts without resetting directory view', (
+    tester,
+  ) async {
+    var updatedCounts = false;
+    var branchFetches = 0;
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/public/organizations') {
+        return http.Response('{"organizations": []}', 200);
+      }
+      branchFetches += 1;
+      return http.Response(
+        jsonEncode({
+          'branches': [
+            {
+              'branch_id': 'b-1',
+              'name': 'City Hub',
+              'organization_id': 'org-a',
+              'organization_name': 'Alpha Wash',
+              'city': 'Shah Alam',
+              'region': 'Selangor',
+              'timezone': 'Asia/Kuala_Lumpur',
+              'latitude': 3.0738,
+              'longitude': 101.4910,
+              'service_status': 'open',
+              'hours_status': 'open_regular_hours',
+              'availability': {
+                'washers_available': updatedCounts ? 2 : 1,
+                'washers_total': 2,
+                'dryers_available': 0,
+                'dryers_total': 0,
+                'washer_dryers_available': 0,
+                'washer_dryers_total': 0,
+                'total_available': updatedCounts ? 2 : 1,
+                'total_machines': 2,
+              },
+            },
+          ],
+          'next_cursor': null,
+        }),
+        200,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: DiscoveryScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          tileProvider: _BlankMemoryTileProvider(),
+          pollInterval: const Duration(seconds: 20),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(branchFetches, 1);
+    expect(find.text('1/2'), findsOneWidget);
+
+    updatedCounts = true;
+    await tester.pump(const Duration(seconds: 21));
+    await tester.pumpAndSettle();
+
+    expect(branchFetches, greaterThanOrEqualTo(2));
+    expect(find.text('2/2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
