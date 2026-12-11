@@ -697,4 +697,61 @@ void main() {
     expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('map preview card opens on marker tap and closes when tapping elsewhere on map or re-tapping marker', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/public/organizations') {
+        return http.Response('{"organizations": []}', 200);
+      }
+      return http.Response(multiOrgResponse, 200);
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: DiscoveryScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          tileProvider: _BlankMemoryTileProvider(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Map'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('View branch'), findsNothing);
+
+    final markerFinder = find.descendant(
+      of: find.byType(FlutterMap),
+      matching: find.text('AW'),
+    );
+    expect(markerFinder, findsOneWidget);
+    await tester.tap(markerFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('View branch'), findsOneWidget);
+
+    // Tapping empty map canvas closes the preview card (allow flutter_map's 250ms double-tap timeout).
+    final mapRect = tester.getRect(find.byType(FlutterMap));
+    await tester.tapAt(Offset(mapRect.left + 20, mapRect.top + 80));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('View branch'), findsNothing);
+
+    // Re-tapping the marker opens it, and tapping the same marker again toggles it closed.
+    await tester.tap(markerFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('View branch'), findsOneWidget);
+
+    await tester.tap(markerFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('View branch'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -18,6 +18,21 @@ import 'report_problem_screen.dart';
 
 typedef UrlLaunchHandler = Future<bool> Function(Uri uri);
 
+/// Builds a `https://wa.me/<digits>` link from local or international phone text.
+@visibleForTesting
+Uri? buildWhatsAppUri(String rawPhone) {
+  final trimmed = rawPhone.trim();
+  if (trimmed.isEmpty) return null;
+  var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (!trimmed.startsWith('+') && digits.startsWith('00') && digits.length > 2) {
+    digits = digits.substring(2);
+  } else if (!trimmed.startsWith('+') && digits.startsWith('0') && digits.length > 1) {
+    digits = '60${digits.substring(1)}';
+  }
+  if (digits.length < 6) return null;
+  return Uri.parse('https://wa.me/$digits');
+}
+
 class BranchDetailScreen extends StatefulWidget {
   const BranchDetailScreen({
     super.key,
@@ -137,9 +152,17 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     await _launchUri(webMapUri, 'Unable to open external directions.');
   }
 
-  Future<void> _callBranch(String phone) async {
-    final telUri = Uri(scheme: 'tel', path: phone.trim());
-    await _launchUri(telUri, 'Unable to open phone dialer.');
+  Future<void> _openWhatsApp(String phone) async {
+    final waUri = buildWhatsAppUri(phone);
+    if (waUri == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invalid contact number for WhatsApp.')),
+        );
+      }
+      return;
+    }
+    await _launchUri(waUri, 'Unable to open WhatsApp.');
   }
 
   void _openReportScreen(PublicBranchDetail branch, PublicMachine machine) {
@@ -323,8 +346,9 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                     )
                 : null,
             onDirections: branch.hasCoordinates ? () => _openDirections(branch) : null,
-            onCall: branch.contactPhone != null
-                ? () => _callBranch(branch.contactPhone!)
+            onWhatsApp: branch.contactPhone != null &&
+                    buildWhatsAppUri(branch.contactPhone!) != null
+                ? () => _openWhatsApp(branch.contactPhone!)
                 : null,
           ),
           const SizedBox(height: 14),
@@ -405,7 +429,7 @@ class _BranchIdentityCard extends StatelessWidget {
     this.distanceKm,
     this.onBannerTap,
     this.onDirections,
-    this.onCall,
+    this.onWhatsApp,
   });
 
   final PublicBranchDetail branch;
@@ -413,7 +437,7 @@ class _BranchIdentityCard extends StatelessWidget {
   final double? distanceKm;
   final VoidCallback? onBannerTap;
   final VoidCallback? onDirections;
-  final VoidCallback? onCall;
+  final VoidCallback? onWhatsApp;
 
   @override
   Widget build(BuildContext context) {
@@ -501,32 +525,86 @@ class _BranchIdentityCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: onDirections,
-                  icon: const Icon(Icons.directions_outlined, size: 18),
-                  label: Text(
-                    onDirections != null
-                        ? 'Directions'
-                        : 'Coordinates unavailable',
-                  ),
-                ),
-                if (onCall != null)
-                  OutlinedButton.icon(
-                    onPressed: onCall,
-                    icon: const Icon(Icons.call_outlined, size: 18),
-                    label: Text(branch.contactPhone!),
-                  ),
-              ],
+            _HeaderActionButtons(
+              onDirections: onDirections,
+              onWhatsApp: onWhatsApp,
+              phoneLabel: branch.contactPhone,
             ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HeaderActionButtons extends StatelessWidget {
+  const _HeaderActionButtons({
+    required this.onDirections,
+    required this.onWhatsApp,
+    required this.phoneLabel,
+  });
+
+  final VoidCallback? onDirections;
+  final VoidCallback? onWhatsApp;
+  final String? phoneLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final directionsButton = ElevatedButton.icon(
+      style: ElevatedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      onPressed: onDirections,
+      icon: const Icon(Icons.directions_outlined, size: 18),
+      label: Text(
+        onDirections != null ? 'Directions' : 'Coordinates unavailable',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
+    if (onWhatsApp == null || phoneLabel == null || phoneLabel!.trim().isEmpty) {
+      return SizedBox(width: double.infinity, child: directionsButton);
+    }
+
+    final whatsAppButton = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      onPressed: onWhatsApp,
+      icon: const Icon(Icons.chat_outlined, size: 18),
+      label: Text(
+        phoneLabel!,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 300) {
+          return SizedBox(
+            width: double.infinity,
+            child: Row(
+              children: [
+                Expanded(child: directionsButton),
+                const SizedBox(width: 10),
+                Expanded(child: whatsAppButton),
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            directionsButton,
+            const SizedBox(height: 10),
+            whatsAppButton,
+          ],
+        );
+      },
     );
   }
 }

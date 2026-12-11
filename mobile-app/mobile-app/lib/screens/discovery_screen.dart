@@ -470,6 +470,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                                 onClearFilters: _clearAllFilters,
                                 onSelectBranch: (b) =>
                                     setState(() => _selectedBranchId = b.branchId),
+                                onClearSelection: () =>
+                                    setState(() => _selectedBranchId = null),
                                 onOpenBranch: _openBranchDetail,
                               ),
                             ),
@@ -504,6 +506,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
               _appliedQuery.isNotEmpty || _filters.hasActiveFilters,
           onClearFilters: _clearAllFilters,
           onSelectBranch: (b) => setState(() => _selectedBranchId = b.branchId),
+          onClearSelection: () => setState(() => _selectedBranchId = null),
           onOpenBranch: _openBranchDetail,
           onSwitchToList: () => setState(() => _mobilePane = _MobilePane.list),
         ),

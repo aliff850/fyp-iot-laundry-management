@@ -928,6 +928,100 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  test('buildWhatsAppUri normalizes Malaysian local, +60, 00-prefixed, and invalid numbers', () {
+    expect(
+      buildWhatsAppUri('+60 3-5521 2888').toString(),
+      'https://wa.me/60355212888',
+    );
+    expect(
+      buildWhatsAppUri('012-345 6789').toString(),
+      'https://wa.me/60123456789',
+    );
+    expect(
+      buildWhatsAppUri('0065 6123 4567').toString(),
+      'https://wa.me/6561234567',
+    );
+    expect(buildWhatsAppUri('   '), isNull);
+    expect(buildWhatsAppUri('123'), isNull);
+  });
+
+  testWidgets('BranchDetailScreen opens WhatsApp instead of tel: and stretches header buttons full width cleanly', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final launchedUris = <Uri>[];
+    final client = MockClient((req) async {
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-wa',
+            'name': 'Glenmarie Store',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'latitude': 3.0738,
+            'longitude': 101.4910,
+            'contact_phone': '+60 3-5521 2888',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {},
+          'machines': [],
+        }),
+        200,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          branchId: 'b-wa',
+          launchExternalUrl: (uri) async {
+            launchedUris.add(uri);
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final directionsBtn = find.widgetWithText(ElevatedButton, 'Directions');
+    final whatsAppBtn = find.widgetWithText(OutlinedButton, '+60 3-5521 2888');
+    expect(directionsBtn, findsOneWidget);
+    expect(whatsAppBtn, findsOneWidget);
+    expect(find.byIcon(Icons.call_outlined), findsNothing);
+    expect(find.byIcon(Icons.chat_outlined), findsOneWidget);
+
+    final dirRect = tester.getRect(directionsBtn);
+    final waRect = tester.getRect(whatsAppBtn);
+    // Side-by-side equal width filling the card inner width (390 - 32 outer - 32 inner = 326).
+    expect(dirRect.width, closeTo(waRect.width, 1.5));
+    expect(dirRect.width + 10 + waRect.width, closeTo(326.0, 2.0));
+    expect(dirRect.top, closeTo(waRect.top, 1.5));
+
+    await tester.tap(whatsAppBtn);
+    await tester.pumpAndSettle();
+
+    expect(launchedUris, hasLength(1));
+    expect(launchedUris.single.toString(), 'https://wa.me/60355212888');
+
+    // Narrow 320px phones stack full-width cleanly without overflow.
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+
+    final narrowDirRect = tester.getRect(directionsBtn);
+    final narrowWaRect = tester.getRect(whatsAppBtn);
+    expect(narrowDirRect.width, closeTo(256.0, 2.0));
+    expect(narrowWaRect.width, closeTo(256.0, 2.0));
+    expect(narrowWaRect.top, greaterThan(narrowDirRect.bottom));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _TestNotificationDriver implements CustomerNotificationDriver {

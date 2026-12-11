@@ -25,6 +25,7 @@ class BranchMapPane extends StatefulWidget {
     this.hasActiveFilters = false,
     this.onClearFilters,
     this.isLoading = false,
+    this.onClearSelection,
   });
 
   final List<PublicBranchSummary> branches;
@@ -38,6 +39,7 @@ class BranchMapPane extends StatefulWidget {
   final bool hasActiveFilters;
   final VoidCallback? onClearFilters;
   final bool isLoading;
+  final VoidCallback? onClearSelection;
 
   @override
   State<BranchMapPane> createState() => _BranchMapPaneState();
@@ -242,7 +244,13 @@ class _BranchMapPaneState extends State<BranchMapPane> {
             button: true,
             label: '${branch.organizationName} ${branch.name} marker',
             child: InkWell(
-              onTap: () => widget.onSelectBranch(branch),
+              onTap: () {
+                if (isSelected) {
+                  widget.onClearSelection?.call();
+                } else {
+                  widget.onSelectBranch(branch);
+                }
+              },
               borderRadius: SpinSenseRadii.cardBorder,
               child: Center(
                 child: OrganizationLogoBadge(
@@ -272,6 +280,11 @@ class _BranchMapPaneState extends State<BranchMapPane> {
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
+              onTap: (_, _) {
+                if (widget.selectedBranchId != null) {
+                  widget.onClearSelection?.call();
+                }
+              },
               onMapReady: () {
                 _mapReady = true;
                 if (!_hasFittedOnce && mappable.isNotEmpty) {
