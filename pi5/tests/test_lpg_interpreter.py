@@ -508,3 +508,37 @@ def test_scale_fault_entry_and_recovery():
     assert tr["transition_type"] == "cleared"
     assert tr["episode_id"] == ep
     assert st.active_episode_id is None
+
+
+def test_weight_based_low_lpg_thresholds_and_hysteresis():
+    cfg = lpg_interpreter.normalize_node_config({
+        "gas_warn_ppm": 35.0,
+        "gas_crit_ppm": 120.0,
+        "low_lpg_warn_kg": 4.0,
+        "low_lpg_crit_kg": 1.2,
+    })
+    assert cfg["low_lpg_warn_kg"] == 4.0
+    assert cfg["low_lpg_crit_kg"] == 1.2
+    assert lpg_interpreter.resolve_low_lpg_band(28.0, 3.8, cfg) == "low"
+    assert lpg_interpreter.resolve_low_lpg_band(20.0, 1.1, cfg) == "critical"
+    assert lpg_interpreter.resolve_low_lpg_band(10.0, 5.0, cfg) == "normal"
+
+    tracker = lpg_interpreter.HysteresisStateTracker()
+    base = datetime(2026, 12, 11, 10, 0, 0, tzinfo=timezone.utc)
+    st = lpg_interpreter.ConditionTrackerState("gw-1", "lpg-node-01", "lpg_fuel")
+    tr = None
+    for idx in range(3):
+        st, tr = tracker.evaluate_lpg_fuel(
+            st,
+            lpg_percent=25.0,
+            weight_valid=True,
+            maintenance_mode=False,
+            sample_identity=f"w:{idx}",
+            sample_at=base + timedelta(seconds=idx * 5),
+            lpg_weight_kg=3.5,
+            node_config=cfg,
+        )
+    assert tr is not None
+    assert tr["severity"] == "warning"
+    assert tr["fault_code"] == "LPG_LOW"
+    assert "3.50 kg" in tr["summary"]

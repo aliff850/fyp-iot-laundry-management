@@ -686,3 +686,51 @@ def test_remote_test_run_wording_and_customer_report_events(monkeypatch):
     assert report_ev["href"] == f"/branches/{BRANCH_A}/customer-reports"
     assert report_ev["reference_code"] == "RPT-12121212"
     assert "Single washer 1" in report_ev["detail"]
+
+
+def test_notifications_use_configured_weight_and_ppm_thresholds(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=6)
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [],
+        [
+            {
+                "id": DEV_L1,
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-01",
+                "source_kind": "physical",
+                "label": "Main LPG Bank",
+                "capacity_kg": 14.0,
+                "status": "active",
+                "record_id": REC_1,
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"lpg_percent": 25.0, "lpg_weight_kg": 3.5, "estimated_ppm": 60.0},
+                "quality": {
+                    "source_time_quality": "device_reported",
+                    "weight_valid": True,
+                    "ppm_calibrated": True,
+                    "gas_condition": "normal",
+                },
+                "gas_warn_ppm": 50.0,
+                "gas_crit_ppm": 150.0,
+                "low_lpg_warn_kg": 4.0,
+                "low_lpg_crit_kg": 1.2,
+                "active_incident_id": None,
+            }
+        ],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("owner", "active"))
+
+    res = notifications.get_notifications(category="lpg", branch_id=None, limit=100, user={"id": USER})
+    by_kind = {ev["kind"]: ev for ev in res["events"]}
+    assert "lpg_low" in by_kind
+    assert "3.50 kg remaining" in by_kind["lpg_low"]["detail"]
+    assert "lpg_gas_warning" in by_kind
+    assert "60 ppm" in by_kind["lpg_gas_warning"]["detail"]

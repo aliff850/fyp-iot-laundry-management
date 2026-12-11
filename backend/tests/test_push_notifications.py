@@ -1062,3 +1062,70 @@ def test_due_maintenance_schedules_push_dispatches_daily_deduped(monkeypatch):
     assert sent == 1
     assert sent_payloads[0]["kind"] == "machine_maintenance_due"
     assert "Single washer 1" in sent_payloads[0]["body"]
+
+
+def test_lpg_push_uses_configured_weight_and_ppm_thresholds(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        None,
+        {"name": "Subang Jaya"},
+        {"id": ATTEMPT_1},
+        {"id": ATTEMPT_1},
+    ]
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": SUB_1,
+            "user_id": USER,
+            "endpoint": "https://push.example.com/sub/1",
+            "p256dh": "p256dh-val",
+            "auth": "auth-val",
+        }
+    ]
+    device = {
+        "id": DEV_L1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "tank-01",
+        "label": "Tank 01",
+        "status": "active",
+        "lpg_config": {
+            "gas_warn_ppm": 50.0,
+            "gas_crit_ppm": 150.0,
+            "low_lpg_warn_kg": 4.0,
+            "low_lpg_crit_kg": 1.2,
+        },
+    }
+    sent = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={
+            "freshness": "fresh",
+            "sample_at": "2026-11-16T01:05:00Z",
+            "values": {"lpg_percent": 25.0, "lpg_weight_kg": 3.4, "estimated_ppm": 65.0},
+            "quality": {
+                "maintenance_mode": False,
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+            },
+        },
+        gas_info={
+            "ppm_calibrated": True,
+            "gas_condition": "normal",
+            "estimated_ppm": 65.0,
+        },
+    )
+    assert sent == 2
+    kinds = {p["kind"] for p in sent_payloads}
+    assert kinds == {"lpg_low", "lpg_gas_warning"}
+    low_payload = next(p for p in sent_payloads if p["kind"] == "lpg_low")
+    assert "3.40 kg remaining" in low_payload["body"]

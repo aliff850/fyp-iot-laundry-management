@@ -10,7 +10,9 @@ import {
   getLpgMaintenanceStatus,
   setLpgTareWeight,
   startLpgServiceMaintenance,
+  updateLpgAlertSettings,
   updateLpgNodeLabel,
+  type LpgAlertSettingsPayload,
   type LpgCompleteServiceMaintenancePayload,
   type LpgGasBaselinePayload,
   type LpgStartServiceMaintenancePayload,
@@ -142,6 +144,23 @@ export async function saveLpgNodeLabel(
   if (result.ok) {
     revalidatePath(`/branches/${branchId}/lpg`);
     revalidatePath(`/branches/${branchId}/overview`);
+  }
+  return result;
+}
+
+export async function updateBranchLpgAlertSettings(
+  branchId: string,
+  sourceId: string,
+  payload: LpgAlertSettingsPayload,
+) {
+  if (!validBranch(branchId) || !validSource(sourceId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  }
+  const result = await updateLpgAlertSettings(branchId, sourceId, payload);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/lpg`);
+    revalidatePath(`/branches/${branchId}/overview`);
+    revalidatePath(`/branches/${branchId}/alerts`);
   }
   return result;
 }

@@ -315,6 +315,7 @@ class EdgeSyncWorker:
             cursor.execute(
                 """SELECT c.source_id, c.mq6_vcc_v, c.mq6_rl_kohm, c.mq6_divider_ratio,
                           c.mq6_ro_kohm, c.mq6_baseline_v, c.gas_warn_ppm, c.gas_crit_ppm,
+                          c.low_lpg_warn_kg, c.low_lpg_crit_kg,
                           c.cylinder_tare_kg, c.rated_capacity_kg, c.stability_tolerance_kg, c.updated_by
                    FROM lpg_node_config c
                    JOIN device_registry d
@@ -944,6 +945,75 @@ class EdgeSyncWorker:
             logger.warning("LPG command execution error (%s): %s", action, type(err).__name__)
             return "failed", f"Gateway execution error ({type(err).__name__})", {}
 
+    def _apply_cloud_alert_settings(self, alert_settings: Any) -> None:
+        if not self.gateway_id or not isinstance(alert_settings, list) or not alert_settings:
+            return
+        conn = self.get_state_db_connection()
+        changed = False
+        try:
+            with conn.cursor() as cursor:
+                for item in alert_settings:
+                    if not isinstance(item, dict) or not item.get("source_id"):
+                        continue
+                    source_id = str(item["source_id"])
+                    warn_ppm = lpg_interpreter.finite_float(item.get("gas_warn_ppm"))
+                    crit_ppm = lpg_interpreter.finite_float(item.get("gas_crit_ppm"))
+                    warn_kg = lpg_interpreter.finite_float(item.get("low_lpg_warn_kg"))
+                    crit_kg = lpg_interpreter.finite_float(item.get("low_lpg_crit_kg"))
+                    if warn_ppm is None or warn_ppm <= 0 or crit_ppm is None or crit_ppm <= warn_ppm:
+                        continue
+                    if warn_kg is not None and warn_kg <= 0:
+                        warn_kg = None
+                    if crit_kg is not None and (crit_kg < 0 or (warn_kg is not None and crit_kg >= warn_kg)):
+                        crit_kg = None
+                    cursor.execute(
+                        """SELECT gas_warn_ppm, gas_crit_ppm, low_lpg_warn_kg, low_lpg_crit_kg
+                           FROM lpg_node_config
+                           WHERE gateway_id=%s AND source_id=%s""",
+                        (self.gateway_id, source_id),
+                    )
+                    existing = cursor.fetchone()
+                    if isinstance(existing, dict):
+                        def _same(a: Any, b: Any, digits: int) -> bool:
+                            fa = lpg_interpreter.finite_float(a)
+                            fb = lpg_interpreter.finite_float(b)
+                            if fa is None and fb is None:
+                                return True
+                            if fa is None or fb is None:
+                                return False
+                            return round(fa, digits) == round(fb, digits)
+
+                        if (
+                            _same(existing.get("gas_warn_ppm"), warn_ppm, 1)
+                            and _same(existing.get("gas_crit_ppm"), crit_ppm, 1)
+                            and _same(existing.get("low_lpg_warn_kg"), warn_kg, 2)
+                            and _same(existing.get("low_lpg_crit_kg"), crit_kg, 2)
+                        ):
+                            continue
+                        cursor.execute(
+                            """UPDATE lpg_node_config
+                               SET gas_warn_ppm=%s, gas_crit_ppm=%s,
+                                   low_lpg_warn_kg=%s, low_lpg_crit_kg=%s,
+                                   updated_at=UTC_TIMESTAMP()
+                               WHERE gateway_id=%s AND source_id=%s""",
+                            (warn_ppm, crit_ppm, warn_kg, crit_kg, self.gateway_id, source_id),
+                        )
+                    else:
+                        cursor.execute(
+                            """INSERT INTO lpg_node_config
+                               (gateway_id, source_id, gas_warn_ppm, gas_crit_ppm,
+                                low_lpg_warn_kg, low_lpg_crit_kg, updated_at)
+                               VALUES (%s, %s, %s, %s, %s, %s, UTC_TIMESTAMP())""",
+                            (self.gateway_id, source_id, warn_ppm, crit_ppm, warn_kg, crit_kg),
+                        )
+                    changed = True
+            conn.commit()
+            if changed:
+                self.last_lpg_state_digest = None
+        except Exception as err:
+            conn.rollback()
+            logger.warning("Failed to apply cloud LPG alert settings locally: %s", type(err).__name__)
+
     def sync_lpg_operations(self):
         """Upload Pi LPG maintenance/config state and execute cloud tank-swap / calibration commands."""
         if self.status != "active" or not self.credential:
@@ -958,12 +1028,16 @@ class EdgeSyncWorker:
                 timeout=API_TIMEOUT_SECONDS,
             )
             response.raise_for_status()
-            commands = response.json().get("commands", [])
+            payload = response.json()
+            commands = payload.get("commands", []) if isinstance(payload, dict) else []
             if not isinstance(commands, list) or len(commands) > 20:
                 raise ValueError("Invalid cloud LPG command batch")
         except (requests.exceptions.RequestException, ValueError) as error:
             logger.warning("Cloud LPG command polling failed: %s", type(error).__name__)
             return
+
+        if isinstance(payload, dict) and payload.get("alert_settings"):
+            self._apply_cloud_alert_settings(payload.get("alert_settings"))
 
         any_executed = False
         for command in commands:

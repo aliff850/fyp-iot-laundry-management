@@ -357,7 +357,8 @@ class EdgeIngestionWorker:
             with conn.cursor() as cursor:
                 cursor.execute(
                     """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
-                              gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg
+                              gas_warn_ppm, gas_crit_ppm, low_lpg_warn_kg, low_lpg_crit_kg,
+                              cylinder_tare_kg, rated_capacity_kg
                        FROM lpg_node_config WHERE gateway_id=%s AND source_id=%s""",
                     (self.gateway_id, source_id),
                 )
@@ -413,10 +414,18 @@ class EdgeIngestionWorker:
         if gas_info["estimated_ppm"] is not None:
             sensor_data["estimated_ppm"] = gas_info["estimated_ppm"]
 
-        pct_val = lpg_interpreter.finite_float(sensor_data.get("lpg_percent"))
+        low_band = (
+            lpg_interpreter.resolve_low_lpg_band(
+                sensor_data.get("lpg_percent"),
+                sensor_data.get("lpg_weight_kg"),
+                norm_cfg,
+            )
+            if quality.get("weight_valid") is not False and not quality.get("maintenance_mode")
+            else None
+        )
         if quality.get("maintenance_mode"):
             node_mode = "maintenance"
-        elif quality.get("weight_valid") is not False and pct_val is not None and pct_val < lpg_interpreter.LPG_LOW_ENTRY_PCT:
+        elif low_band in ("low", "critical"):
             node_mode = "low"
         else:
             node_mode = "online"

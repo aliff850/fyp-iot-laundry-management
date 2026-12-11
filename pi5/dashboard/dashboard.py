@@ -1370,7 +1370,8 @@ def _load_lpg_node_extras(conn, gateway_id: str) -> tuple[Dict[str, Dict[str, An
         with conn.cursor() as cursor:
             cursor.execute(
                 """SELECT source_id, mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm,
-                          mq6_baseline_v, gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg,
+                          mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
+                          low_lpg_warn_kg, low_lpg_crit_kg, cylinder_tare_kg,
                           rated_capacity_kg, stability_tolerance_kg
                    FROM lpg_node_config WHERE gateway_id=%s""",
                 (gateway_id,),
@@ -1569,6 +1570,8 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                         "mq6_vcc_v": node_cfg.get("mq6_vcc_v"),
                         "gas_warn_ppm": node_cfg.get("gas_warn_ppm"),
                         "gas_crit_ppm": node_cfg.get("gas_crit_ppm"),
+                        "low_lpg_warn_kg": node_cfg.get("low_lpg_warn_kg"),
+                        "low_lpg_crit_kg": node_cfg.get("low_lpg_crit_kg"),
                         "cylinder_tare_kg": node_cfg.get("cylinder_tare_kg"),
                         "rated_capacity_kg": node_cfg.get("rated_capacity_kg") or _finite_number(device.get("capacity_kg")),
                         "stability_tolerance_kg": node_cfg.get("stability_tolerance_kg"),
@@ -2081,6 +2084,8 @@ def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
         "fault_code": obs.get("fault_code") if fresh else None,
         "program_id": settings.get("program_id") if fresh and isinstance(settings, dict) else None,
         "lpg_percent": values.get("lpg_percent") if fresh else None,
+        "lpg_weight_kg": values.get("lpg_weight_kg") if fresh else None,
+        "lpg_config": device.get("lpg_config"),
         "ppm_calibrated": ppm_calibrated,
         "gas_condition": gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None,
         "estimated_ppm": gas_info.get("estimated_ppm") if (fresh and ppm_calibrated) else None,
@@ -2149,29 +2154,43 @@ def _build_notification_events(snapshot: Dict[str, Any], cycles: list[Dict[str, 
                     "active": True,
                 })
             if fresh and not device.get("maintenance_mode"):
-                pct = (obs.get("values") or {}).get("lpg_percent")
-                if isinstance(pct, (int, float)) and math.isfinite(pct):
-                    if pct < 5:
+                values = obs.get("values") or {}
+                pct = values.get("lpg_percent")
+                weight_kg = values.get("lpg_weight_kg")
+                lpg_cfg = device.get("lpg_config")
+                low_band = lpg_interpreter.resolve_low_lpg_band(pct, weight_kg, lpg_cfg)
+                if low_band in ("critical", "low"):
+                    using_weight_cfg = isinstance(lpg_cfg, dict) and (
+                        lpg_cfg.get("low_lpg_warn_kg") is not None or lpg_cfg.get("low_lpg_crit_kg") is not None
+                    )
+                    has_weight = isinstance(weight_kg, (int, float)) and math.isfinite(weight_kg)
+                    has_pct = isinstance(pct, (int, float)) and math.isfinite(pct)
+                    detail_val = (
+                        f"{label} at {weight_kg:.2f} kg remaining"
+                        if (using_weight_cfg and has_weight)
+                        else (f"{label} at {pct:.1f}% remaining" if has_pct else f"{label} below configured LPG threshold")
+                    )
+                    if low_band == "critical":
                         events.append({
                             "id": f"live:lpg:{source_id}:critical",
                             "category": "lpg",
                             "kind": "lpg_critical",
                             "severity": "negative",
                             "title": "LPG gas critically low",
-                            "detail": f"{label} at {pct:.1f}% remaining",
+                            "detail": detail_val,
                             "source_id": source_id,
                             "device_label": label,
                             "occurred_at": sample_at,
                             "active": True,
                         })
-                    elif pct < 15:
+                    else:
                         events.append({
                             "id": f"live:lpg:{source_id}:low",
                             "category": "lpg",
                             "kind": "lpg_low",
                             "severity": "warning",
                             "title": "LPG gas level low",
-                            "detail": f"{label} at {pct:.1f}% remaining",
+                            "detail": detail_val,
                             "source_id": source_id,
                             "device_label": label,
                             "occurred_at": sample_at,

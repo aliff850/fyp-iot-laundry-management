@@ -30,15 +30,41 @@ function formatLastSample(observation: SafetyNodeObservation | null): string {
   return formatMytDateTime(observation.sample_at, "Time unknown");
 }
 
-function ProgressBarSvg({ percent }: { percent: number }) {
+function ProgressBarSvg({
+  percent,
+  weightKg,
+  warnKg,
+  critKg,
+}: {
+  percent: number;
+  weightKg?: number | null;
+  warnKg?: number | null;
+  critKg?: number | null;
+}) {
   const safePercent = Number.isFinite(percent) ? percent : 0;
   const clamped = Math.round(Math.max(0, Math.min(100, safePercent)));
-  const fillClass =
-    safePercent < 5
-      ? "fill-negative"
-      : safePercent < 15
-        ? "fill-warning"
-        : "fill-positive";
+  const hasWeightThresholds =
+    (typeof warnKg === "number" && Number.isFinite(warnKg)) ||
+    (typeof critKg === "number" && Number.isFinite(critKg));
+  const hasWeight = typeof weightKg === "number" && Number.isFinite(weightKg);
+
+  let fillClass: string;
+  if (hasWeightThresholds && hasWeight) {
+    if (typeof critKg === "number" && Number.isFinite(critKg) && weightKg <= critKg) {
+      fillClass = "fill-negative";
+    } else if (typeof warnKg === "number" && Number.isFinite(warnKg) && weightKg <= warnKg) {
+      fillClass = "fill-warning";
+    } else {
+      fillClass = "fill-positive";
+    }
+  } else {
+    fillClass =
+      safePercent < 5
+        ? "fill-negative"
+        : safePercent < 15
+          ? "fill-warning"
+          : "fill-positive";
+  }
 
   return (
     <svg
@@ -349,7 +375,14 @@ export function LpgCylinderCard({
                 </dd>
               </dl>
 
-              {validPercent && <ProgressBarSvg percent={percent} />}
+              {validPercent && (
+                <ProgressBarSvg
+                  percent={percent}
+                  weightKg={observation?.values.lpg_weight_kg ?? null}
+                  warnKg={device.lpg_config?.low_lpg_warn_kg ?? null}
+                  critKg={device.lpg_config?.low_lpg_crit_kg ?? null}
+                />
+              )}
 
               <dl className="grid grid-cols-2 gap-3 border-t border-rule/60 pt-2.5">
                 {renderMetricPair("Gross mass", "gross_weight_kg", " kg", 2)}

@@ -2863,7 +2863,25 @@ const notificationStorageKeys = scope => ({
   prevState: `spinsense.pi.notifications.prevState.${scope}`,
 });
 
-const lpgFillBand = pct => {
+const lpgFillBand = devOrPct => {
+  if (devOrPct && typeof devOrPct === "object") {
+    const cfg = devOrPct.lpg_config && typeof devOrPct.lpg_config === "object" ? devOrPct.lpg_config : {};
+    const warnKg = cfg.low_lpg_warn_kg;
+    const critKg = cfg.low_lpg_crit_kg;
+    if ((typeof warnKg === "number" && Number.isFinite(warnKg)) || (typeof critKg === "number" && Number.isFinite(critKg))) {
+      const w = devOrPct.lpg_weight_kg;
+      if (typeof w !== "number" || !Number.isFinite(w)) return null;
+      if (typeof critKg === "number" && Number.isFinite(critKg) && w <= critKg) return "critical";
+      if (typeof warnKg === "number" && Number.isFinite(warnKg) && w <= warnKg) return "low";
+      return "normal";
+    }
+    const pct = devOrPct.lpg_percent;
+    if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
+    if (pct < 5) return "critical";
+    if (pct < 15) return "low";
+    return "normal";
+  }
+  const pct = devOrPct;
   if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
   if (pct < 5) return "critical";
   if (pct < 15) return "low";
@@ -2929,7 +2947,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
     const prev = seeded ? prevMap[dev.source_id] : null;
     const isMachine = dev.type === "washer" || dev.type === "dryer" || dev.type === "washer_dryer";
     const isLpg = dev.type === "lpg_edge_node";
-    const currBand = isLpg && !dev.maintenance_mode ? lpgFillBand(dev.lpg_percent) : null;
+    const currBand = isLpg && !dev.maintenance_mode ? lpgFillBand(dev) : null;
     const currGasCond = (isLpg && dev.ppm_calibrated && dev.freshness === "fresh")
       ? (dev.gas_condition || null)
       : null;
@@ -2993,6 +3011,16 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
         });
       }
       if (!dev.maintenance_mode) {
+        const cfg = dev.lpg_config && typeof dev.lpg_config === "object" ? dev.lpg_config : {};
+        const usingWeightCfg = (typeof cfg.low_lpg_warn_kg === "number" && Number.isFinite(cfg.low_lpg_warn_kg))
+          || (typeof cfg.low_lpg_crit_kg === "number" && Number.isFinite(cfg.low_lpg_crit_kg));
+        const hasWeight = dev.lpg_weight_kg !== null && dev.lpg_weight_kg !== undefined && Number.isFinite(Number(dev.lpg_weight_kg));
+        const hasPct = dev.lpg_percent !== null && dev.lpg_percent !== undefined && Number.isFinite(Number(dev.lpg_percent));
+        const levelDetail = (usingWeightCfg && hasWeight)
+          ? `${dev.label || dev.source_id} at ${Number(dev.lpg_weight_kg).toFixed(2)} kg remaining`
+          : (hasPct
+            ? `${dev.label || dev.source_id} at ${Number(dev.lpg_percent).toFixed(1)}% remaining`
+            : `${dev.label || dev.source_id} below configured LPG threshold`);
         if (currBand === "critical" && prev?.lpg_band !== "critical") {
           triggeredEvents.push({
             id: `tx:lpg:${dev.source_id}:critical:${occurredAt}`,
@@ -3000,7 +3028,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
             kind: "lpg_critical",
             severity: "negative",
             title: "LPG gas critically low",
-            detail: `${dev.label || dev.source_id} at ${Number(dev.lpg_percent).toFixed(1)}% remaining`,
+            detail: levelDetail,
             source_id: dev.source_id,
             device_label: dev.label || dev.source_id,
             occurred_at: occurredAt,
@@ -3013,7 +3041,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
             kind: "lpg_low",
             severity: "warning",
             title: "LPG gas level low",
-            detail: `${dev.label || dev.source_id} at ${Number(dev.lpg_percent).toFixed(1)}% remaining`,
+            detail: levelDetail,
             source_id: dev.source_id,
             device_label: dev.label || dev.source_id,
             occurred_at: occurredAt,

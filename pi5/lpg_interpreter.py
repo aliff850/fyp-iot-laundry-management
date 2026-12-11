@@ -55,12 +55,22 @@ def normalize_node_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     baseline_v = finite_float(cfg.get("mq6_baseline_v"))
     warn_ppm = finite_float(cfg.get("gas_warn_ppm"))
     crit_ppm = finite_float(cfg.get("gas_crit_ppm"))
+    low_warn_kg = finite_float(cfg.get("low_lpg_warn_kg"))
+    low_crit_kg = finite_float(cfg.get("low_lpg_crit_kg"))
     tare_kg = finite_float(cfg.get("cylinder_tare_kg"))
     rated_cap_kg = finite_float(cfg.get("rated_capacity_kg"))
     tol_kg = finite_float(cfg.get("stability_tolerance_kg"))
 
     resolved_warn = warn_ppm if warn_ppm and warn_ppm > 0 else DEFAULT_GAS_WARN_PPM
     resolved_crit = crit_ppm if crit_ppm and crit_ppm > resolved_warn else max(DEFAULT_GAS_CRIT_PPM, resolved_warn * 2.0)
+    resolved_low_warn_kg = low_warn_kg if low_warn_kg is not None and low_warn_kg > 0 else None
+    resolved_low_crit_kg = low_crit_kg if low_crit_kg is not None and low_crit_kg >= 0 else None
+    if (
+        resolved_low_warn_kg is not None
+        and resolved_low_crit_kg is not None
+        and resolved_low_crit_kg >= resolved_low_warn_kg
+    ):
+        resolved_low_crit_kg = None
 
     return {
         "mq6_vcc_v": vcc_v if vcc_v and vcc_v > 0 else DEFAULT_MQ6_VCC_V,
@@ -70,10 +80,40 @@ def normalize_node_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "mq6_baseline_v": baseline_v if baseline_v and baseline_v > 0 else None,
         "gas_warn_ppm": resolved_warn,
         "gas_crit_ppm": resolved_crit,
+        "low_lpg_warn_kg": resolved_low_warn_kg,
+        "low_lpg_crit_kg": resolved_low_crit_kg,
         "cylinder_tare_kg": tare_kg if tare_kg is not None and tare_kg >= 0 else None,
         "rated_capacity_kg": rated_cap_kg if rated_cap_kg is not None and rated_cap_kg > 0 else None,
         "stability_tolerance_kg": tol_kg if tol_kg is not None and tol_kg > 0 else DEFAULT_STABILITY_TOLERANCE_KG,
     }
+
+
+def resolve_low_lpg_band(
+    lpg_percent: Any,
+    lpg_weight_kg: Any = None,
+    node_config: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    cfg = node_config or {}
+    warn_kg = finite_float(cfg.get("low_lpg_warn_kg"))
+    crit_kg = finite_float(cfg.get("low_lpg_crit_kg"))
+    if (warn_kg is not None and warn_kg > 0) or (crit_kg is not None and crit_kg >= 0):
+        weight_val = finite_float(lpg_weight_kg)
+        if weight_val is None or weight_val < 0.0:
+            return None
+        if crit_kg is not None and crit_kg >= 0 and weight_val <= crit_kg:
+            return "critical"
+        if warn_kg is not None and warn_kg > 0 and weight_val <= warn_kg:
+            return "low"
+        return "normal"
+
+    pct = finite_float(lpg_percent)
+    if pct is None or pct < 0.0 or pct > 100.0:
+        return None
+    if pct < LPG_CRITICAL_ENTRY_PCT:
+        return "critical"
+    if pct < LPG_LOW_ENTRY_PCT:
+        return "low"
+    return "normal"
 
 
 def voltage_to_rs_kohm(
@@ -650,13 +690,25 @@ class HysteresisStateTracker:
         maintenance_mode: bool,
         sample_identity: str,
         sample_at: datetime,
+        lpg_weight_kg: Any = None,
+        node_config: Optional[Dict[str, Any]] = None,
     ) -> Tuple[ConditionTrackerState, Optional[Dict[str, Any]]]:
         ts = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
         if maintenance_mode or self._is_stale_or_duplicate(state, sample_identity, ts):
             return state, None
 
         pct = finite_float(lpg_percent)
-        if not weight_valid or pct is None or pct < 0.0 or pct > 100.0:
+        weight_val = finite_float(lpg_weight_kg)
+        cfg = node_config or {}
+        warn_kg = finite_float(cfg.get("low_lpg_warn_kg"))
+        crit_kg = finite_float(cfg.get("low_lpg_crit_kg"))
+        use_weight_thresholds = (warn_kg is not None and warn_kg > 0) or (crit_kg is not None and crit_kg >= 0)
+
+        invalid_weight_reading = (
+            (not weight_valid)
+            or (weight_val is None or weight_val < 0.0 if use_weight_thresholds else (pct is None or pct < 0.0 or pct > 100.0))
+        )
+        if invalid_weight_reading:
             next_state = ConditionTrackerState(**state.__dict__)
             next_state.pending_state = None
             next_state.pending_count = 0
@@ -667,29 +719,60 @@ class HysteresisStateTracker:
         active = state.active_severity
         target: Optional[str] = None
         fault_code: Optional[str] = None
-        summary = f"LPG reserve stabilized at {pct:.1f}%"
 
-        if active is None:
-            if pct < LPG_CRITICAL_ENTRY_PCT:
-                target, fault_code = "critical", "LPG_CRITICAL"
-                summary = f"LPG reserve dropped to {pct:.1f}% (< 5% critical threshold)"
-            elif pct < LPG_LOW_ENTRY_PCT:
-                target, fault_code = "warning", "LPG_LOW"
-                summary = f"LPG reserve fell to {pct:.1f}% (< 15% warning threshold)"
-        elif active == "warning":
-            if pct < LPG_CRITICAL_ENTRY_PCT:
-                target, fault_code = "critical", "LPG_CRITICAL"
-                summary = f"LPG reserve escalated to critical at {pct:.1f}%"
-            elif pct >= LPG_LOW_RECOVERY_PCT:
-                target = "normal"
-                summary = f"LPG reserve recovered to {pct:.1f}% (>= 17%)"
-        elif active == "critical":
-            if pct >= LPG_LOW_RECOVERY_PCT:
-                target = "normal"
-                summary = f"LPG reserve recovered to {pct:.1f}% (>= 17%)"
-            elif pct >= LPG_CRITICAL_RECOVERY_PCT:
-                target, fault_code = "warning", "LPG_LOW"
-                summary = f"LPG critical reserve cleared to warning at {pct:.1f}%"
+        if use_weight_thresholds:
+            assert weight_val is not None
+            summary = f"LPG reserve stabilized at {weight_val:.2f} kg"
+            hyst_kg = 0.2
+            if active is None:
+                if crit_kg is not None and weight_val <= crit_kg:
+                    target, fault_code = "critical", "LPG_CRITICAL"
+                    summary = f"LPG reserve dropped to {weight_val:.2f} kg (<= {crit_kg:.2f} kg critical threshold)"
+                elif warn_kg is not None and weight_val <= warn_kg:
+                    target, fault_code = "warning", "LPG_LOW"
+                    summary = f"LPG reserve fell to {weight_val:.2f} kg (<= {warn_kg:.2f} kg warning threshold)"
+            elif active == "warning":
+                if crit_kg is not None and weight_val <= crit_kg:
+                    target, fault_code = "critical", "LPG_CRITICAL"
+                    summary = f"LPG reserve escalated to critical at {weight_val:.2f} kg"
+                elif warn_kg is not None and weight_val >= warn_kg + hyst_kg:
+                    target = "normal"
+                    summary = f"LPG reserve recovered to {weight_val:.2f} kg"
+            elif active == "critical":
+                if warn_kg is not None and weight_val >= warn_kg + hyst_kg:
+                    target = "normal"
+                    summary = f"LPG reserve recovered to {weight_val:.2f} kg"
+                elif crit_kg is not None and weight_val >= crit_kg + hyst_kg:
+                    if warn_kg is not None and weight_val <= warn_kg:
+                        target, fault_code = "warning", "LPG_LOW"
+                        summary = f"LPG critical reserve cleared to warning at {weight_val:.2f} kg"
+                    elif warn_kg is None:
+                        target = "normal"
+                        summary = f"LPG reserve recovered to {weight_val:.2f} kg"
+        else:
+            assert pct is not None
+            summary = f"LPG reserve stabilized at {pct:.1f}%"
+            if active is None:
+                if pct < LPG_CRITICAL_ENTRY_PCT:
+                    target, fault_code = "critical", "LPG_CRITICAL"
+                    summary = f"LPG reserve dropped to {pct:.1f}% (< 5% critical threshold)"
+                elif pct < LPG_LOW_ENTRY_PCT:
+                    target, fault_code = "warning", "LPG_LOW"
+                    summary = f"LPG reserve fell to {pct:.1f}% (< 15% warning threshold)"
+            elif active == "warning":
+                if pct < LPG_CRITICAL_ENTRY_PCT:
+                    target, fault_code = "critical", "LPG_CRITICAL"
+                    summary = f"LPG reserve escalated to critical at {pct:.1f}%"
+                elif pct >= LPG_LOW_RECOVERY_PCT:
+                    target = "normal"
+                    summary = f"LPG reserve recovered to {pct:.1f}% (>= 17%)"
+            elif active == "critical":
+                if pct >= LPG_LOW_RECOVERY_PCT:
+                    target = "normal"
+                    summary = f"LPG reserve recovered to {pct:.1f}% (>= 17%)"
+                elif pct >= LPG_CRITICAL_RECOVERY_PCT:
+                    target, fault_code = "warning", "LPG_LOW"
+                    summary = f"LPG critical reserve cleared to warning at {pct:.1f}%"
 
         return self._apply_hysteresis_target(
             state,
@@ -698,7 +781,7 @@ class HysteresisStateTracker:
             fault_code=fault_code,
             fault_name=None,
             summary=summary,
-            evidence={"lpg_percent": pct, "weight_valid": weight_valid},
+            evidence={"lpg_percent": pct, "lpg_weight_kg": weight_val, "weight_valid": weight_valid},
             sample_identity=sample_identity,
             sample_at=ts,
         )

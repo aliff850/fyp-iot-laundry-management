@@ -12,6 +12,7 @@ import {
 } from "@/components/workspace/common/ServiceAndIncidentModal";
 import { LpgDetailModal } from "@/components/workspace/machines/MachineDetailModal";
 import { LpgSafetyPanel } from "./LpgSafetyPanel";
+import { LpgAlertSettingsSection } from "./LpgAlertSettingsSection";
 
 export interface LpgWorkspaceViewProps {
   initialSnapshot: LpgSafetySnapshot;
@@ -119,6 +120,13 @@ export function LpgWorkspaceView({
         branchId={branchId}
         onOpenDetails={(device) => setSelectedSourceId(device.source_id)}
         errorMessage={serviceError}
+      />
+
+      <LpgAlertSettingsSection
+        devices={snapshot.devices}
+        branchId={branchId}
+        actorName={defaultActorName ?? undefined}
+        onSaved={refreshNow}
       />
 
       <LpgDetailModal

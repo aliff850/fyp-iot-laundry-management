@@ -53,17 +53,13 @@ export function LpgGasCalibrationModule({
   const cfg = lpgConfig ?? device?.lpg_config ?? null;
   const { notify } = useActionToast();
 
-  const [warnPpmInput, setWarnPpmInput] = useState<string | null>(null);
-  const [critPpmInput, setCritPpmInput] = useState<string | null>(null);
   const [rlKohmInput, setRlKohmInput] = useState<string | null>(null);
   const [dividerInput, setDividerInput] = useState<string | null>(null);
   const [vccInput, setVccInput] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<"calibrate" | "save" | "reset" | null>(null);
+  const [submitting, setSubmitting] = useState<"calibrate" | "reset" | null>(null);
 
   const requestIdRef = useRef<string>(randomRequestId());
 
-  const warnText = warnPpmInput ?? String(cfg?.gas_warn_ppm ?? 20);
-  const critText = critPpmInput ?? String(cfg?.gas_crit_ppm ?? 80);
   const rlText = rlKohmInput ?? String(cfg?.mq6_rl_kohm ?? 20);
   const dividerText = dividerInput ?? String(cfg?.mq6_divider_ratio ?? 1);
   const vccText = vccInput ?? String(cfg?.mq6_vcc_v ?? 5);
@@ -125,34 +121,14 @@ export function LpgGasCalibrationModule({
     return false;
   };
 
-  const submitAction = async (mode: "calibrate" | "save" | "reset") => {
+  const submitAction = async (mode: "calibrate" | "reset") => {
     if (controlsLocked) return;
 
-    const warnPpm = Number(warnText);
-    const critPpm = Number(critText);
     const rlKohm = Number(rlText);
     const divider = Number(dividerText);
     const vccV = Number(vccText);
 
     if (mode !== "reset") {
-      if (!Number.isFinite(warnPpm) || warnPpm < 10 || warnPpm > 10000) {
-        notify({
-          id: toastId,
-          kind: "error",
-          title: "Invalid warning limit",
-          message: "Warning alert threshold must be between 10 and 10,000 ppm.",
-        });
-        return;
-      }
-      if (!Number.isFinite(critPpm) || critPpm < 20 || critPpm > 20000 || critPpm <= warnPpm) {
-        notify({
-          id: toastId,
-          kind: "error",
-          title: "Invalid critical limit",
-          message: "Critical alert threshold must exceed warning threshold (20–20,000 ppm).",
-        });
-        return;
-      }
       if (!Number.isFinite(rlKohm) || rlKohm < 0.1 || rlKohm > 200) {
         notify({
           id: toastId,
@@ -185,21 +161,15 @@ export function LpgGasCalibrationModule({
     const pendingMsg =
       mode === "reset"
         ? "Clearing gas calibration on branch gateway…"
-        : mode === "save"
-          ? "Saving alert thresholds on branch gateway…"
-          : "Capturing clean-air baseline on branch gateway…";
+        : "Capturing clean-air baseline on branch gateway…";
     const successTitle =
       mode === "reset"
         ? "Calibration cleared"
-        : mode === "save"
-          ? "Alert limits saved"
-          : "Gas baseline calibrated";
+        : "Gas baseline calibrated";
     const successMsg =
       mode === "reset"
         ? `${assetLabel} MQ-6 baseline cleared.`
-        : mode === "save"
-          ? `${assetLabel} gas alert thresholds updated.`
-          : `${assetLabel} clean-air baseline captured.`;
+        : `${assetLabel} clean-air baseline captured.`;
 
     setSubmitting(mode);
     notify({
@@ -213,13 +183,11 @@ export function LpgGasCalibrationModule({
       const res = await calibrateBranchLpgGasBaseline(branchId, sourceId, {
         request_id: requestIdRef.current,
         reset: mode === "reset",
-        save_settings_only: mode === "save",
+        save_settings_only: false,
         updated_by: actorName.trim() || "Operator",
         rl_kohm: mode === "reset" ? null : rlKohm,
         divider_ratio: mode === "reset" ? null : divider,
         vcc_v: mode === "reset" ? null : vccV,
-        gas_warn_ppm: mode === "reset" ? null : warnPpm,
-        gas_crit_ppm: mode === "reset" ? null : critPpm,
       });
 
       if (!res.ok) {
@@ -288,42 +256,6 @@ export function LpgGasCalibrationModule({
           </dd>
         </div>
       </dl>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>Warning alert (ppm)</span>
-          <Input
-            type="number"
-            min="10"
-            max="10000"
-            step="1"
-            disabled={controlsLocked}
-            value={warnText}
-            onChange={(e) => {
-              setWarnPpmInput(e.target.value);
-              requestIdRef.current = randomRequestId();
-            }}
-            className={INPUT_CLASS}
-          />
-        </label>
-
-        <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>Critical alert (ppm)</span>
-          <Input
-            type="number"
-            min="20"
-            max="20000"
-            step="1"
-            disabled={controlsLocked}
-            value={critText}
-            onChange={(e) => {
-              setCritPpmInput(e.target.value);
-              requestIdRef.current = randomRequestId();
-            }}
-            className={INPUT_CLASS}
-          />
-        </label>
-      </div>
 
       <details className="rounded-xl border border-line bg-surface p-3.5">
         <summary className="cursor-pointer select-none text-xs font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent">
@@ -395,26 +327,15 @@ export function LpgGasCalibrationModule({
       </details>
 
       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button
-            variant="destructive-subtle"
-            size="sm"
-            fullWidthOnMobile
-            disabled={controlsLocked || !isCalibrated}
-            onClick={() => void submitAction("reset")}
-          >
-            {submitting === "reset" ? "Clearing…" : "Clear calibration"}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            fullWidthOnMobile
-            disabled={controlsLocked || !isCalibrated}
-            onClick={() => void submitAction("save")}
-          >
-            {submitting === "save" ? "Saving…" : "Save alert limits"}
-          </Button>
-        </div>
+        <Button
+          variant="destructive-subtle"
+          size="sm"
+          fullWidthOnMobile
+          disabled={controlsLocked || !isCalibrated}
+          onClick={() => void submitAction("reset")}
+        >
+          {submitting === "reset" ? "Clearing…" : "Clear calibration"}
+        </Button>
 
         <Button
           variant="primary"

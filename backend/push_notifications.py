@@ -25,7 +25,12 @@ from customer_notifications import (
     build_operator_alert_email,
     send_transactional_email,
 )
-from lpg_operations import _utc_dt, _utc_iso
+from lpg_operations import (
+    _gas_interpretation_from_observation,
+    _resolve_low_lpg_band,
+    _utc_dt,
+    _utc_iso,
+)
 from maintenance_schedules import (
     BUSINESS_TIMEZONE,
     advance_schedule_entries,
@@ -1192,9 +1197,15 @@ def evaluate_and_dispatch_lpg_observation(
         live_ok
         and quality.get("maintenance_mode") is True
     )
-    curr_band = _lpg_fill_band(values.get("lpg_percent")) if (live_ok and not is_maint) else None
-    ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
-    raw_gas_cond = gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None
+    lpg_cfg = device.get("lpg_config") if isinstance(device.get("lpg_config"), dict) else None
+    effective_gas_info = (
+        _gas_interpretation_from_observation(observation, lpg_cfg)
+        if lpg_cfg is not None and gas_info.get("ppm_calibrated")
+        else gas_info
+    )
+    curr_band = _resolve_low_lpg_band(values, lpg_cfg) if (live_ok and not is_maint) else None
+    ppm_calibrated = bool(effective_gas_info.get("ppm_calibrated"))
+    raw_gas_cond = effective_gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None
     curr_gas = str(raw_gas_cond) if raw_gas_cond in ("normal", "warning", "critical") else None
 
     prev = conn.execute(
@@ -1263,7 +1274,22 @@ def evaluate_and_dispatch_lpg_observation(
         )
 
     pct = values.get("lpg_percent")
-    if live_ok and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
+    weight_kg = values.get("lpg_weight_kg")
+    has_weight = isinstance(weight_kg, (int, float)) and math.isfinite(weight_kg)
+    using_weight_cfg = bool(
+        isinstance(lpg_cfg, dict)
+        and (lpg_cfg.get("low_lpg_warn_kg") is not None or lpg_cfg.get("low_lpg_crit_kg") is not None)
+    )
+    if live_ok and not is_maint and curr_band in ("critical", "low"):
+        detail_val = (
+            f"{label} at {weight_kg:.2f} kg remaining"
+            if (using_weight_cfg and has_weight)
+            else (
+                f"{label} at {pct:.1f}% remaining"
+                if isinstance(pct, (int, float)) and math.isfinite(pct)
+                else f"{label} below configured LPG threshold"
+            )
+        )
         if curr_band == "critical" and prev_band != "critical":
             alerts.append(
                 {
@@ -1272,7 +1298,7 @@ def evaluate_and_dispatch_lpg_observation(
                     "kind": "lpg_critical",
                     "severity": "negative",
                     "title": "LPG gas critically low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "occurred_at": sample_iso,
                 }
             )
@@ -1284,12 +1310,12 @@ def evaluate_and_dispatch_lpg_observation(
                     "kind": "lpg_low",
                     "severity": "warning",
                     "title": "LPG gas level low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "occurred_at": sample_iso,
                 }
             )
 
-    est_ppm = gas_info.get("estimated_ppm")
+    est_ppm = effective_gas_info.get("estimated_ppm")
     if curr_gas == "critical" and prev_gas != "critical":
         detail = (
             f"{label} estimated {est_ppm:.0f} ppm (MQ-6)"

@@ -13,6 +13,7 @@ from branches import _membership
 from lpg_operations import (
     _gas_interpretation_from_observation,
     _project_safety_observation,
+    _resolve_low_lpg_band,
     _utc_dt,
     _utc_iso,
 )
@@ -330,10 +331,18 @@ def _build_lpg_summaries_and_events(
         fresh = bool(obs and obs.get("freshness") == "fresh")
         live_ok = bool(obs and obs.get("freshness") in ("fresh", "stale"))
         values = (obs or {}).get("values") or {}
-        gas_info = _gas_interpretation_from_observation(obs)
+        lpg_cfg = {
+            "gas_warn_ppm": row.get("gas_warn_ppm"),
+            "gas_crit_ppm": row.get("gas_crit_ppm"),
+            "low_lpg_warn_kg": row.get("low_lpg_warn_kg"),
+            "low_lpg_crit_kg": row.get("low_lpg_crit_kg"),
+        }
+        gas_info = _gas_interpretation_from_observation(obs, lpg_cfg)
         ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
         sample_at_iso = (obs or {}).get("sample_at") or checked_at_iso
         pct = values.get("lpg_percent") if live_ok else None
+        weight_kg = values.get("lpg_weight_kg") if live_ok else None
+        low_band = _resolve_low_lpg_band(values, lpg_cfg) if (live_ok and not is_maint) else None
 
         devices.append({
             "branch_id": branch_id_str,
@@ -372,8 +381,19 @@ def _build_lpg_summaries_and_events(
 
         active_inc_id = str(row["active_incident_id"]) if row.get("active_incident_id") else None
 
-        if live_ok and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
-            if pct < 5:
+        if live_ok and not is_maint and low_band in ("critical", "low"):
+            has_weight = isinstance(weight_kg, (int, float)) and math.isfinite(weight_kg)
+            using_weight_cfg = lpg_cfg.get("low_lpg_warn_kg") is not None or lpg_cfg.get("low_lpg_crit_kg") is not None
+            detail_val = (
+                f"{label} at {weight_kg:.2f} kg remaining"
+                if (using_weight_cfg and has_weight)
+                else (
+                    f"{label} at {pct:.1f}% remaining"
+                    if isinstance(pct, (int, float)) and math.isfinite(pct)
+                    else f"{label} below configured LPG threshold"
+                )
+            )
+            if low_band == "critical":
                 events.append({
                     "id": f"live:{branch_id_str}:lpg:{source_id}:critical",
                     "branch_id": branch_id_str,
@@ -382,14 +402,14 @@ def _build_lpg_summaries_and_events(
                     "kind": "lpg_critical",
                     "severity": "negative",
                     "title": "LPG gas critically low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "source_id": source_id,
                     "device_label": label,
                     "incident_id": active_inc_id,
                     "occurred_at": sample_at_iso,
                     "active": True,
                 })
-            elif pct < 15:
+            elif low_band == "low":
                 events.append({
                     "id": f"live:{branch_id_str}:lpg:{source_id}:low",
                     "branch_id": branch_id_str,
@@ -398,7 +418,7 @@ def _build_lpg_summaries_and_events(
                     "kind": "lpg_low",
                     "severity": "warning",
                     "title": "LPG gas level low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "source_id": source_id,
                     "device_label": label,
                     "incident_id": active_inc_id,
@@ -1002,9 +1022,11 @@ def get_notifications(
                 """select d.id, d.branch_id, d.source_id, d.source_kind, d.label, d.capacity_kg, d.status,
                           o.record_id, o.gateway_receipt_at, o.source_recorded_at,
                           o.cloud_received_at, o.payload, o.quality,
+                          cfg.gas_warn_ppm, cfg.gas_crit_ppm, cfg.low_lpg_warn_kg, cfg.low_lpg_crit_kg,
                           inc.id as active_incident_id
                    from public.devices d
                    left join public.lpg_latest o on o.device_id = d.id
+                   left join public.lpg_node_config cfg on cfg.device_id = d.id
                    left join lateral (
                        select id from public.incidents inc
                        where inc.device_id = d.id

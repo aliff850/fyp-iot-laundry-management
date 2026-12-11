@@ -729,3 +729,172 @@ def test_lpg_maintenance_status_skips_history_query_when_presence_samples_exist(
     res = lpg.get_lpg_maintenance_status(BRANCH, "lpg-01", {"id": USER})
     assert res["stability"]["stable"] is True
     assert not any("telemetry_observations" in c.args[0] for c in conn.execute.call_args_list)
+
+
+def test_update_lpg_alert_settings_validates_and_persists(monkeypatch):
+    from pydantic import ValidationError
+
+    # Validation checks on Pydantic schema
+    with pytest.raises(ValidationError):
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=100.0,
+            gas_crit_ppm=80.0,  # <= warn
+            low_lpg_warn_kg=3.0,
+            low_lpg_crit_kg=1.0,
+        )
+    with pytest.raises(ValidationError):
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=25.0,
+            gas_crit_ppm=80.0,
+            low_lpg_warn_kg=2.0,
+            low_lpg_crit_kg=2.5,  # >= warn
+        )
+
+    # Exceeding rated capacity rejected with 422
+    conn_cap = MagicMock()
+    conn_cap.execute.return_value.fetchone.side_effect = [
+        _member("branch_manager", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},
+        {
+            "id": DEVICE,
+            "gateway_id": UUID("77777777-7777-7777-7777-777777777777"),
+            "source_id": "lpg-01",
+            "label": "Tank 01",
+            "capacity_kg": 14.0,
+            "status": "active",
+            "gateway_status": "active",
+        },
+        {"full_name": "Manager"},
+        {"rated_capacity_kg": 14.0},
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_cap))
+    with pytest.raises(HTTPException) as exc_cap:
+        lpg.update_lpg_alert_settings(
+            BRANCH,
+            "lpg-01",
+            lpg.LpgAlertSettingsRequest(
+                gas_warn_ppm=30.0,
+                gas_crit_ppm=120.0,
+                low_lpg_warn_kg=16.0,
+                low_lpg_crit_kg=1.0,
+            ),
+            {"id": USER},
+        )
+    assert exc_cap.value.status_code == 422
+
+    # Valid update persists thresholds and returns serialized lpg_config
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("owner", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {
+            "id": DEVICE,
+            "gateway_id": UUID("77777777-7777-7777-7777-777777777777"),
+            "source_id": "lpg-01",
+            "label": "Tank 01",
+            "capacity_kg": 14.0,
+            "status": "active",
+            "gateway_status": "active",
+        },
+        {"full_name": "Owner"},
+        {"rated_capacity_kg": 14.0},
+        {
+            "mq6_vcc_v": 5.0,
+            "mq6_rl_kohm": 20.0,
+            "mq6_divider_ratio": 1.0,
+            "mq6_ro_kohm": 11.2,
+            "mq6_baseline_v": 0.42,
+            "gas_warn_ppm": 35.0,
+            "gas_crit_ppm": 150.0,
+            "low_lpg_warn_kg": 3.5,
+            "low_lpg_crit_kg": 1.2,
+            "cylinder_tare_kg": 16.5,
+            "cfg_rated_capacity_kg": 14.0,
+            "stability_tolerance_kg": 0.25,
+        },
+        None,  # latest_row
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+    res = lpg.update_lpg_alert_settings(
+        BRANCH,
+        "lpg-01",
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=35.0,
+            gas_crit_ppm=150.0,
+            low_lpg_warn_kg=3.5,
+            low_lpg_crit_kg=1.2,
+        ),
+        {"id": USER},
+    )
+    assert res["source_id"] == "lpg-01"
+    assert res["lpg_config"]["gas_warn_ppm"] == 35.0
+    assert res["lpg_config"]["gas_crit_ppm"] == 150.0
+    assert res["lpg_config"]["low_lpg_warn_kg"] == 3.5
+    assert res["lpg_config"]["low_lpg_crit_kg"] == 1.2
+    sql_log = "\n".join(c.args[0] for c in conn_ok.execute.call_args_list)
+    assert "alert_settings_updated_at=now()" in sql_log
+
+
+def test_edge_lpg_commands_returns_alert_settings_and_overview_uses_weight():
+    gw_id = UUID("77777777-7777-7777-7777-777777777777")
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [],
+        [
+            {
+                "source_id": "lpg-01",
+                "gas_warn_ppm": 35.0,
+                "gas_crit_ppm": 150.0,
+                "low_lpg_warn_kg": 4.0,
+                "low_lpg_crit_kg": 1.5,
+            }
+        ],
+    ]
+    orig_db = lpg._database
+    lpg._database = _mock_db(conn)
+    try:
+        res = lpg.poll_edge_lpg_commands({"id": gw_id, "status": "active"})
+    finally:
+        lpg._database = orig_db
+
+    assert res["commands"] == []
+    assert res["alert_settings"] == [
+        {
+            "source_id": "lpg-01",
+            "gas_warn_ppm": 35.0,
+            "gas_crit_ppm": 150.0,
+            "low_lpg_warn_kg": 4.0,
+            "low_lpg_crit_kg": 1.5,
+        }
+    ]
+
+    # Weight threshold triggers WARNING even if lpg_percent >= 15%
+    summary = lpg.summarize_branch_lpg_overview(
+        [
+            {
+                "observation": {
+                    "freshness": "fresh",
+                    "values": {"lpg_percent": 25.0, "lpg_weight_kg": 3.5},
+                },
+                "lpg_config": {"low_lpg_warn_kg": 4.0, "low_lpg_crit_kg": 1.5},
+            }
+        ]
+    )
+    assert summary["manifold_status"] == "WARNING"
+    assert summary["status"] == "Low Gas Warning"
+
+    # Weight threshold triggers CRITICAL even if lpg_percent >= 5%
+    summary_crit = lpg.summarize_branch_lpg_overview(
+        [
+            {
+                "observation": {
+                    "freshness": "fresh",
+                    "values": {"lpg_percent": 9.0, "lpg_weight_kg": 1.2},
+                },
+                "lpg_config": {"low_lpg_warn_kg": 4.0, "low_lpg_crit_kg": 1.5},
+            }
+        ]
+    )
+    assert summary_crit["manifold_status"] == "CRITICAL"
+    assert summary_crit["status"] == "Critical Depletion"
