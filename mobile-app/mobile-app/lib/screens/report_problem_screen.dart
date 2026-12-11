@@ -273,11 +273,9 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                             ),
                       ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _ContactChoiceChip(
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final noneChip = _ContactChoiceChip(
                             label: 'No contact',
                             selected: _contactChoice == _ContactChoice.none,
                             onTap: _isSubmitting
@@ -287,8 +285,8 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                                       _contactController.clear();
                                       _contactConsent = false;
                                     }),
-                          ),
-                          _ContactChoiceChip(
+                          );
+                          final emailChip = _ContactChoiceChip(
                             label: 'Email',
                             selected: _contactChoice == _ContactChoice.email,
                             onTap: _isSubmitting
@@ -300,8 +298,8 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                                       }
                                       _contactChoice = _ContactChoice.email;
                                     }),
-                          ),
-                          _ContactChoiceChip(
+                          );
+                          final phoneChip = _ContactChoiceChip(
                             label: 'Phone',
                             selected: _contactChoice == _ContactChoice.phone,
                             onTap: _isSubmitting
@@ -313,8 +311,33 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                                       }
                                       _contactChoice = _ContactChoice.phone;
                                     }),
-                          ),
-                        ],
+                          );
+
+                          if (constraints.maxWidth >= 280) {
+                            return SizedBox(
+                              width: double.infinity,
+                              child: Row(
+                                children: [
+                                  Expanded(child: noneChip),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: emailChip),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: phoneChip),
+                                ],
+                              ),
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              noneChip,
+                              const SizedBox(height: 8),
+                              emailChip,
+                              const SizedBox(height: 8),
+                              phoneChip,
+                            ],
+                          );
+                        },
                       ),
                       if (_contactChoice != _ContactChoice.none) ...[
                         const SizedBox(height: 12),
@@ -368,7 +391,7 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                               style: TextStyle(fontSize: 13),
                             ),
                             subtitle: const Text(
-                              'No customer account or automated notifications will be created.',
+                              'No customer account will be created. Email updates or manual store staff follow-up only.',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: SpinSenseColors.faint,
@@ -466,7 +489,8 @@ class _ContactChoiceChip extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
           decoration: BoxDecoration(
             color: selected ? SpinSenseColors.navySelected : SpinSenseColors.raised,
             borderRadius: SpinSenseRadii.cardBorder,
@@ -477,6 +501,9 @@ class _ContactChoiceChip extends StatelessWidget {
           ),
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: SpinSenseColors.ink,
               fontSize: 13,

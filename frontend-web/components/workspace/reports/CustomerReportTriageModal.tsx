@@ -24,7 +24,11 @@ import {
 } from "@/app/branches/[branchId]/customer-reports/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { formatMytDateTime } from "@/lib/formatDate";
-import { Button, Input, Textarea } from "@/components/ui";
+import {
+  buildCustomerReportFollowUpMessage,
+  buildWhatsAppChatUrl,
+} from "@/lib/whatsapp";
+import { Button, Input, Textarea, buttonClasses } from "@/components/ui";
 
 export type ReportsOperatorRole =
   | "owner"
@@ -115,6 +119,21 @@ export function CustomerReportTriageModal({
   };
 
   const statusBadge = getStatusBadge(report.status);
+  const contactKind = resolveReporterContactKind(report);
+  const whatsAppUrl =
+    contactKind === "phone"
+      ? buildWhatsAppChatUrl(
+          report.reporter_contact,
+          buildCustomerReportFollowUpMessage({
+            id: report.id,
+            reference_code: report.reference_code,
+            asset_name: report.asset_name,
+            status: report.status,
+            resolution_reason:
+              resolutionReason.trim() || report.resolution_reason,
+          }),
+        )
+      : null;
 
   const toastId = `customer-report-${report.id}`;
 
@@ -278,28 +297,47 @@ export function CustomerReportTriageModal({
             </p>
 
             {/* Reporter Contact Info */}
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-rule pt-2.5 text-xs text-muted">
-              <div className="flex items-center gap-1.5">
-                <User className="size-3.5 text-faint" aria-hidden="true" />
-                <span>Reporter:</span>
-                <span className="font-medium text-ink">
-                  {report.reporter_name?.trim() || "Anonymous"}
-                </span>
-              </div>
-              {resolveReporterContactKind(report) === "email" ? (
+            <div className="flex flex-col gap-2.5 border-t border-rule pt-2.5 text-xs text-muted sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
                 <div className="flex items-center gap-1.5">
-                  <Mail className="size-3.5 text-faint" aria-hidden="true" />
-                  <span>Email:</span>
-                  <span className="font-medium text-ink">{report.reporter_contact}</span>
-                </div>
-              ) : resolveReporterContactKind(report) === "phone" ? (
-                <div className="flex items-center gap-1.5">
-                  <Phone className="size-3.5 text-faint" aria-hidden="true" />
-                  <span>Phone:</span>
-                  <span className="font-medium text-ink tabular-nums">
-                    {report.reporter_contact}
+                  <User className="size-3.5 text-faint" aria-hidden="true" />
+                  <span>Reporter:</span>
+                  <span className="font-medium text-ink">
+                    {report.reporter_name?.trim() || "Anonymous"}
                   </span>
                 </div>
+                {contactKind === "email" ? (
+                  <div className="flex items-center gap-1.5">
+                    <Mail className="size-3.5 text-faint" aria-hidden="true" />
+                    <span>Email:</span>
+                    <span className="font-medium text-ink">{report.reporter_contact}</span>
+                  </div>
+                ) : contactKind === "phone" ? (
+                  <div className="flex items-center gap-1.5">
+                    <Phone className="size-3.5 text-faint" aria-hidden="true" />
+                    <span>Phone:</span>
+                    <span className="font-medium text-ink tabular-nums">
+                      {report.reporter_contact}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {whatsAppUrl ? (
+                <a
+                  href={whatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={buttonClasses({
+                    variant: "positive-subtle",
+                    size: "sm",
+                    fullWidthOnMobile: true,
+                    asLink: true,
+                  })}
+                >
+                  <MessageSquare className="size-3.5" aria-hidden="true" />
+                  <span>Message on WhatsApp</span>
+                </a>
               ) : null}
             </div>
           </div>
@@ -358,9 +396,14 @@ export function CustomerReportTriageModal({
               <p className="text-xs leading-normal text-faint">
                 Closing a customer report records the support outcome and does not override active edge hardware telemetry.
               </p>
-              {report.can_notify_customer && (
+              {report.can_notify_customer && contactKind === "email" && (
                 <p className="text-xs leading-normal text-accent">
-                  Closing this ticket will send a SpinSense update to the customer.
+                  Closing this ticket will send a SpinSense email update to the customer.
+                </p>
+              )}
+              {report.can_notify_customer && contactKind === "phone" && (
+                <p className="text-xs leading-normal text-accent">
+                  Phone follow-up is manual — use Message on WhatsApp above to notify the customer.
                 </p>
               )}
             </div>
