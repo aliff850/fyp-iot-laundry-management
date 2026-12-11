@@ -15,9 +15,33 @@ import {
   useActionToast,
   withActionToast,
 } from "@/components/workspace/common/ActionToastContext";
-import { inputClass, textLink } from "@/lib/auth/styles";
+import { textLink } from "@/lib/auth/styles";
 import type { ManagerOption } from "@/lib/auth/business";
-import { Button, Input, LinkButton, Select } from "@/components/ui";
+import {
+  BRANCH_CREATE_FIELD_ORDER,
+  isStep0FieldError,
+  summarizeMissedFieldLabels,
+  validateBranchCreateSingleField,
+  validateBranchCreateStep0,
+  validateBranchCreateStep1,
+  type BranchCreateFieldErrors,
+  type BranchCreateFieldKey,
+} from "@/lib/branches/branchCreateValidation";
+import { Button, FormField, Input, LinkButton, Select } from "@/components/ui";
+
+const FIELD_ELEMENT_IDS: Record<BranchCreateFieldKey, string> = {
+  name: "branch-create-name",
+  address: "branch-create-address",
+  city: "branch-create-city",
+  region: "branch-create-region",
+  postal_code: "branch-create-postal-code",
+  contact_phone: "branch-create-contact-phone",
+  open_time: "branch-create-open-time",
+  close_time: "branch-create-close-time",
+  opening_hours: "branch-create-opening-hours",
+  location: "branch-create-location",
+  primary_manager_user_id: "branch-create-primary-manager",
+};
 
 export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
   const router = useRouter();
@@ -39,13 +63,30 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
     longitude: "",
     primary_manager_user_id: managers.find(m => m.role === "owner")?.user_id ?? managers[0]?.user_id ?? "",
   });
+  const [fieldErrors, setFieldErrors] = useState<BranchCreateFieldErrors>({});
   const [state, action, pending] = useActionState(
-    withActionToast(notify, createWorkspaceBranch, {
-      id: "branch-create-submit",
-      successTitle: "Branch created",
-      errorTitle: "Branch setup failed",
-      resolveSuccessMessage: (s) => s.message || "Branch created successfully.",
-    }),
+    withActionToast(
+      notify,
+      async (prevState: Awaited<ReturnType<typeof createWorkspaceBranch>>, formData: FormData) => {
+        const res = await createWorkspaceBranch(prevState, formData);
+        if (res.fieldErrors) {
+          setFieldErrors(res.fieldErrors);
+          const keys = Object.keys(res.fieldErrors) as BranchCreateFieldKey[];
+          if (keys.some(isStep0FieldError)) {
+            setStep(0);
+          } else if (keys.includes("primary_manager_user_id")) {
+            setStep(1);
+          }
+        }
+        return res;
+      },
+      {
+        id: "branch-create-submit",
+        successTitle: "Branch created",
+        errorTitle: "Branch setup failed",
+        resolveSuccessMessage: (s) => s.message || "Branch created successfully.",
+      },
+    ),
     {},
   );
   const [draftImages, setDraftImages] = useState<DraftBranchImage[]>([]);
@@ -151,12 +192,83 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
     [notify, router],
   );
 
+  const clearFieldError = useCallback((...keys: BranchCreateFieldKey[]) => {
+    setFieldErrors(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        if (next[k]) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const buildStep0Input = useCallback(
+    (overrides?: Partial<typeof values & { openTime: string; closeTime: string; is24Hours: boolean }>) => {
+      const mergedValues = { ...values, ...overrides };
+      return {
+        name: mergedValues.name,
+        address: mergedValues.address,
+        city: mergedValues.city,
+        region: mergedValues.region,
+        postal_code: mergedValues.postal_code,
+        contact_phone: mergedValues.contact_phone,
+        opening_hours: mergedValues.opening_hours,
+        is24Hours: overrides?.is24Hours ?? is24Hours,
+        openTime: overrides?.openTime ?? openTime,
+        closeTime: overrides?.closeTime ?? closeTime,
+        latitude: mergedValues.latitude,
+        longitude: mergedValues.longitude,
+      };
+    },
+    [closeTime, is24Hours, openTime, values],
+  );
+
+  const validateSingleFieldOnBlur = useCallback(
+    (key: BranchCreateFieldKey) => {
+      const message = validateBranchCreateSingleField(
+        key,
+        buildStep0Input(),
+        values.primary_manager_user_id,
+      );
+      setFieldErrors(prev => {
+        if (message) {
+          if (prev[key] === message) return prev;
+          return { ...prev, [key]: message };
+        }
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    },
+    [buildStep0Input, values.primary_manager_user_id],
+  );
+
+  const focusFirstFieldError = useCallback((errors: BranchCreateFieldErrors) => {
+    const firstKey = BRANCH_CREATE_FIELD_ORDER.find(k => Boolean(errors[k]));
+    if (!firstKey || typeof document === "undefined") return;
+    const el = document.getElementById(FIELD_ELEMENT_IDS[firstKey]);
+    if (!el) return;
+    if (typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (typeof (el as HTMLElement).focus === "function") {
+      (el as HTMLElement).focus();
+    }
+  }, []);
+
   const handleToggle24Hours = (checked: boolean) => {
     setIs24Hours(checked);
+    clearFieldError("open_time", "close_time", "opening_hours");
     if (checked) {
       setValues(v => ({ ...v, opening_hours: "24 Hours" }));
     } else {
-      setValues(v => ({ ...v, opening_hours: `${openTime} - ${closeTime}` }));
+      const combined = openTime.trim() && closeTime.trim() ? `${openTime} - ${closeTime}` : "";
+      setValues(v => ({ ...v, opening_hours: combined }));
     }
   };
 
@@ -164,7 +276,9 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
     setOpenTime(newOpen);
     setCloseTime(newClose);
     setIs24Hours(false);
-    setValues(v => ({ ...v, opening_hours: `${newOpen} - ${newClose}` }));
+    clearFieldError("open_time", "close_time", "opening_hours");
+    const combined = newOpen.trim() && newClose.trim() ? `${newOpen} - ${newClose}` : "";
+    setValues(v => ({ ...v, opening_hours: combined }));
   };
 
   useEffect(() => {
@@ -183,28 +297,48 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
   }, [state.success, state.branchId, router, uploadPendingImages]);
 
   const field = (
-    name: keyof typeof values,
+    name: Exclude<
+      BranchCreateFieldKey,
+      "open_time" | "close_time" | "opening_hours" | "location" | "primary_manager_user_id"
+    >,
     label: string,
     required = true,
     type = "text",
     maxLength?: number,
     pattern?: string,
     placeholder?: string
-  ) => (
-    <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
-      <span>{label}</span>
-      <Input
-        name={name}
-        value={values[name]}
-        onChange={event => setValues(v => ({ ...v, [name]: event.target.value }))}
-        required={required}
-        type={type}
-        maxLength={maxLength}
-        pattern={pattern}
-        placeholder={placeholder}
-      />
-    </label>
-  );
+  ) => {
+    const inputId = FIELD_ELEMENT_IDS[name];
+    const error = fieldErrors[name];
+    const errorId = `${inputId}-error`;
+    return (
+      <FormField
+        label={required ? `${label} *` : label}
+        htmlFor={inputId}
+        error={error}
+        errorId={errorId}
+      >
+        <Input
+          id={inputId}
+          name={name}
+          value={values[name]}
+          onChange={event => {
+            const nextVal = event.target.value;
+            setValues(v => ({ ...v, [name]: nextVal }));
+            clearFieldError(name);
+          }}
+          onBlur={() => validateSingleFieldOnBlur(name)}
+          required={required}
+          type={type}
+          maxLength={maxLength}
+          pattern={pattern}
+          placeholder={placeholder}
+          invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+        />
+      </FormField>
+    );
+  };
 
   return (
     <form
@@ -240,11 +374,18 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
             {field("contact_phone", "Contact phone", true, "tel", 32, "^[+()0-9 .-]+$", "e.g., +60123456789")}
 
             {/* Opening Hours Section: 24 Hours / Always Open Toggle with Custom Fallback */}
-            <div className="md:col-span-2 space-y-3.5 rounded-lg border border-line bg-canvas/40 p-4">
+            <div
+              id={FIELD_ELEMENT_IDS.opening_hours}
+              className={`md:col-span-2 space-y-3.5 rounded-lg border bg-canvas/40 p-4 ${
+                fieldErrors.open_time || fieldErrors.close_time || fieldErrors.opening_hours
+                  ? "border-negative"
+                  : "border-line"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Clock className="size-4 text-accent" aria-hidden="true" />
-                  <span className="text-sm font-medium text-ink">Opening Hours</span>
+                  <span className="text-sm font-medium text-ink">Opening Hours *</span>
                 </div>
                 <div className="flex items-center gap-1.5 rounded-full border border-rule bg-surface px-2.5 py-1 text-xs text-muted">
                   <span>Selected:</span>
@@ -269,24 +410,40 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                 {/* Custom Time Inputs or 24/7 Notice */}
                 {!is24Hours ? (
                   <div className="grid gap-3 sm:grid-cols-2 pt-2 border-t border-rule">
-                    <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
-                      <span>Opening time</span>
+                    <FormField
+                      label="Opening time *"
+                      htmlFor={FIELD_ELEMENT_IDS.open_time}
+                      error={fieldErrors.open_time}
+                      errorId={`${FIELD_ELEMENT_IDS.open_time}-error`}
+                    >
                       <Input
+                        id={FIELD_ELEMENT_IDS.open_time}
                         type="time"
                         value={openTime}
                         onChange={e => handleTimeChange(e.target.value, closeTime)}
+                        onBlur={() => validateSingleFieldOnBlur("open_time")}
+                        invalid={Boolean(fieldErrors.open_time)}
+                        aria-describedby={fieldErrors.open_time ? `${FIELD_ELEMENT_IDS.open_time}-error` : undefined}
                         required
                       />
-                    </label>
-                    <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
-                      <span>Closing time</span>
+                    </FormField>
+                    <FormField
+                      label="Closing time *"
+                      htmlFor={FIELD_ELEMENT_IDS.close_time}
+                      error={fieldErrors.close_time}
+                      errorId={`${FIELD_ELEMENT_IDS.close_time}-error`}
+                    >
                       <Input
+                        id={FIELD_ELEMENT_IDS.close_time}
                         type="time"
                         value={closeTime}
                         onChange={e => handleTimeChange(openTime, e.target.value)}
+                        onBlur={() => validateSingleFieldOnBlur("close_time")}
+                        invalid={Boolean(fieldErrors.close_time)}
+                        aria-describedby={fieldErrors.close_time ? `${FIELD_ELEMENT_IDS.close_time}-error` : undefined}
                         required
                       />
-                    </label>
+                    </FormField>
                   </div>
                 ) : (
                   <div className="rounded-xl border border-rule bg-surface/60 px-3.5 py-2.5 text-xs text-muted">
@@ -294,25 +451,45 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                   </div>
                 )}
 
+                {fieldErrors.opening_hours && (
+                  <p role="alert" className="text-xs font-medium text-negative">
+                    {fieldErrors.opening_hours}
+                  </p>
+                )}
+
                 <input type="hidden" name="opening_hours" value={values.opening_hours} />
               </div>
             </div>
 
-            <div className="md:col-span-2 space-y-3 pt-3 border-t border-rule">
+            <div
+              id={FIELD_ELEMENT_IDS.location}
+              tabIndex={fieldErrors.location ? -1 : undefined}
+              className={`md:col-span-2 space-y-3 pt-3 border-t ${
+                fieldErrors.location ? "border-negative" : "border-rule"
+              }`}
+            >
               <div>
                 <h2 className="text-base font-semibold text-ink">Branch Map Location</h2>
                 <p className="mt-1 text-xs text-muted">
-                  Search for an address or click the map to pin coordinates for customer navigation and overview.
+                  Search for an address or click the map to pin coordinates for customer navigation and overview (optional).
                 </p>
               </div>
 
               <BranchLocationPicker
                 latitude={values.latitude}
                 longitude={values.longitude}
-                onChange={(lat, lng) => setValues(v => ({ ...v, latitude: lat, longitude: lng }))}
+                onChange={(lat, lng) => {
+                  setValues(v => ({ ...v, latitude: lat, longitude: lng }));
+                  clearFieldError("location");
+                }}
                 allowAddressSearch
                 addressContext={[values.address, values.city, values.region].filter(Boolean).join(", ")}
               />
+              {fieldErrors.location && (
+                <p role="alert" className="text-xs font-medium text-negative">
+                  {fieldErrors.location}
+                </p>
+              )}
               <input type="hidden" name="latitude" value={values.latitude} />
               <input type="hidden" name="longitude" value={values.longitude} />
             </div>
@@ -337,17 +514,40 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
               </p>
             </div>
             {managers.length === 0 ? (
-              <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
-                No eligible managers found in this organization.
-              </p>
+              <div className="space-y-1.5">
+                <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+                  No eligible managers found in this organization.
+                </p>
+                {fieldErrors.primary_manager_user_id && (
+                  <p role="alert" className="text-xs font-medium text-negative">
+                    {fieldErrors.primary_manager_user_id}
+                  </p>
+                )}
+              </div>
             ) : (
-              <label className="grid gap-1.5 text-xs sm:text-sm font-medium text-muted">
-                <span>Manager</span>
+              <FormField
+                label="Manager *"
+                htmlFor={FIELD_ELEMENT_IDS.primary_manager_user_id}
+                error={fieldErrors.primary_manager_user_id}
+                errorId={`${FIELD_ELEMENT_IDS.primary_manager_user_id}-error`}
+              >
                 <Select
+                  id={FIELD_ELEMENT_IDS.primary_manager_user_id}
                   name="primary_manager_user_id"
                   value={values.primary_manager_user_id}
-                  onChange={event => setValues(v => ({ ...v, primary_manager_user_id: event.target.value }))}
-                  className={inputClass}
+                  onChange={event => {
+                    const nextManager = event.target.value;
+                    setValues(v => ({ ...v, primary_manager_user_id: nextManager }));
+                    clearFieldError("primary_manager_user_id");
+                  }}
+                  onBlur={() => validateSingleFieldOnBlur("primary_manager_user_id")}
+                  invalid={Boolean(fieldErrors.primary_manager_user_id)}
+                  aria-describedby={
+                    fieldErrors.primary_manager_user_id
+                      ? `${FIELD_ELEMENT_IDS.primary_manager_user_id}-error`
+                      : undefined
+                  }
+                  required
                 >
                   {managers.map(m => (
                     <option key={m.user_id} value={m.user_id}>
@@ -355,7 +555,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                     </option>
                   ))}
                 </Select>
-              </label>
+              </FormField>
             )}
           </div>
         )}
@@ -466,46 +666,36 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
             <Button variant="primary"
               onClick={() => {
                 if (step === 0) {
-                  if (
-                    !values.name.trim() ||
-                    !values.address.trim() ||
-                    !values.city.trim() ||
-                    !values.region.trim() ||
-                    !values.postal_code.trim() ||
-                    !values.contact_phone.trim() ||
-                    !values.opening_hours.trim() ||
-                    Boolean(values.latitude) !== Boolean(values.longitude)
-                  ) {
+                  const step0Errors = validateBranchCreateStep0(buildStep0Input());
+                  const missedLabels = summarizeMissedFieldLabels(step0Errors);
+                  if (missedLabels.length > 0) {
+                    setFieldErrors(step0Errors);
+                    focusFirstFieldError(step0Errors);
                     notify({
                       id: "branch-create-validation",
                       kind: "error",
-                      title: "Incomplete branch details",
-                      message: "Complete the required details and enter both coordinates or neither.",
+                      title: "Missing or invalid branch details",
+                      message: `Please check: ${missedLabels.join(", ")}.`,
                     });
                     return;
                   }
-                  const phone = values.contact_phone.trim();
-                  if (phone.length < 7 || phone.length > 32 || !/^[+()0-9 .-]+$/.test(phone)) {
-                    notify({
-                      id: "branch-create-validation",
-                      kind: "error",
-                      title: "Invalid phone number",
-                      message: "Enter a valid contact phone number (7 to 32 digits, symbols + ( ) - . allowed).",
-                    });
-                    return;
-                  }
+                  setFieldErrors({});
                   if (!requestId) setRequestId(crypto.randomUUID());
                 }
                 if (step === 1) {
-                  if (!values.primary_manager_user_id) {
+                  const step1Errors = validateBranchCreateStep1(values.primary_manager_user_id);
+                  if (step1Errors.primary_manager_user_id) {
+                    setFieldErrors(prev => ({ ...prev, ...step1Errors }));
+                    focusFirstFieldError(step1Errors);
                     notify({
                       id: "branch-create-validation",
                       kind: "error",
                       title: "Manager required",
-                      message: "Select an eligible manager for this branch.",
+                      message: step1Errors.primary_manager_user_id,
                     });
                     return;
                   }
+                  setFieldErrors({});
                 }
                 setStep(s => s + 1);
               }}
