@@ -3,6 +3,7 @@
 import React from "react";
 import { AlertTriangle, ArrowRight, SlidersHorizontal, Wrench } from "lucide-react";
 import type {
+  LpgAlertSettings,
   SafetyNodeDevice,
   SafetyNodeObservation,
   SafetyNodeValues,
@@ -13,6 +14,7 @@ import { Button, LinkButton, StatusBadge, type StatusBadgeTone } from "@/compone
 export interface LpgCylinderCardProps {
   device: SafetyNodeDevice;
   branchId?: string;
+  alertSettings?: LpgAlertSettings | null;
   onOpenDetails?: (device: SafetyNodeDevice) => void;
 }
 
@@ -195,6 +197,7 @@ function resolveStatusBadge(operatingMode: string): {
 export function LpgCylinderCard({
   device,
   branchId,
+  alertSettings,
   onOpenDetails,
 }: LpgCylinderCardProps) {
   const observation = device.observation;
@@ -379,8 +382,8 @@ export function LpgCylinderCard({
                 <ProgressBarSvg
                   percent={percent}
                   weightKg={observation?.values.lpg_weight_kg ?? null}
-                  warnKg={device.lpg_config?.low_lpg_warn_kg ?? null}
-                  critKg={device.lpg_config?.low_lpg_crit_kg ?? null}
+                  warnKg={alertSettings?.low_lpg_warn_kg ?? device.lpg_config?.low_lpg_warn_kg ?? null}
+                  critKg={alertSettings?.low_lpg_crit_kg ?? device.lpg_config?.low_lpg_crit_kg ?? null}
                 />
               )}
 

@@ -619,24 +619,25 @@ def _upsert_lpg_latest_and_dispatch(
             ),
         )
     try:
-        from lpg_operations import _gas_interpretation_from_observation, _project_safety_observation
+        from lpg_operations import (
+            _gas_interpretation_from_observation,
+            _project_safety_observation,
+            _serialize_branch_alert_settings,
+        )
         from push_notifications import evaluate_and_dispatch_lpg_observation
 
-        device_ids = [dev["id"] for _, _, dev, _ in latest_lpg_by_device.values()]
-        cfg_by_device: Dict[Any, Dict[str, Any]] = {}
+        branch_cfg: Dict[str, Any] | None = None
         try:
-            cfg_rows = conn.execute(
-                """select device_id, gas_warn_ppm, gas_crit_ppm, low_lpg_warn_kg, low_lpg_crit_kg
-                   from public.lpg_node_config
-                   where device_id = any(%s)""",
-                (device_ids,),
-            ).fetchall()
-            if isinstance(cfg_rows, list):
-                for cfg_row in cfg_rows:
-                    if isinstance(cfg_row, dict) and cfg_row.get("device_id") is not None:
-                        cfg_by_device[cfg_row["device_id"]] = cfg_row
+            branch_row = conn.execute(
+                """select lpg_alert_settings
+                   from public.branches
+                   where id = %s and organization_id = %s""",
+                (gw["branch_id"], gw["organization_id"]),
+            ).fetchone()
+            if isinstance(branch_row, dict) and isinstance(branch_row.get("lpg_alert_settings"), dict):
+                branch_cfg = _serialize_branch_alert_settings(branch_row["lpg_alert_settings"])
         except Exception:
-            cfg_by_device = {}
+            branch_cfg = None
 
         eval_now = datetime.now(timezone.utc)
         for _ts, _rec_key, dev, rec in latest_lpg_by_device.values():
@@ -652,7 +653,6 @@ def _upsert_lpg_latest_and_dispatch(
             }
             obs = _project_safety_observation(obs_row, eval_now)
             gas_info = _gas_interpretation_from_observation(obs)
-            dev_cfg = cfg_by_device.get(dev["id"])
             with conn.transaction():
                 evaluate_and_dispatch_lpg_observation(
                     conn,
@@ -663,7 +663,7 @@ def _upsert_lpg_latest_and_dispatch(
                         "source_id": dev["source_id"],
                         "label": dev.get("label") or dev["source_id"],
                         "status": dev.get("status") or "active",
-                        **({"lpg_config": dev_cfg} if dev_cfg is not None else {}),
+                        **({"lpg_config": branch_cfg} if branch_cfg is not None else {}),
                     },
                     observation=obs,
                     gas_info=gas_info,

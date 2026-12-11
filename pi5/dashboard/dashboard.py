@@ -1362,6 +1362,23 @@ def _machine_presence_observation(row: Optional[Dict[str, Any]]) -> Optional[Dic
     return result
 
 
+def _load_gateway_alert_settings(conn, gateway_id: str) -> Dict[str, Any]:
+    """Load branch/gateway-wide LPG alert thresholds from gateway_configuration."""
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT lpg_gas_warn_ppm, lpg_gas_crit_ppm, lpg_low_warn_kg, lpg_low_crit_kg
+                   FROM gateway_configuration WHERE gateway_id=%s""",
+                (gateway_id,),
+            )
+            row = cursor.fetchone()
+            if isinstance(row, dict) and "lpg_gas_warn_ppm" in row:
+                return lpg_interpreter.normalize_alert_settings(row)
+    except Exception as error:
+        logger.debug("Optional gateway alert settings lookup skipped (%s)", type(error).__name__)
+    return lpg_interpreter.normalize_alert_settings(None)
+
+
 def _load_lpg_node_extras(conn, gateway_id: str) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """Load per-node MQ-6/tank config and active local maintenance sessions."""
     configs: Dict[str, Dict[str, Any]] = {}
@@ -1370,8 +1387,7 @@ def _load_lpg_node_extras(conn, gateway_id: str) -> tuple[Dict[str, Dict[str, An
         with conn.cursor() as cursor:
             cursor.execute(
                 """SELECT source_id, mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm,
-                          mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
-                          low_lpg_warn_kg, low_lpg_crit_kg, cylinder_tare_kg,
+                          mq6_baseline_v, gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg,
                           rated_capacity_kg, stability_tolerance_kg
                    FROM lpg_node_config WHERE gateway_id=%s""",
                 (gateway_id,),
@@ -1458,6 +1474,8 @@ def _dashboard_snapshot() -> Dict[str, Any]:
         if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
             return result
         gateway_id = gateway["gateway_id"]
+        gateway_alert_settings = _load_gateway_alert_settings(conn, gateway_id)
+        result["alert_settings"] = gateway_alert_settings
         lpg_configs, lpg_maint_sessions = _load_lpg_node_extras(conn, gateway_id)
         machine_incidents, machine_commands = _load_machine_extras(conn, gateway_id)
         with conn.cursor() as cursor:
@@ -1538,7 +1556,10 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                     or str(device.get("status") or "active").strip().lower() == "maintenance"
                     or bool(observation and observation.get("freshness") in ("fresh", "stale") and observation.get("maintenance_mode"))
                 )
-                node_cfg = lpg_interpreter.normalize_node_config(lpg_configs.get(device["source_id"]))
+                node_cfg = lpg_interpreter.normalize_node_config(
+                    lpg_configs.get(device["source_id"]),
+                    alert_settings=gateway_alert_settings,
+                )
                 gas_interpretation = None
                 lpg_cfg_summary = None
                 if device["device_type"] == "lpg_edge_node":

@@ -331,12 +331,21 @@ def _build_lpg_summaries_and_events(
         fresh = bool(obs and obs.get("freshness") == "fresh")
         live_ok = bool(obs and obs.get("freshness") in ("fresh", "stale"))
         values = (obs or {}).get("values") or {}
-        lpg_cfg = {
-            "gas_warn_ppm": row.get("gas_warn_ppm"),
-            "gas_crit_ppm": row.get("gas_crit_ppm"),
-            "low_lpg_warn_kg": row.get("low_lpg_warn_kg"),
-            "low_lpg_crit_kg": row.get("low_lpg_crit_kg"),
-        }
+        raw_branch_alerts = row.get("branch_lpg_alert_settings")
+        if isinstance(raw_branch_alerts, dict):
+            lpg_cfg = {
+                "gas_warn_ppm": raw_branch_alerts.get("gas_warn_ppm"),
+                "gas_crit_ppm": raw_branch_alerts.get("gas_crit_ppm"),
+                "low_lpg_warn_kg": raw_branch_alerts.get("low_lpg_warn_kg"),
+                "low_lpg_crit_kg": raw_branch_alerts.get("low_lpg_crit_kg"),
+            }
+        else:
+            lpg_cfg = {
+                "gas_warn_ppm": row.get("gas_warn_ppm"),
+                "gas_crit_ppm": row.get("gas_crit_ppm"),
+                "low_lpg_warn_kg": row.get("low_lpg_warn_kg"),
+                "low_lpg_crit_kg": row.get("low_lpg_crit_kg"),
+            }
         gas_info = _gas_interpretation_from_observation(obs, lpg_cfg)
         ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
         sample_at_iso = (obs or {}).get("sample_at") or checked_at_iso
@@ -1022,11 +1031,11 @@ def get_notifications(
                 """select d.id, d.branch_id, d.source_id, d.source_kind, d.label, d.capacity_kg, d.status,
                           o.record_id, o.gateway_receipt_at, o.source_recorded_at,
                           o.cloud_received_at, o.payload, o.quality,
-                          cfg.gas_warn_ppm, cfg.gas_crit_ppm, cfg.low_lpg_warn_kg, cfg.low_lpg_crit_kg,
+                          b.lpg_alert_settings as branch_lpg_alert_settings,
                           inc.id as active_incident_id
                    from public.devices d
+                   join public.branches b on b.id = d.branch_id and b.organization_id = d.organization_id
                    left join public.lpg_latest o on o.device_id = d.id
-                   left join public.lpg_node_config cfg on cfg.device_id = d.id
                    left join lateral (
                        select id from public.incidents inc
                        where inc.device_id = d.id

@@ -898,9 +898,19 @@ export interface LpgSafetySummary {
   uninitialized_nodes: number;
 }
 
+export interface LpgAlertSettings {
+  gas_warn_ppm: number;
+  gas_crit_ppm: number;
+  low_lpg_warn_kg: number | null;
+  low_lpg_crit_kg: number | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
 export interface LpgSafetySnapshot {
   branch_id: string;
   checked_at: string;
+  alert_settings?: LpgAlertSettings;
   devices: SafetyNodeDevice[];
   summary: LpgSafetySummary;
 }
@@ -1035,8 +1045,8 @@ export interface LpgAlertSettingsPayload {
 }
 
 export interface LpgAlertSettingsResponse {
-  source_id: string;
-  lpg_config: SafetyNodeLpgConfig;
+  branch_id: string;
+  alert_settings: LpgAlertSettings;
 }
 
 export async function getLpgMaintenanceStatus(
@@ -1129,16 +1139,15 @@ export async function setLpgTareWeight(
 
 export async function updateLpgAlertSettings(
   branchId: string,
-  sourceId: string,
   payload: LpgAlertSettingsPayload,
 ): Promise<Result<LpgAlertSettingsResponse>> {
   const result = await businessRequest<LpgAlertSettingsResponse>(
-    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/alert-settings`,
+    `/branches/${encodeURIComponent(branchId)}/lpg/alert-settings`,
     "PUT",
     payload,
   );
   if (!result.ok) return result;
-  if (!result.value || typeof result.value.source_id !== "string" || !result.value.lpg_config) {
+  if (!result.value || typeof result.value.branch_id !== "string" || !result.value.alert_settings) {
     return invalid();
   }
   return { ok: true, value: result.value };

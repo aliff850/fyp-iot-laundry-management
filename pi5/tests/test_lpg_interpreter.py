@@ -542,3 +542,18 @@ def test_weight_based_low_lpg_thresholds_and_hysteresis():
     assert tr["severity"] == "warning"
     assert tr["fault_code"] == "LPG_LOW"
     assert "3.50 kg" in tr["summary"]
+
+    # Branch/gateway-wide alert_settings overlay onto any node even without per-node config
+    overlaid = lpg_interpreter.normalize_node_config(
+        None,
+        alert_settings={
+            "lpg_gas_warn_ppm": 40.0,
+            "lpg_gas_crit_ppm": 160.0,
+            "lpg_low_warn_kg": 5.0,
+            "lpg_low_crit_kg": 1.5,
+        },
+    )
+    assert overlaid["gas_warn_ppm"] == 40.0
+    assert overlaid["gas_crit_ppm"] == 160.0
+    assert overlaid["low_lpg_warn_kg"] == 5.0
+    assert overlaid["low_lpg_crit_kg"] == 1.5

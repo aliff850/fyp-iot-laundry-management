@@ -351,20 +351,31 @@ class EdgeIngestionWorker:
         if not any(k in sensor_data for k in ("voltage", "mq6_raw_adc", "lpg_weight_kg", "gross_weight_kg")):
             return None, None
         cfg_row: Optional[Dict[str, Any]] = None
+        gw_alert_row: Optional[Dict[str, Any]] = None
         maint_row: Optional[Dict[str, Any]] = None
         device_capacity_kg: Optional[float] = None
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
                     """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
-                              gas_warn_ppm, gas_crit_ppm, low_lpg_warn_kg, low_lpg_crit_kg,
-                              cylinder_tare_kg, rated_capacity_kg
+                              gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg
                        FROM lpg_node_config WHERE gateway_id=%s AND source_id=%s""",
                     (self.gateway_id, source_id),
                 )
                 row = cursor.fetchone()
                 if isinstance(row, dict):
                     cfg_row = row
+                try:
+                    cursor.execute(
+                        """SELECT lpg_gas_warn_ppm, lpg_gas_crit_ppm, lpg_low_warn_kg, lpg_low_crit_kg
+                           FROM gateway_configuration WHERE gateway_id=%s""",
+                        (self.gateway_id,),
+                    )
+                    grow = cursor.fetchone()
+                    if isinstance(grow, dict) and "lpg_gas_warn_ppm" in grow:
+                        gw_alert_row = grow
+                except Exception:
+                    gw_alert_row = None
                 cursor.execute(
                     """SELECT session_id, session_kind FROM lpg_maintenance_sessions
                        WHERE gateway_id=%s AND source_id=%s AND status='active'
@@ -392,7 +403,7 @@ class EdgeIngestionWorker:
             quality["maintenance_session_kind"] = maint_row.get("session_kind") or "tank_swap"
             quality["alerts_paused"] = True
 
-        norm_cfg = lpg_interpreter.normalize_node_config(cfg_row)
+        norm_cfg = lpg_interpreter.normalize_node_config(cfg_row, alert_settings=gw_alert_row)
         effective_tare_kg = norm_cfg.get("cylinder_tare_kg")
         effective_cap_kg = norm_cfg.get("rated_capacity_kg")
         if effective_cap_kg is None and device_capacity_kg is not None and device_capacity_kg > 0:

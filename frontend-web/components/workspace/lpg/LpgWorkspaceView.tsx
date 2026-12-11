@@ -118,12 +118,13 @@ export function LpgWorkspaceView({
       <LpgSafetyPanel
         devices={snapshot.devices}
         branchId={branchId}
+        alertSettings={snapshot.alert_settings ?? null}
         onOpenDetails={(device) => setSelectedSourceId(device.source_id)}
         errorMessage={serviceError}
       />
 
       <LpgAlertSettingsSection
-        devices={snapshot.devices}
+        initialSettings={snapshot.alert_settings ?? null}
         branchId={branchId}
         actorName={defaultActorName ?? undefined}
         onSaved={refreshNow}

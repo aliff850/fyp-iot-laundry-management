@@ -46,20 +46,12 @@ def finite_float(value: Any) -> Optional[float]:
     return parsed if math.isfinite(parsed) else None
 
 
-def normalize_node_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def normalize_alert_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     cfg = raw or {}
-    vcc_v = finite_float(cfg.get("mq6_vcc_v"))
-    rl_kohm = finite_float(cfg.get("mq6_rl_kohm"))
-    divider_ratio = finite_float(cfg.get("mq6_divider_ratio"))
-    ro_kohm = finite_float(cfg.get("mq6_ro_kohm"))
-    baseline_v = finite_float(cfg.get("mq6_baseline_v"))
-    warn_ppm = finite_float(cfg.get("gas_warn_ppm"))
-    crit_ppm = finite_float(cfg.get("gas_crit_ppm"))
-    low_warn_kg = finite_float(cfg.get("low_lpg_warn_kg"))
-    low_crit_kg = finite_float(cfg.get("low_lpg_crit_kg"))
-    tare_kg = finite_float(cfg.get("cylinder_tare_kg"))
-    rated_cap_kg = finite_float(cfg.get("rated_capacity_kg"))
-    tol_kg = finite_float(cfg.get("stability_tolerance_kg"))
+    warn_ppm = finite_float(cfg.get("lpg_gas_warn_ppm") if "lpg_gas_warn_ppm" in cfg else cfg.get("gas_warn_ppm"))
+    crit_ppm = finite_float(cfg.get("lpg_gas_crit_ppm") if "lpg_gas_crit_ppm" in cfg else cfg.get("gas_crit_ppm"))
+    low_warn_kg = finite_float(cfg.get("lpg_low_warn_kg") if "lpg_low_warn_kg" in cfg else cfg.get("low_lpg_warn_kg"))
+    low_crit_kg = finite_float(cfg.get("lpg_low_crit_kg") if "lpg_low_crit_kg" in cfg else cfg.get("low_lpg_crit_kg"))
 
     resolved_warn = warn_ppm if warn_ppm and warn_ppm > 0 else DEFAULT_GAS_WARN_PPM
     resolved_crit = crit_ppm if crit_ppm and crit_ppm > resolved_warn else max(DEFAULT_GAS_CRIT_PPM, resolved_warn * 2.0)
@@ -71,6 +63,28 @@ def normalize_node_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         and resolved_low_crit_kg >= resolved_low_warn_kg
     ):
         resolved_low_crit_kg = None
+    return {
+        "gas_warn_ppm": resolved_warn,
+        "gas_crit_ppm": resolved_crit,
+        "low_lpg_warn_kg": resolved_low_warn_kg,
+        "low_lpg_crit_kg": resolved_low_crit_kg,
+    }
+
+
+def normalize_node_config(
+    raw: Optional[Dict[str, Any]],
+    alert_settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    cfg = raw or {}
+    vcc_v = finite_float(cfg.get("mq6_vcc_v"))
+    rl_kohm = finite_float(cfg.get("mq6_rl_kohm"))
+    divider_ratio = finite_float(cfg.get("mq6_divider_ratio"))
+    ro_kohm = finite_float(cfg.get("mq6_ro_kohm"))
+    baseline_v = finite_float(cfg.get("mq6_baseline_v"))
+    tare_kg = finite_float(cfg.get("cylinder_tare_kg"))
+    rated_cap_kg = finite_float(cfg.get("rated_capacity_kg"))
+    tol_kg = finite_float(cfg.get("stability_tolerance_kg"))
+    alerts = normalize_alert_settings(alert_settings if isinstance(alert_settings, dict) else cfg)
 
     return {
         "mq6_vcc_v": vcc_v if vcc_v and vcc_v > 0 else DEFAULT_MQ6_VCC_V,
@@ -78,10 +92,10 @@ def normalize_node_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "mq6_divider_ratio": divider_ratio if divider_ratio and divider_ratio > 0 else DEFAULT_MQ6_DIVIDER_RATIO,
         "mq6_ro_kohm": ro_kohm if ro_kohm and ro_kohm > 0 else None,
         "mq6_baseline_v": baseline_v if baseline_v and baseline_v > 0 else None,
-        "gas_warn_ppm": resolved_warn,
-        "gas_crit_ppm": resolved_crit,
-        "low_lpg_warn_kg": resolved_low_warn_kg,
-        "low_lpg_crit_kg": resolved_low_crit_kg,
+        "gas_warn_ppm": alerts["gas_warn_ppm"],
+        "gas_crit_ppm": alerts["gas_crit_ppm"],
+        "low_lpg_warn_kg": alerts["low_lpg_warn_kg"],
+        "low_lpg_crit_kg": alerts["low_lpg_crit_kg"],
         "cylinder_tare_kg": tare_kg if tare_kg is not None and tare_kg >= 0 else None,
         "rated_capacity_kg": rated_cap_kg if rated_cap_kg is not None and rated_cap_kg > 0 else None,
         "stability_tolerance_kg": tol_kg if tol_kg is not None and tol_kg > 0 else DEFAULT_STABILITY_TOLERANCE_KG,

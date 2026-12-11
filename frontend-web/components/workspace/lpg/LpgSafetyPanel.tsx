@@ -1,12 +1,13 @@
 "use client";
 
 import React from "react";
-import type { SafetyNodeDevice } from "@/lib/auth/business";
+import type { LpgAlertSettings, SafetyNodeDevice } from "@/lib/auth/business";
 import { LpgCylinderCard } from "./LpgCylinderCard";
 
 export interface LpgSafetyPanelProps {
   devices: SafetyNodeDevice[];
   branchId?: string;
+  alertSettings?: LpgAlertSettings | null;
   onOpenDetails?: (device: SafetyNodeDevice) => void;
   errorMessage?: string | null;
 }
@@ -14,6 +15,7 @@ export interface LpgSafetyPanelProps {
 export function LpgSafetyPanel({
   devices,
   branchId,
+  alertSettings,
   onOpenDetails,
   errorMessage,
 }: LpgSafetyPanelProps) {
@@ -50,6 +52,7 @@ export function LpgSafetyPanel({
                 key={device.source_id}
                 device={device}
                 branchId={branchId}
+                alertSettings={alertSettings}
                 onOpenDetails={onOpenDetails}
               />
             ))}

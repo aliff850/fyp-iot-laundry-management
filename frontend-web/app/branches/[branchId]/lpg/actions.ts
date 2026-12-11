@@ -150,13 +150,12 @@ export async function saveLpgNodeLabel(
 
 export async function updateBranchLpgAlertSettings(
   branchId: string,
-  sourceId: string,
   payload: LpgAlertSettingsPayload,
 ) {
-  if (!validBranch(branchId) || !validSource(sourceId)) {
-    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  if (!validBranch(branchId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch identity." };
   }
-  const result = await updateLpgAlertSettings(branchId, sourceId, payload);
+  const result = await updateLpgAlertSettings(branchId, payload);
   if (result.ok) {
     revalidatePath(`/branches/${branchId}/lpg`);
     revalidatePath(`/branches/${branchId}/overview`);
