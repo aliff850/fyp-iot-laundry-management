@@ -26,6 +26,12 @@ from customer_notifications import (
     send_transactional_email,
 )
 from lpg_operations import _utc_dt, _utc_iso
+from maintenance_schedules import (
+    BUSINESS_TIMEZONE,
+    advance_schedule_entries,
+    format_interval_label,
+    persist_rolled_schedules,
+)
 from notifications import PERMITTED_ROLES
 from onboarding import _database, _user
 
@@ -38,6 +44,43 @@ _DEFERRED_PUSH_PLAN: ContextVar["PushDispatchPlan | None"] = ContextVar(
 _RETRY_SWEEP_LOCK = threading.Lock()
 _LAST_RETRY_SWEEP_MONOTONIC = 0.0
 _RETRY_SWEEP_MIN_INTERVAL_SECONDS = 5.0
+_MAINT_PUSH_SWEEP_LOCK = threading.Lock()
+_LAST_MAINT_PUSH_SWEEP_MONOTONIC = 0.0
+_MAINT_PUSH_SWEEP_MIN_INTERVAL_SECONDS = 900.0
+
+PUSH_ALERT_PREF_KEYS: tuple[str, ...] = (
+    "machine_cycle_complete",
+    "machine_fault",
+    "customer_reports",
+    "maintenance_schedule",
+    "lpg_gas_leak",
+    "lpg_low_tank",
+    "maintenance_activity",
+)
+
+PUSH_PREF_KEY_TO_KINDS: dict[str, tuple[str, ...]] = {
+    "machine_cycle_complete": ("machine_completed",),
+    "machine_fault": ("machine_fault",),
+    "customer_reports": ("customer_report",),
+    "maintenance_schedule": ("machine_maintenance_due",),
+    "lpg_gas_leak": ("lpg_gas_warning", "lpg_gas_critical"),
+    "lpg_low_tank": ("lpg_low", "lpg_critical"),
+    "maintenance_activity": ("machine_maintenance", "machine_online", "lpg_maintenance", "lpg_online"),
+}
+
+PUSH_KIND_TO_PREF_KEY: dict[str, str] = {
+    kind: key for key, kinds in PUSH_PREF_KEY_TO_KINDS.items() for kind in kinds
+}
+
+CUSTOMER_REPORT_CATEGORY_LABELS: dict[str, str] = {
+    "machine_stopped": "Stopped mid-cycle",
+    "payment_issue": "Payment or start failure",
+    "door_locked": "Door / lid stuck",
+    "leak_or_noise": "Leak or unusual noise",
+    "not_heating": "Not drying / heating",
+    "damaged_or_dirty": "Damaged or dirty",
+    "other": "Issue reported",
+}
 
 PUSH_HTTP_TIMEOUT_SECONDS = 6
 MAX_PUSH_RETRY_ATTEMPTS = 4
@@ -119,7 +162,52 @@ class PushSubscriptionDeleteRequest(BaseModel):
 
 
 class PushPreferencesUpdateRequest(BaseModel):
-    email_fallback_enabled: bool
+    email_fallback_enabled: bool | None = None
+    alert_preferences: dict[str, bool] | None = None
+
+    @field_validator("alert_preferences")
+    @classmethod
+    def validate_alert_preferences(cls, value: dict[str, bool] | None) -> dict[str, bool] | None:
+        if value is None:
+            return None
+        unknown = [key for key in value.keys() if key not in PUSH_ALERT_PREF_KEYS]
+        if unknown:
+            raise ValueError(f"Unsupported push alert preference key(s): {', '.join(sorted(unknown))}")
+        return {key: bool(enabled) for key, enabled in value.items()}
+
+
+def _allowed_pref_keys_for_role(role: str | None) -> tuple[str, ...]:
+    if role == "machine_maintenance":
+        return (
+            "machine_cycle_complete",
+            "machine_fault",
+            "customer_reports",
+            "maintenance_schedule",
+            "maintenance_activity",
+        )
+    if role == "lpg_maintenance":
+        return (
+            "lpg_gas_leak",
+            "lpg_low_tank",
+            "maintenance_activity",
+        )
+    return PUSH_ALERT_PREF_KEYS
+
+
+def _normalize_alert_preferences(raw_prefs: Any, *, role: str | None = None) -> dict[str, bool]:
+    source = raw_prefs if isinstance(raw_prefs, dict) else {}
+    return {
+        key: (bool(source[key]) if isinstance(source.get(key), bool) else True)
+        for key in _allowed_pref_keys_for_role(role)
+    }
+
+
+def _user_allows_push_kind(raw_prefs: Any, kind: str) -> bool:
+    pref_key = PUSH_KIND_TO_PREF_KEY.get(kind)
+    if not pref_key or not isinstance(raw_prefs, dict):
+        return True
+    value = raw_prefs.get(pref_key)
+    return True if not isinstance(value, bool) else bool(value)
 
 
 def _vapid_config() -> dict[str, str] | None:
@@ -185,6 +273,8 @@ def _branch_label(conn, branch_id: UUID, organization_id: UUID) -> str:
 
 
 def _resolve_alert_url(category: str, branch_id: UUID, alert: dict[str, Any]) -> str:
+    if alert.get("kind") == "customer_report":
+        return f"/branches/{branch_id}/customer-reports"
     incident_id = alert.get("incident_id")
     if incident_id:
         return f"/branches/{branch_id}/incidents/{incident_id}"
@@ -199,6 +289,12 @@ def _build_push_payload_dict(
     alert: dict[str, Any],
 ) -> dict[str, Any]:
     incident_id = alert.get("incident_id")
+    report_id = alert.get("report_id")
+    tag = (
+        f"spinsense:customer_report:{branch_id}:{report_id}"
+        if alert.get("kind") == "customer_report" and report_id
+        else f"spinsense:{category}:{branch_id}:{alert['source_id']}:{alert['kind']}"
+    )
     return {
         "title": f"{alert['title']} | {branch_name}",
         "body": alert["detail"],
@@ -208,7 +304,8 @@ def _build_push_payload_dict(
         "kind": alert["kind"],
         "severity": alert["severity"],
         "incident_id": str(incident_id) if incident_id else None,
-        "tag": f"spinsense:{category}:{branch_id}:{alert['source_id']}:{alert['kind']}",
+        "report_id": str(report_id) if report_id else None,
+        "tag": tag,
         "url": _resolve_alert_url(category, branch_id, alert),
         "occurred_at": alert["occurred_at"],
     }
@@ -311,7 +408,10 @@ def _find_email_fallback_operators(
     category: str,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        """select p.user_id, p.full_name, au.email
+        """select p.user_id,
+                  p.full_name,
+                  au.email,
+                  coalesce(p.push_alert_preferences, '{}'::jsonb) as push_alert_preferences
            from public.profiles p
            join public.memberships m
              on m.user_id = p.user_id
@@ -367,11 +467,18 @@ def _dispatch_alerts_for_device(
 
     recipients = (
         conn.execute(
-            """select ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
+            """select ps.id,
+                      ps.user_id,
+                      ps.endpoint,
+                      ps.p256dh,
+                      ps.auth,
+                      coalesce(p.push_alert_preferences, '{}'::jsonb) as push_alert_preferences
                from public.push_subscriptions ps
                join public.memberships m
                  on m.user_id = ps.user_id
                 and m.organization_id = ps.organization_id
+               left join public.profiles p
+                 on p.user_id = ps.user_id
                left join public.branch_assignments ba
                  on ba.organization_id = ps.organization_id
                 and ba.branch_id = %s
@@ -408,11 +515,26 @@ def _dispatch_alerts_for_device(
         return plan if defer_delivery else 0
 
     branch_name = _branch_label(conn, branch_id, organization_id)
-    email_by_user = {row["user_id"]: row for row in email_operators}
-    sub_users = {sub["user_id"] for sub in recipients}
     sent_count = 0
 
     for alert in alerts:
+        alert_kind = str(alert.get("kind") or "")
+        eligible_recipients = [
+            sub
+            for sub in recipients
+            if _user_allows_push_kind(sub.get("push_alert_preferences"), alert_kind)
+        ]
+        eligible_email_operators = [
+            op
+            for op in email_operators
+            if _user_allows_push_kind(op.get("push_alert_preferences"), alert_kind)
+        ]
+        if not eligible_recipients and not eligible_email_operators:
+            continue
+
+        email_by_user = {row["user_id"]: row for row in eligible_email_operators}
+        sub_users = {sub["user_id"] for sub in eligible_recipients}
+
         payload_dict = _build_push_payload_dict(
             branch_id=branch_id,
             branch_name=branch_name,
@@ -424,7 +546,7 @@ def _dispatch_alerts_for_device(
         target_path = payload_dict["url"]
 
         # Operators opted into email fallback who currently have zero active push subscriptions
-        for op in email_operators:
+        for op in eligible_email_operators:
             if op["user_id"] not in sub_users:
                 email_task = {
                     "user_id": op["user_id"],
@@ -440,14 +562,14 @@ def _dispatch_alerts_for_device(
                 else:
                     _deliver_email_fallback(conn, **email_task)
 
-        if not recipients or not vapid:
+        if not eligible_recipients or not vapid:
             continue
 
         vapid_claims = {"sub": vapid["subject"]}
         user_had_push_success: dict[Any, bool] = {}
         user_attempted_push: set[Any] = set()
 
-        for sub in recipients:
+        for sub in eligible_recipients:
             user_id = sub["user_id"]
             if defer:
                 inserted = conn.execute(
@@ -748,13 +870,17 @@ def deliver_pending_push_attempts(
     return sent_count
 
 
-def dispatch_post_commit_async(plan: PushDispatchPlan | None = None) -> None:
+def dispatch_post_commit_async(
+    plan: PushDispatchPlan | None = None,
+    *,
+    include_schedule_sweep: bool = False,
+) -> None:
     """Run deferred push delivery and due retry sweep in a background daemon thread."""
     global _LAST_RETRY_SWEEP_MONOTONIC
     attempt_ids = list(plan.attempt_ids) if plan else []
     email_fallbacks = list(plan.email_fallbacks) if plan else []
     has_direct = bool(attempt_ids or email_fallbacks)
-    if not has_direct:
+    if not has_direct and not include_schedule_sweep:
         if not _vapid_config():
             return
         now_m = time.monotonic()
@@ -770,6 +896,8 @@ def dispatch_post_commit_async(plan: PushDispatchPlan | None = None) -> None:
                 limit=50,
                 email_fallbacks=email_fallbacks or None,
             )
+            if include_schedule_sweep:
+                evaluate_due_maintenance_schedules_push(force=False)
         except Exception:
             logger.debug("Background Web Push worker exited cleanly after error", exc_info=True)
 
@@ -1207,6 +1335,184 @@ def evaluate_and_dispatch_lpg_observation(
     )
 
 
+def evaluate_and_dispatch_customer_report(
+    conn,
+    *,
+    organization_id: UUID,
+    branch_id: UUID,
+    report: dict[str, Any],
+    defer_delivery: bool = False,
+) -> Any:
+    """Emit a safe non-PII machine-domain alert when a new customer problem report arrives."""
+    report_id = str(report.get("id") or "")
+    source_id = str(report.get("source_id") or report_id or "machine")
+    asset_name = str(report.get("asset_name") or source_id or "Machine").strip()
+    ref_code = str(report.get("reference_code") or "RPT").strip()
+    category_key = str(report.get("category") or "other").strip().lower()
+    cat_label = CUSTOMER_REPORT_CATEGORY_LABELS.get(category_key, category_key.replace("_", " ").capitalize())
+    created_utc = _utc_dt(report.get("created_at")) or datetime.now(timezone.utc)
+    occurred_iso = _utc_iso(created_utc) or created_utc.isoformat().replace("+00:00", "Z")
+
+    alert = {
+        "device_id": report_id,
+        "report_id": report_id,
+        "source_id": source_id,
+        "kind": "customer_report",
+        "severity": "warning",
+        "title": "Customer report received",
+        "detail": f"{asset_name} — {cat_label} ({ref_code})",
+        "occurred_at": occurred_iso,
+    }
+    return _dispatch_alerts_for_device(
+        conn,
+        organization_id=organization_id,
+        branch_id=branch_id,
+        category="machine",
+        alerts=[alert],
+        defer_delivery=defer_delivery,
+    )
+
+
+def evaluate_and_dispatch_machine_cycle(
+    conn,
+    *,
+    device: dict[str, Any],
+    cycle: Any,
+    is_test_run: bool = False,
+    defer_delivery: bool = False,
+) -> Any:
+    """Emit Web Push when a fresh machine cycle completes within the live freshness window."""
+    outcome = (getattr(cycle, "outcome", None) or "").strip().lower()
+    if outcome != "completed":
+        return PushDispatchPlan() if defer_delivery else 0
+
+    finished_utc = _utc_dt(getattr(cycle, "finished_at", None))
+    if finished_utc is None:
+        return PushDispatchPlan() if defer_delivery else 0
+
+    now_utc = datetime.now(timezone.utc)
+    if finished_utc < now_utc - timedelta(minutes=10):
+        return PushDispatchPlan() if defer_delivery else 0
+
+    finished_iso = _utc_iso(finished_utc) or finished_utc.isoformat().replace("+00:00", "Z")
+    source_id = str(device.get("source_id") or "")
+    label = str(device.get("label") or source_id or "Machine").strip()
+    program = str(getattr(cycle, "program_id", None) or getattr(cycle, "program", None) or "").strip()
+    running_seconds = int(getattr(cycle, "running_seconds", 0) or 0)
+    title = "Test run completed" if is_test_run else "Cycle completed"
+    prefix = f"Test run with {label}" if is_test_run else label
+    detail = (
+        f"{prefix} finished {program} ({running_seconds} s)"
+        if program
+        else f"{prefix} finished ({running_seconds} s)"
+    )
+
+    alert = {
+        "device_id": str(device["id"]),
+        "source_id": source_id,
+        "kind": "machine_completed",
+        "severity": "positive",
+        "title": title,
+        "detail": detail,
+        "occurred_at": finished_iso,
+    }
+    return _dispatch_alerts_for_device(
+        conn,
+        organization_id=device["organization_id"],
+        branch_id=device["branch_id"],
+        category="machine",
+        alerts=[alert],
+        defer_delivery=defer_delivery,
+    )
+
+
+def evaluate_due_maintenance_schedules_push(*, force: bool = False) -> int:
+    """Emit once-per-day Web Push alerts for active branches with due maintenance schedules."""
+    global _LAST_MAINT_PUSH_SWEEP_MONOTONIC
+    if not _vapid_config():
+        return 0
+
+    now_m = time.monotonic()
+    with _MAINT_PUSH_SWEEP_LOCK:
+        if not force and now_m - _LAST_MAINT_PUSH_SWEEP_MONOTONIC < _MAINT_PUSH_SWEEP_MIN_INTERVAL_SECONDS:
+            return 0
+        _LAST_MAINT_PUSH_SWEEP_MONOTONIC = now_m
+
+    sent_total = 0
+    today = datetime.now(BUSINESS_TIMEZONE).date()
+    today_iso = today.isoformat()
+
+    rolled_to_persist: list[tuple[UUID, UUID, list[dict[str, Any]]]] = []
+    try:
+        with _database() as conn:
+            branches = conn.execute(
+                """select id, organization_id, name, maintenance_schedules
+                   from public.branches
+                   where status = 'active'
+                     and jsonb_array_length(coalesce(maintenance_schedules, '[]'::jsonb)) > 0"""
+            ).fetchall()
+            for branch in branches or []:
+                raw_schedules = branch.get("maintenance_schedules")
+                rolled, changed = advance_schedule_entries(
+                    raw_schedules if isinstance(raw_schedules, list) else [],
+                    today,
+                )
+                if changed:
+                    rolled_to_persist.append((branch["organization_id"], branch["id"], rolled))
+                due_entries = [entry for entry in rolled if entry.get("next_due_date") == today_iso]
+                if not due_entries:
+                    continue
+                device_rows = conn.execute(
+                    """select source_id, label
+                       from public.devices
+                       where organization_id = %s
+                         and branch_id = %s
+                         and status = 'active'""",
+                    (branch["organization_id"], branch["id"]),
+                ).fetchall()
+                labels_map = {
+                    str(r["source_id"]): str(r.get("label") or r["source_id"])
+                    for r in (device_rows or [])
+                    if isinstance(r, dict) and r.get("source_id")
+                }
+                due_alerts = []
+                for entry in due_entries:
+                    interval_text = format_interval_label(int(entry["interval_days"])).lower()
+                    sids = [str(sid) for sid in (entry.get("machine_source_ids") or [])]
+                    target_labels = [labels_map.get(sid, sid) for sid in sids] or ["Branch machines"]
+                    due_alerts.append(
+                        {
+                            "device_id": f"maint-due:{branch['id']}:{entry['id']}",
+                            "source_id": str(entry["id"]),
+                            "kind": "machine_maintenance_due",
+                            "severity": "warning",
+                            "title": "Maintenance schedule due",
+                            "detail": (
+                                f"Scheduled {interval_text} maintenance is due today "
+                                f"({today_iso}) for {', '.join(target_labels)}."
+                            ),
+                            "occurred_at": today_iso,
+                        }
+                    )
+                if due_alerts:
+                    sent_total += int(
+                        _dispatch_alerts_for_device(
+                            conn,
+                            organization_id=branch["organization_id"],
+                            branch_id=branch["id"],
+                            category="machine",
+                            alerts=due_alerts,
+                            defer_delivery=False,
+                        )
+                        or 0
+                    )
+        for org_id, b_id, rolled_entries in rolled_to_persist:
+            persist_rolled_schedules(org_id, b_id, rolled_entries)
+    except Exception:
+        logger.debug("Due maintenance schedule push sweep failed", exc_info=True)
+    return sent_total
+
+
 @router.get("/push/public-key")
 def get_push_public_key(user=Depends(_user)):
     with _database(read_only=True) as conn:
@@ -1228,6 +1534,7 @@ def get_push_preferences(user=Depends(_user)):
             raise HTTPException(403, "An active operator membership is required")
         row = conn.execute(
             """select coalesce(p.push_email_fallback, false) as push_email_fallback,
+                      coalesce(p.push_alert_preferences, '{}'::jsonb) as push_alert_preferences,
                       au.email
                from public.profiles p
                left join auth.users au
@@ -1235,28 +1542,62 @@ def get_push_preferences(user=Depends(_user)):
                where p.user_id = %s""",
             (user["id"],),
         ).fetchone()
+    role = str(member["role"])
     return {
         "email_fallback_enabled": bool(row.get("push_email_fallback")) if isinstance(row, dict) else False,
         "email": row.get("email") if isinstance(row, dict) else None,
+        "role": role,
+        "alert_preferences": _normalize_alert_preferences(
+            row.get("push_alert_preferences") if isinstance(row, dict) else None,
+            role=role,
+        ),
     }
 
 
 @router.patch("/push/preferences")
 def update_push_preferences(body: PushPreferencesUpdateRequest, user=Depends(_user)):
+    if body.email_fallback_enabled is None and body.alert_preferences is None:
+        raise HTTPException(422, "Provide at least one preference field to update")
+
     with _database() as conn:
         member = _membership(conn, user["id"])
         if member["state"] != "active" or member["role"] not in PERMITTED_ROLES:
             raise HTTPException(403, "An active operator membership is required")
+        role = str(member["role"])
+        allowed_keys = set(_allowed_pref_keys_for_role(role))
+        prefs_patch = (
+            {
+                key: bool(enabled)
+                for key, enabled in body.alert_preferences.items()
+                if key in allowed_keys
+            }
+            if body.alert_preferences is not None
+            else {}
+        )
         row = conn.execute(
             """update public.profiles
-               set push_email_fallback = %s
+               set push_email_fallback = coalesce(%s, push_email_fallback),
+                   push_alert_preferences = coalesce(push_alert_preferences, '{}'::jsonb) || %s
                where user_id = %s
-               returning push_email_fallback""",
-            (body.email_fallback_enabled, user["id"]),
+               returning push_email_fallback, push_alert_preferences""",
+            (
+                bool(body.email_fallback_enabled)
+                if body.email_fallback_enabled is not None
+                else None,
+                Jsonb(prefs_patch),
+                user["id"],
+            ),
         ).fetchone()
     if not row:
         raise HTTPException(404, "Operator profile not found")
-    return {"email_fallback_enabled": bool(row["push_email_fallback"])}
+    return {
+        "email_fallback_enabled": bool(row["push_email_fallback"]),
+        "role": role,
+        "alert_preferences": _normalize_alert_preferences(
+            row.get("push_alert_preferences"),
+            role=role,
+        ),
+    }
 
 
 @router.post("/push/subscriptions")

@@ -8,6 +8,9 @@ import {
   urlBase64ToUint8Array,
 } from "@/components/workspace/notifications/pushClient";
 import {
+  getPushCategoryOptionsForRole,
+} from "@/components/workspace/notifications/PushNotificationToggle";
+import {
   buildActiveReadMarkers,
   computeUnreadNotifications,
   detectNotificationTransitions,
@@ -395,5 +398,74 @@ describe("Push-only service worker & Web Push helpers", () => {
     );
     expect(afterEscalation.unreadCount).toBe(1);
     expect(afterEscalation.hasCriticalUnread).toBe(true);
+  });
+
+  it("formats remote test run notifications and routes customer reports to branch reports", () => {
+    const idleSeed = detectNotificationTransitions(
+      null,
+      [makeDevice({ source_id: "washer-01", label: "Single washer 1", state: "IDLE" })],
+      "2026-12-11T01:00:00Z",
+    );
+    const startedStep = detectNotificationTransitions(
+      idleSeed.nextMap,
+      [
+        makeDevice({
+          source_id: "washer-01",
+          label: "Single washer 1",
+          state: "RUNNING",
+          program_id: "standard",
+          is_test_run: true,
+          sample_at: "2026-12-11T01:00:08Z",
+        }),
+      ],
+      "2026-12-11T01:00:08Z",
+    );
+    expect(startedStep.triggeredEvents).toHaveLength(1);
+    expect(startedStep.triggeredEvents[0].title).toBe("Test run started");
+    expect(startedStep.triggeredEvents[0].detail).toBe(
+      "Test run with Single washer 1 started Standard",
+    );
+
+    const customerReportEvent: WorkspaceNotificationEvent = {
+      id: "report:1212",
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "customer_report",
+      severity: "warning",
+      title: "Customer report received",
+      detail: "Single washer 1 — Stopped mid-cycle (RPT-12121212)",
+      source_id: "washer-01",
+      device_label: "Single washer 1",
+      report_id: "1212",
+      occurred_at: "2026-12-11T01:05:00Z",
+      active: true,
+    };
+    expect(notificationVisuals(customerReportEvent).kindLabel).toBe("Customer Report");
+    expect(notificationHref(customerReportEvent)).toBe(
+      `/branches/${BRANCH_A}/customer-reports`,
+    );
+  });
+
+  it("scopes device push alert category checkboxes cleanly by operator role", () => {
+    const ownerKeys = getPushCategoryOptionsForRole("owner").map((c) => c.key);
+    expect(ownerKeys).toEqual([
+      "machine_cycle_complete",
+      "machine_fault",
+      "customer_reports",
+      "maintenance_schedule",
+      "lpg_gas_leak",
+      "lpg_low_tank",
+      "maintenance_activity",
+    ]);
+
+    const machineKeys = getPushCategoryOptionsForRole("machine_maintenance").map((c) => c.key);
+    expect(machineKeys).toContain("machine_cycle_complete");
+    expect(machineKeys).toContain("customer_reports");
+    expect(machineKeys).not.toContain("lpg_gas_leak");
+    expect(machineKeys).not.toContain("lpg_low_tank");
+
+    const lpgKeys = getPushCategoryOptionsForRole("lpg_maintenance").map((c) => c.key);
+    expect(lpgKeys).toEqual(["lpg_gas_leak", "lpg_low_tank", "maintenance_activity"]);
   });
 });

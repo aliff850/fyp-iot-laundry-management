@@ -9,6 +9,7 @@ import {
   sendTestPushAlert,
   unregisterPushSubscription,
   updateEmailAlertFallback,
+  updatePushAlertPreferences,
 } from "@/app/notifications/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import {
@@ -20,10 +21,72 @@ import {
   urlBase64ToUint8Array,
   type PushCapabilityStatus,
 } from "@/components/workspace/notifications/pushClient";
+import type {
+  PushAlertPreferenceKey,
+  PushAlertPreferencesMap,
+} from "@/lib/auth/business";
 import { Button } from "@/components/ui";
 
 interface PushNotificationToggleProps {
   variant?: "inline" | "card";
+  userRole?: string | null;
+}
+
+export interface PushAlertCategoryOption {
+  key: PushAlertPreferenceKey;
+  label: string;
+  roles: readonly string[];
+}
+
+export const PUSH_ALERT_CATEGORY_OPTIONS: readonly PushAlertCategoryOption[] = [
+  {
+    key: "machine_cycle_complete",
+    label: "Machine cycle complete",
+    roles: ["owner", "branch_manager", "machine_maintenance"],
+  },
+  {
+    key: "machine_fault",
+    label: "Machine faults",
+    roles: ["owner", "branch_manager", "machine_maintenance"],
+  },
+  {
+    key: "customer_reports",
+    label: "Customer reports",
+    roles: ["owner", "branch_manager", "machine_maintenance"],
+  },
+  {
+    key: "maintenance_schedule",
+    label: "Maintenance schedules",
+    roles: ["owner", "branch_manager", "machine_maintenance"],
+  },
+  {
+    key: "lpg_gas_leak",
+    label: "LPG gas leak",
+    roles: ["owner", "branch_manager", "lpg_maintenance"],
+  },
+  {
+    key: "lpg_low_tank",
+    label: "Low tank warnings",
+    roles: ["owner", "branch_manager", "lpg_maintenance"],
+  },
+  {
+    key: "maintenance_activity",
+    label: "Maintenance status & recovery",
+    roles: ["owner", "branch_manager", "machine_maintenance", "lpg_maintenance"],
+  },
+];
+
+export function getPushCategoryOptionsForRole(
+  role: string | null | undefined,
+): PushAlertCategoryOption[] {
+  const cleanRole = (role || "").trim().toLowerCase();
+  if (!cleanRole) {
+    return [...PUSH_ALERT_CATEGORY_OPTIONS];
+  }
+  const filtered = PUSH_ALERT_CATEGORY_OPTIONS.filter((item) =>
+    item.roles.includes(cleanRole),
+  );
+  return filtered.length > 0 ? filtered : [...PUSH_ALERT_CATEGORY_OPTIONS];
 }
 
 export interface PushStatusPresentation {
@@ -95,7 +158,10 @@ export function describePushStatus(status: PushCapabilityStatus): PushStatusPres
   }
 }
 
-export function PushNotificationToggle({ variant = "inline" }: PushNotificationToggleProps) {
+export function PushNotificationToggle({
+  variant = "inline",
+  userRole = null,
+}: PushNotificationToggleProps) {
   const { notify } = useActionToast();
   const [status, setStatus] = useState<PushCapabilityStatus>("checking");
   const [publicKey, setPublicKey] = useState<string | null>(null);
@@ -104,8 +170,11 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
   const [feedback, setFeedback] = useState<string | null>(null);
   const [emailFallbackEnabled, setEmailFallbackEnabled] = useState<boolean>(false);
   const [operatorEmail, setOperatorEmail] = useState<string | null>(null);
-  const [emailPrefsLoaded, setEmailPrefsLoaded] = useState<boolean>(false);
+  const [prefsLoaded, setPrefsLoaded] = useState<boolean>(false);
   const [savingEmailPref, setSavingEmailPref] = useState<boolean>(false);
+  const [effectiveRole, setEffectiveRole] = useState<string | null>(userRole ?? null);
+  const [alertPreferences, setAlertPreferences] = useState<PushAlertPreferencesMap>({});
+  const [savingPrefKey, setSavingPrefKey] = useState<PushAlertPreferenceKey | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,7 +191,11 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           if (prefsRes && prefsRes.ok) {
             setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
             setOperatorEmail(prefsRes.data.email);
-            setEmailPrefsLoaded(true);
+            if (prefsRes.data.role) setEffectiveRole(prefsRes.data.role);
+            if (prefsRes.data.alert_preferences) {
+              setAlertPreferences(prefsRes.data.alert_preferences);
+            }
+            setPrefsLoaded(true);
           }
         }
         return;
@@ -135,7 +208,11 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
           if (prefsRes && prefsRes.ok) {
             setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
             setOperatorEmail(prefsRes.data.email);
-            setEmailPrefsLoaded(true);
+            if (prefsRes.data.role) setEffectiveRole(prefsRes.data.role);
+            if (prefsRes.data.alert_preferences) {
+              setAlertPreferences(prefsRes.data.alert_preferences);
+            }
+            setPrefsLoaded(true);
           }
         }
         return;
@@ -152,7 +229,11 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
       if (prefsRes && prefsRes.ok) {
         setEmailFallbackEnabled(prefsRes.data.email_fallback_enabled);
         setOperatorEmail(prefsRes.data.email);
-        setEmailPrefsLoaded(true);
+        if (prefsRes.data.role) setEffectiveRole(prefsRes.data.role);
+        if (prefsRes.data.alert_preferences) {
+          setAlertPreferences(prefsRes.data.alert_preferences);
+        }
+        setPrefsLoaded(true);
       }
 
       if (!keyResult.ok) {
@@ -382,7 +463,48 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
     }
   }
 
+  async function handleToggleAlertPreference(
+    key: PushAlertPreferenceKey,
+    label: string,
+    nextChecked: boolean,
+  ) {
+    if (savingPrefKey) return;
+    const prevValue = alertPreferences[key] !== false;
+    setAlertPreferences((curr) => ({ ...curr, [key]: nextChecked }));
+    setSavingPrefKey(key);
+    try {
+      const res = await updatePushAlertPreferences({ [key]: nextChecked });
+      if (!res.ok) {
+        setAlertPreferences((curr) => ({ ...curr, [key]: prevValue }));
+        notify({
+          id: `push-cat-${key}`,
+          kind: "error",
+          title: "Push preference update failed",
+          message: res.message,
+        });
+        return;
+      }
+      if (res.alertPreferences) {
+        setAlertPreferences(res.alertPreferences);
+      }
+      if (res.role) {
+        setEffectiveRole(res.role);
+      }
+      notify({
+        id: `push-cat-${key}`,
+        kind: "success",
+        title: nextChecked ? `${label} enabled` : `${label} muted`,
+        message: nextChecked
+          ? "Device push alerts are active for this category."
+          : "Device push alerts muted for this category. In-app notifications remain active.",
+      });
+    } finally {
+      setSavingPrefKey(null);
+    }
+  }
+
   const meta = describePushStatus(status);
+  const categoryOptions = getPushCategoryOptionsForRole(effectiveRole ?? userRole);
 
   if (variant === "inline") {
     return (
@@ -437,21 +559,17 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
       className="rounded-xl border border-rule bg-surface p-5 sm:p-6"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 id="push-alerts-heading" className="text-base font-semibold text-ink">
-            Device Push Alerts
-          </h2>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 id="push-alerts-heading" className="text-base font-semibold text-ink">
+              Push notifications
+            </h2>
+            <span className={`rounded-lg border px-2.5 py-0.5 text-xs font-medium ${meta.badgeClass}`}>
+              {meta.label}
+            </span>
+          </div>
           <p className="mt-1 text-xs text-muted">{meta.detail}</p>
         </div>
-        <span className={`self-start rounded-lg border px-2.5 py-1 text-xs font-medium sm:self-center ${meta.badgeClass}`}>
-          {meta.label}
-        </span>
-      </div>
-
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-muted">
-          Covers machine faults, LPG gas or low-tank warnings, and equipment maintenance transitions.
-        </p>
 
         {meta.canToggle && (
           <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
@@ -476,7 +594,7 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
                   disabled={busy || testing}
                   onClick={handleDisable}
                 >
-                  {busy ? "Disabling…" : "Disable on this device"}
+                  {busy ? "Turning off…" : "Turn off"}
                 </Button>
               </>
             ) : (
@@ -488,14 +606,56 @@ export function PushNotificationToggle({ variant = "inline" }: PushNotificationT
                 disabled={busy}
                 onClick={handleEnable}
               >
-                {busy ? "Enabling…" : "Enable on this device"}
+                {busy ? "Turning on…" : "Turn on"}
               </Button>
             )}
           </div>
         )}
       </div>
 
-      {emailPrefsLoaded && (
+      <div className="mt-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-medium text-ink">Push Alert Categories</h3>
+          <p className="mt-1 text-xs text-muted">
+            Applies only to device push notifications; in-app notifications are unchanged.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {categoryOptions.map((item) => {
+            const checked = alertPreferences[item.key] !== false;
+            const isSaving = savingPrefKey === item.key;
+            return (
+              <label
+                key={item.key}
+                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-line bg-raised px-3.5 py-2.5 text-sm text-ink transition-colors hover:border-muted/60 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={Boolean(savingPrefKey)}
+                  onChange={(event) =>
+                    void handleToggleAlertPreference(
+                      item.key,
+                      item.label,
+                      event.target.checked,
+                    )
+                  }
+                  className="size-4 shrink-0 rounded border-line bg-surface accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                />
+                <span className="min-w-0 flex-1 font-medium leading-snug text-ink">
+                  {item.label}
+                </span>
+                {isSaving && (
+                  <span className="shrink-0 text-xs text-muted">Saving…</span>
+                )}
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      {prefsLoaded && (
         <div className="mt-5 flex flex-col gap-3 border-t border-rule pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-start gap-2.5">
             <Mail className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />

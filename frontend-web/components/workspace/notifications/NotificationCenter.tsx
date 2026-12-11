@@ -80,6 +80,15 @@ function NotificationKindIcon({
   if (kind === "machine_fault") {
     return <AlertTriangle className={`${className} text-negative`} aria-hidden="true" />;
   }
+  if (kind === "customer_report") {
+    const tone =
+      severity === "positive"
+        ? "text-positive"
+        : severity === "neutral"
+          ? "text-muted"
+          : "text-warning";
+    return <AlertTriangle className={`${className} ${tone}`} aria-hidden="true" />;
+  }
   if (kind === "machine_completed" || kind === "machine_online" || kind === "lpg_online") {
     return <CheckCircle2 className={`${className} text-positive`} aria-hidden="true" />;
   }

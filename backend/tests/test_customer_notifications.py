@@ -86,3 +86,34 @@ def test_notify_email_via_resend_and_graceful_unconfigured(monkeypatch):
     assert captured["json"]["to"] == ["hafiz@example.com"]
     assert captured["json"]["from"] == "SpinSense <support@spinsense.test>"
     assert "SpinSense" in captured["json"]["html"]
+
+
+def test_email_templates_use_spinsense_theme_tokens_without_legacy_blue():
+    _subj_t, _text_t, ticket_html = customer_notifications.build_ticket_closed_email(
+        reference_code="RPT-55555555",
+        branch_name="MSU Shah Alam",
+        asset_name="Single washer 1",
+        action="resolve",
+        resolution_reason="Cleared drain trap.",
+        reporter_name="Aina",
+    )
+    _subj_a, _text_a, alert_html = customer_notifications.build_operator_alert_email(
+        title="LPG gas leak critical",
+        branch_name="MSU Shah Alam",
+        detail="Main Tank estimated 950 ppm",
+        severity="negative",
+        target_url="https://spinsense.app/branches/1/lpg",
+        recipient_name="Aliff",
+    )
+
+    for html_doc in (ticket_html, alert_html):
+        assert "#aa2a46" in html_doc
+        assert "#d62d4c" in html_doc
+        assert "#121318" in html_doc
+        assert "#181a20" in html_doc
+        assert "#22252e" in html_doc
+        assert "#14243a" not in html_doc
+        assert "#38bdf8" not in html_doc
+        assert "#233f62" not in html_doc
+        assert "#ef6268" not in html_doc
+    assert "#ff8a80" in alert_html

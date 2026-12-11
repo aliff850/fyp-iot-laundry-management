@@ -84,6 +84,7 @@ def test_owner_receives_multi_branch_machine_and_lpg_events_with_branch_names(mo
         ],
         [],
         [],
+        [],
         [
             {
                 "id": DEV_L1,
@@ -154,6 +155,7 @@ def test_machine_specialist_scoped_to_machines_and_blocked_from_lpg(monkeypatch)
                 },
             }
         ],
+        [],
         [],
         [],
         [],
@@ -255,6 +257,7 @@ def test_lowercase_esp32_states_and_durable_fault_incidents_logged_without_dupli
                 },
             },
         ],
+        [],
         [],
         [],
         [],
@@ -365,6 +368,7 @@ def test_durable_machine_and_lpg_maintenance_history_shown_after_returning_to_id
                 "active_incident_id": None,
             }
         ],
+        [],
         # Completed maintenance work log
         [
             {
@@ -503,6 +507,7 @@ def test_maintenance_due_emits_single_deterministic_notification_and_rolls_overd
         [],
         [],
         [],
+        [],
     ]
     monkeypatch.setattr(notifications, "_database", _mock_db(conn))
     monkeypatch.setattr(
@@ -595,3 +600,89 @@ def test_notifications_read_state_persisted_and_low_lpg_warning_emitted(monkeypa
         assert "insert into public.user_notification_states" in conn.execute.call_args_list[-1].args[0]
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_remote_test_run_wording_and_customer_report_events(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=6)
+    report_id = UUID("12121212-1212-1212-1212-121212121212")
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [
+            {
+                "id": DEV_M1,
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "device_type": "washer",
+                "source_kind": "simulated",
+                "label": "Single washer 1",
+                "status": "active",
+                "cloud_seen_at": recent,
+                "gateway_seen_at": recent,
+                "last_start_actor_id": USER,
+                "last_start_at": recent,
+                "last_cycle_finished_at": now - timedelta(minutes=20),
+                "state_payload": {
+                    "state": "RUNNING",
+                    "settings": {"program_id": "standard"},
+                    "programs": {"standard": {"name": "Standard"}},
+                },
+            }
+        ],
+        [
+            {
+                "cycle_id": CYCLE_1,
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "label": "Single washer 1",
+                "program_id": "standard",
+                "running_seconds": 120,
+                "outcome": "completed",
+                "started_at": now - timedelta(minutes=25),
+                "finished_at": now - timedelta(minutes=20),
+                "is_test_run": True,
+            }
+        ],
+        [],
+        [
+            {
+                "id": report_id,
+                "reference_code": "RPT-12121212",
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "asset_name": "Single washer 1",
+                "category": "machine_stopped",
+                "status": "received",
+                "created_at": recent,
+            }
+        ],
+        [],
+        [],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("owner", "active"))
+
+    res = notifications.get_notifications(category="all", branch_id=None, limit=100, user={"id": USER})
+
+    assert res["devices"][0]["is_test_run"] is True
+    by_id = {ev["id"]: ev for ev in res["events"]}
+
+    running_ev = by_id[f"live:{BRANCH_A}:machine:washer-01:running"]
+    assert running_ev["title"] == "Test run started"
+    assert running_ev["detail"] == "Test run with Single washer 1 started Standard"
+    assert running_ev["is_test_run"] is True
+
+    cycle_ev = by_id[f"cycle:{BRANCH_A}:{CYCLE_1}:completed"]
+    assert cycle_ev["title"] == "Test run completed"
+    assert cycle_ev["detail"] == "Test run with Single washer 1 finished Standard (120 s)"
+    assert cycle_ev["is_test_run"] is True
+
+    report_ev = by_id[f"report:{report_id}"]
+    assert report_ev["kind"] == "customer_report"
+    assert report_ev["href"] == f"/branches/{BRANCH_A}/customer-reports"
+    assert report_ev["reference_code"] == "RPT-12121212"
+    assert "Single washer 1" in report_ev["detail"]

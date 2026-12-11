@@ -1798,6 +1798,7 @@ export interface NotificationDeviceSummary {
   type: string;
   status: string;
   maintenance_mode: boolean;
+  is_test_run?: boolean;
   freshness: string;
   state: string;
   fault_code: string | null;
@@ -1822,6 +1823,8 @@ export interface WorkspaceNotificationEvent {
   source_id: string;
   device_label: string;
   incident_id?: string | null;
+  report_id?: string | null;
+  href?: string | null;
   occurred_at: string;
   active: boolean;
 }
@@ -2010,9 +2013,33 @@ export async function deletePushSubscription(endpoint: string): Promise<Result<{
   return { ok: true, value: result.value };
 }
 
+export type PushAlertPreferenceKey =
+  | "machine_cycle_complete"
+  | "machine_fault"
+  | "customer_reports"
+  | "maintenance_schedule"
+  | "lpg_gas_leak"
+  | "lpg_low_tank"
+  | "maintenance_activity";
+
+export type PushAlertPreferencesMap = Partial<Record<PushAlertPreferenceKey, boolean>>;
+
 export interface PushPreferencesResponse {
   email_fallback_enabled: boolean;
   email: string | null;
+  role?: string;
+  alert_preferences?: PushAlertPreferencesMap;
+}
+
+export interface PushPreferencesUpdatePayload {
+  email_fallback_enabled?: boolean;
+  alert_preferences?: PushAlertPreferencesMap;
+}
+
+export interface PushPreferencesUpdateResponse {
+  email_fallback_enabled: boolean;
+  role?: string;
+  alert_preferences?: PushAlertPreferencesMap;
 }
 
 export async function getPushPreferences(): Promise<Result<PushPreferencesResponse>> {
@@ -2025,12 +2052,14 @@ export async function getPushPreferences(): Promise<Result<PushPreferencesRespon
 }
 
 export async function updatePushPreferences(
-  emailFallbackEnabled: boolean,
-): Promise<Result<{ email_fallback_enabled: boolean }>> {
-  const result = await businessRequest<{ email_fallback_enabled: boolean }>(
+  payload: boolean | PushPreferencesUpdatePayload,
+): Promise<Result<PushPreferencesUpdateResponse>> {
+  const body: PushPreferencesUpdatePayload =
+    typeof payload === "boolean" ? { email_fallback_enabled: payload } : payload;
+  const result = await businessRequest<PushPreferencesUpdateResponse>(
     "/push/preferences",
     "PATCH",
-    { email_fallback_enabled: emailFallbackEnabled },
+    body,
   );
   if (!result.ok) return result;
   if (!result.value || typeof result.value.email_fallback_enabled !== "boolean") {

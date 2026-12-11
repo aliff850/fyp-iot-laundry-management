@@ -104,54 +104,94 @@ def upload_machine_cycles(body: EdgeCycleBatch, gateway=Depends(_gateway)):
         raise HTTPException(403, "Gateway is not active")
     if len({cycle.cycle_id for cycle in body.cycles}) != len(body.cycles):
         raise HTTPException(422, "Repeated cycle ID in batch")
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_machine_cycle,
+    )
+
     acknowledged = []
     rejected = []
-    with _database() as conn:
-        for cycle in body.cycles:
-            days = [(day.local_date, day.running_seconds) for day in cycle.daily_runtime]
-            if (cycle.started_at.tzinfo is None or cycle.finished_at.tzinfo is None
-                    or cycle.finished_at < cycle.started_at
-                    or len({day for day, _ in days}) != len(days)
-                    or sum(seconds for _, seconds in days) != cycle.running_seconds):
-                rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Invalid cycle timing or allocation"})
-                continue
-            with conn.transaction():
-                conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                             (str(cycle.cycle_id),))
-                device = _active_device(conn, gateway["id"], cycle.source_id)
-                if not device:
-                    rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Approved simulator not found"})
+    now_utc = datetime.now(timezone.utc)
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            for cycle in body.cycles:
+                days = [(day.local_date, day.running_seconds) for day in cycle.daily_runtime]
+                if (cycle.started_at.tzinfo is None or cycle.finished_at.tzinfo is None
+                        or cycle.finished_at < cycle.started_at
+                        or len({day for day, _ in days}) != len(days)
+                        or sum(seconds for _, seconds in days) != cycle.running_seconds):
+                    rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Invalid cycle timing or allocation"})
                     continue
-                stored = conn.execute("""select device_id,program_id,price_myr,target_seconds,running_seconds,
-                    outcome,started_at,finished_at from public.machine_cycles
-                    where gateway_id=%s and cycle_id=%s for update""",
-                    (gateway["id"], cycle.cycle_id)).fetchone()
-                expected = (device["id"], cycle.program_id, cycle.price_myr,
-                    cycle.target_seconds, cycle.running_seconds, cycle.outcome,
-                    cycle.started_at, cycle.finished_at)
-                if stored:
-                    existing_days = conn.execute("""select local_date,running_seconds from public.machine_cycle_daily_runtime
-                        where gateway_id=%s and cycle_id=%s order by local_date""",
-                        (gateway["id"], cycle.cycle_id)).fetchall()
-                    actual = tuple(stored[key] for key in ("device_id", "program_id", "price_myr",
-                        "target_seconds", "running_seconds", "outcome", "started_at", "finished_at"))
-                    if actual != expected or [(r["local_date"], r["running_seconds"]) for r in existing_days] != sorted(days):
-                        rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Conflicting cycle ID"})
+                with conn.transaction():
+                    conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                 (str(cycle.cycle_id),))
+                    device = _active_device(conn, gateway["id"], cycle.source_id)
+                    if not device:
+                        rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Approved simulator not found"})
                         continue
-                else:
-                    conn.execute("""insert into public.machine_cycles
-                        (gateway_id,cycle_id,device_id,branch_id,organization_id,program_id,price_myr,
-                         target_seconds,running_seconds,outcome,started_at,finished_at)
-                        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                        (gateway["id"], cycle.cycle_id, device["id"], gateway["branch_id"],
-                         gateway["organization_id"], cycle.program_id, cycle.price_myr,
-                         cycle.target_seconds, cycle.running_seconds, cycle.outcome,
-                         cycle.started_at, cycle.finished_at))
-                    for day, seconds in days:
-                        conn.execute("""insert into public.machine_cycle_daily_runtime
-                            (gateway_id,cycle_id,local_date,running_seconds) values (%s,%s,%s,%s)""",
-                            (gateway["id"], cycle.cycle_id, day, seconds))
-                acknowledged.append(str(cycle.cycle_id))
+                    stored = conn.execute("""select device_id,program_id,price_myr,target_seconds,running_seconds,
+                        outcome,started_at,finished_at from public.machine_cycles
+                        where gateway_id=%s and cycle_id=%s for update""",
+                        (gateway["id"], cycle.cycle_id)).fetchone()
+                    expected = (device["id"], cycle.program_id, cycle.price_myr,
+                        cycle.target_seconds, cycle.running_seconds, cycle.outcome,
+                        cycle.started_at, cycle.finished_at)
+                    if stored:
+                        existing_days = conn.execute("""select local_date,running_seconds from public.machine_cycle_daily_runtime
+                            where gateway_id=%s and cycle_id=%s order by local_date""",
+                            (gateway["id"], cycle.cycle_id)).fetchall()
+                        actual = tuple(stored[key] for key in ("device_id", "program_id", "price_myr",
+                            "target_seconds", "running_seconds", "outcome", "started_at", "finished_at"))
+                        if actual != expected or [(r["local_date"], r["running_seconds"]) for r in existing_days] != sorted(days):
+                            rejected.append({"cycle_id": str(cycle.cycle_id), "reason": "Conflicting cycle ID"})
+                            continue
+                    else:
+                        conn.execute("""insert into public.machine_cycles
+                            (gateway_id,cycle_id,device_id,branch_id,organization_id,program_id,price_myr,
+                             target_seconds,running_seconds,outcome,started_at,finished_at)
+                            values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                            (gateway["id"], cycle.cycle_id, device["id"], gateway["branch_id"],
+                             gateway["organization_id"], cycle.program_id, cycle.price_myr,
+                             cycle.target_seconds, cycle.running_seconds, cycle.outcome,
+                             cycle.started_at, cycle.finished_at))
+                        for day, seconds in days:
+                            conn.execute("""insert into public.machine_cycle_daily_runtime
+                                (gateway_id,cycle_id,local_date,running_seconds) values (%s,%s,%s,%s)""",
+                                (gateway["id"], cycle.cycle_id, day, seconds))
+                        if (
+                            cycle.outcome == "completed"
+                            and cycle.finished_at >= now_utc - timedelta(minutes=10)
+                        ):
+                            try:
+                                test_cmd = conn.execute(
+                                    """select 1
+                                       from public.machine_commands
+                                       where device_id = %s
+                                         and action = 'start'
+                                         and status = 'succeeded'
+                                         and actor_user_id is not null
+                                         and coalesce(result_at, dispatched_at, issued_at)
+                                             between %s - interval '60 seconds' and %s
+                                       limit 1""",
+                                    (device["id"], cycle.started_at, cycle.finished_at),
+                                ).fetchone()
+                                is_test_run = bool(isinstance(test_cmd, dict) or test_cmd)
+                                with conn.transaction():
+                                    evaluate_and_dispatch_machine_cycle(
+                                        conn,
+                                        device=device,
+                                        cycle=cycle,
+                                        is_test_run=is_test_run,
+                                    )
+                            except Exception as exc:
+                                logger.warning(
+                                    "Machine cycle Web Push evaluation skipped (%s)",
+                                    type(exc).__name__,
+                                )
+                    acknowledged.append(str(cycle.cycle_id))
+    if push_plan.has_work:
+        dispatch_post_commit_async(push_plan)
     return {"accepted_cycle_ids": acknowledged, "rejected": rejected}
 
 
@@ -332,6 +372,12 @@ def poll_machine_commands(gateway=Depends(_gateway)):
                 else None,
             }
         commands.append(item)
+    try:
+        from push_notifications import dispatch_post_commit_async
+
+        dispatch_post_commit_async(include_schedule_sweep=True)
+    except Exception:
+        logger.debug("Scheduled maintenance push sweep skipped", exc_info=True)
     return {"commands": commands}
 
 

@@ -65,9 +65,9 @@ def build_ticket_closed_email(
     """Return (subject, plain_text, html_body) formatted in the SpinSense dark interface theme."""
     is_resolved = action == "resolve"
     status_label = "Resolved" if is_resolved else "Closed"
-    status_bg = "rgba(104, 201, 163, 0.14)" if is_resolved else "rgba(179, 183, 194, 0.14)"
-    status_border = "#68c9a3" if is_resolved else "#8b90a0"
-    status_color = "#68c9a3" if is_resolved else "#b3b7c2"
+    status_bg = "#181a20"
+    status_border = "#68c9a3" if is_resolved else "#9ea7b8"
+    status_color = "#68c9a3" if is_resolved else "#d4d7e0"
 
     ref = (reference_code or "Support Ticket").strip()
     branch = (branch_name or "SpinSense Laundromat").strip()
@@ -100,8 +100,8 @@ def build_ticket_closed_email(
         logo_cell = (
             '<td width="44" valign="middle" style="padding-right:12px;">'
             '<div style="width:36px;height:36px;line-height:36px;text-align:center;'
-            'border-radius:8px;background-color:#233f62;border:1px solid #38bdf8;'
-            'color:#38bdf8;font-weight:800;font-size:16px;'
+            'border-radius:8px;background-color:#8c2038;border:1px solid #d62d4c;'
+            'color:#ffffff;font-weight:800;font-size:16px;'
             "font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;\">S</div>"
             "</td>"
         )
@@ -113,22 +113,22 @@ def build_ticket_closed_email(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html_escape(subject)}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#121318;color:#f2f3f5;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<body style="margin:0;padding:0;background-color:#121318;color:#ffffff;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#121318;padding:24px 12px;">
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#181a20;border:1px solid #2a2e39;border-radius:12px;overflow:hidden;">
-          <!-- SpinSense Navy Header -->
+          <!-- SpinSense Crimson Header -->
           <tr>
-            <td style="background-color:#14243a;border-bottom:1px solid #2a2e39;padding:20px 24px;">
+            <td style="background-color:#aa2a46;border-bottom:1px solid #2a2e39;padding:20px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
                   {logo_cell}
                   <td valign="middle">
-                    <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#f2f3f5;line-height:1.2;">
-                      Spin<span style="color:#38bdf8;">Sense</span>
+                    <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;line-height:1.2;">
+                      SpinSense
                     </div>
-                    <div style="font-size:12px;color:#b3b7c2;margin-top:2px;">
+                    <div style="font-size:12px;color:#f5d5dc;margin-top:2px;">
                       Customer Support Update
                     </div>
                   </td>
@@ -145,48 +145,48 @@ def build_ticket_closed_email(
           <!-- Main Content -->
           <tr>
             <td style="padding:24px;">
-              <p style="margin:0 0 12px 0;font-size:15px;font-weight:600;color:#f2f3f5;">
+              <p style="margin:0 0 12px 0;font-size:15px;font-weight:600;color:#ffffff;">
                 {html_escape(greeting)}
               </p>
-              <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#b3b7c2;">
-                Your support ticket has been updated and marked as <strong style="color:#f2f3f5;">{html_escape(status_label)}</strong>.
+              <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#d4d7e0;">
+                Your support ticket has been updated and marked as <strong style="color:#ffffff;">{html_escape(status_label)}</strong>.
               </p>
 
               <!-- Ticket Metadata Well -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#22252e;border:1px solid #2a2e39;border-radius:8px;margin-bottom:20px;">
                 <tr>
                   <td style="padding:14px 16px;border-bottom:1px solid #2a2e39;">
-                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">Ticket Reference</div>
-                    <div style="font-size:14px;font-weight:700;color:#38bdf8;margin-top:2px;">{html_escape(ref)}</div>
+                    <div style="font-size:11px;color:#9ea7b8;text-transform:uppercase;letter-spacing:0.04em;">Ticket Reference</div>
+                    <div style="font-size:14px;font-weight:700;color:#ffffff;margin-top:2px;">{html_escape(ref)}</div>
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:14px 16px;border-bottom:1px solid #2a2e39;">
-                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">Branch</div>
-                    <div style="font-size:14px;font-weight:600;color:#f2f3f5;margin-top:2px;">{html_escape(branch)}</div>
+                    <div style="font-size:11px;color:#9ea7b8;text-transform:uppercase;letter-spacing:0.04em;">Branch</div>
+                    <div style="font-size:14px;font-weight:600;color:#ffffff;margin-top:2px;">{html_escape(branch)}</div>
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:14px 16px;">
-                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">Machine</div>
-                    <div style="font-size:14px;font-weight:600;color:#f2f3f5;margin-top:2px;">{html_escape(asset)}</div>
+                    <div style="font-size:11px;color:#9ea7b8;text-transform:uppercase;letter-spacing:0.04em;">Machine</div>
+                    <div style="font-size:14px;font-weight:600;color:#ffffff;margin-top:2px;">{html_escape(asset)}</div>
                   </td>
                 </tr>
               </table>
 
               <!-- Operator Resolution Message -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#14243a;border-left:3px solid #38bdf8;border-radius:6px;margin-bottom:20px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#22252e;border-left:3px solid #d62d4c;border-radius:6px;margin-bottom:20px;">
                 <tr>
                   <td style="padding:14px 16px;">
-                    <div style="font-size:12px;font-weight:700;color:#38bdf8;margin-bottom:6px;">
+                    <div style="font-size:12px;font-weight:700;color:#ffffff;margin-bottom:6px;">
                       Update from our team
                     </div>
-                    <div style="font-size:14px;line-height:1.6;color:#f2f3f5;white-space:pre-line;">{html_escape(reason)}</div>
+                    <div style="font-size:14px;line-height:1.6;color:#d4d7e0;white-space:pre-line;">{html_escape(reason)}</div>
                   </td>
                 </tr>
               </table>
 
-              <p style="margin:0;font-size:13px;line-height:1.6;color:#9297a6;">
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#9ea7b8;">
                 Thank you for helping us keep {html_escape(branch)} running smoothly.
               </p>
             </td>
@@ -195,8 +195,8 @@ def build_ticket_closed_email(
           <!-- Footer -->
           <tr>
             <td style="background-color:#121318;border-top:1px solid #222630;padding:14px 24px;text-align:center;">
-              <div style="font-size:11px;color:#9297a6;">
-                Sent by <strong style="color:#b3b7c2;">SpinSense</strong> Smart Laundry Operations
+              <div style="font-size:11px;color:#9ea7b8;">
+                Sent by <strong style="color:#d4d7e0;">SpinSense</strong> Smart Laundry Operations
               </div>
             </td>
           </tr>
@@ -225,12 +225,8 @@ def build_operator_alert_email(
     is_crit = sev == "negative"
     is_pos = sev == "positive"
     status_label = "Critical Alert" if is_crit else ("Restored" if is_pos else "Maintenance / Warning")
-    status_bg = (
-        "rgba(239, 98, 104, 0.14)"
-        if is_crit
-        else ("rgba(104, 201, 163, 0.14)" if is_pos else "rgba(221, 172, 92, 0.14)")
-    )
-    status_border = "#ef6268" if is_crit else ("#68c9a3" if is_pos else "#ddac5c")
+    status_bg = "#181a20"
+    status_border = "#ff8a80" if is_crit else ("#68c9a3" if is_pos else "#e2b763")
     status_color = status_border
 
     clean_title = (title or "SpinSense Alert").strip()
@@ -261,7 +257,7 @@ def build_operator_alert_email(
         logo_cell = (
             '<td width="44" valign="middle" style="padding-right:12px;">'
             '<div style="width:36px;height:36px;line-height:36px;text-align:center;'
-            'border-radius:8px;background-color:#aa2a46;border:1px solid #ef6268;'
+            'border-radius:8px;background-color:#8c2038;border:1px solid #d62d4c;'
             'color:#ffffff;font-weight:800;font-size:16px;'
             "font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;\">S</div>"
             "</td>"
@@ -271,7 +267,7 @@ def build_operator_alert_email(
         f'<div style="margin-top:20px;">'
         f'<a href="{html_escape(target_url, quote=True)}" '
         f'style="display:inline-block;padding:10px 16px;border-radius:8px;background-color:#aa2a46;'
-        f'color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open SpinSense</a>'
+        f'border:1px solid #d62d4c;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open SpinSense</a>'
         f"</div>"
         if target_url
         else ""
@@ -284,21 +280,21 @@ def build_operator_alert_email(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html_escape(subject)}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#121318;color:#f2f3f5;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<body style="margin:0;padding:0;background-color:#121318;color:#ffffff;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#121318;padding:24px 12px;">
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#181a20;border:1px solid #2a2e39;border-radius:12px;overflow:hidden;">
           <tr>
-            <td style="background-color:#14243a;border-bottom:1px solid #2a2e39;padding:20px 24px;">
+            <td style="background-color:#aa2a46;border-bottom:1px solid #2a2e39;padding:20px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
                   {logo_cell}
                   <td valign="middle">
-                    <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#f2f3f5;line-height:1.2;">
-                      Spin<span style="color:#ef6268;">Sense</span>
+                    <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;line-height:1.2;">
+                      SpinSense
                     </div>
-                    <div style="font-size:12px;color:#b3b7c2;margin-top:2px;">
+                    <div style="font-size:12px;color:#f5d5dc;margin-top:2px;">
                       Operations Alert Fallback
                     </div>
                   </td>
@@ -313,25 +309,25 @@ def build_operator_alert_email(
           </tr>
           <tr>
             <td style="padding:24px;">
-              <p style="margin:0 0 12px 0;font-size:15px;font-weight:600;color:#f2f3f5;">
+              <p style="margin:0 0 12px 0;font-size:15px;font-weight:600;color:#ffffff;">
                 {html_escape(greeting)}
               </p>
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#22252e;border:1px solid #2a2e39;border-radius:8px;margin-bottom:16px;">
                 <tr>
                   <td style="padding:14px 16px;border-bottom:1px solid #2a2e39;">
-                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">Branch</div>
-                    <div style="font-size:14px;font-weight:700;color:#f2f3f5;margin-top:2px;">{html_escape(branch)}</div>
+                    <div style="font-size:11px;color:#9ea7b8;text-transform:uppercase;letter-spacing:0.04em;">Branch</div>
+                    <div style="font-size:14px;font-weight:700;color:#ffffff;margin-top:2px;">{html_escape(branch)}</div>
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:14px 16px;">
-                    <div style="font-size:11px;color:#9297a6;text-transform:uppercase;letter-spacing:0.04em;">{html_escape(clean_title)}</div>
-                    <div style="font-size:14px;line-height:1.55;color:#f2f3f5;margin-top:4px;">{html_escape(body_detail)}</div>
+                    <div style="font-size:11px;color:#9ea7b8;text-transform:uppercase;letter-spacing:0.04em;">{html_escape(clean_title)}</div>
+                    <div style="font-size:14px;line-height:1.55;color:#d4d7e0;margin-top:4px;">{html_escape(body_detail)}</div>
                   </td>
                 </tr>
               </table>
               {cta_html}
-              <p style="margin:20px 0 0 0;font-size:12px;line-height:1.5;color:#9297a6;">
+              <p style="margin:20px 0 0 0;font-size:12px;line-height:1.5;color:#9ea7b8;">
                 Sent automatically because Email Alert Fallback is enabled on your SpinSense operator account.
               </p>
             </td>

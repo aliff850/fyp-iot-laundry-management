@@ -109,6 +109,8 @@ export function notificationVisuals(item: Pick<WorkspaceNotificationEvent, "seve
             ? "Stopped"
             : item.kind === "machine_maintenance_due"
               ? "Maintenance Due"
+            : item.kind === "customer_report"
+              ? "Customer Report"
             : item.kind === "lpg_maintenance" || item.kind === "machine_maintenance"
               ? "Maintenance"
               : item.kind === "machine_maintenance_logged" || item.kind === "lpg_maintenance_completed"
@@ -146,10 +148,13 @@ export function formatNotificationTimestamp(iso: string | null | undefined): str
 }
 
 export function notificationHref(
-  item: Pick<WorkspaceNotificationEvent, "branch_id" | "category" | "incident_id"> & {
+  item: Pick<WorkspaceNotificationEvent, "branch_id" | "category" | "incident_id" | "report_id"> & {
     kind?: string;
   },
 ): string {
+  if (item.kind === "customer_report" || item.report_id) {
+    return `/branches/${item.branch_id}/customer-reports`;
+  }
   if (item.kind === "machine_maintenance_logged") {
     return `/branches/${item.branch_id}/maintenance`;
   }
@@ -205,6 +210,7 @@ export function detectNotificationTransitions(
     if (isMachine) {
       if (stateUpper === "RUNNING" && prev?.state !== "RUNNING") {
         const prog = formatNotificationProgram(dev.program_id);
+        const isTestRun = Boolean(dev.is_test_run);
         triggeredEvents.push({
           id: `tx:${dev.branch_id}:machine:${dev.source_id}:running:${occurredAt}`,
           branch_id: dev.branch_id,
@@ -212,8 +218,10 @@ export function detectNotificationTransitions(
           category: "machine",
           kind: "machine_running",
           severity: "info",
-          title: "Machine running",
-          detail: `${label} started ${prog || "cycle"}`,
+          title: isTestRun ? "Test run started" : "Machine running",
+          detail: isTestRun
+            ? `Test run with ${label} started ${prog || "cycle"}`
+            : `${label} started ${prog || "cycle"}`,
           source_id: dev.source_id,
           device_label: label,
           occurred_at: occurredAt,
