@@ -379,7 +379,7 @@ def _build_upstream_params(
             "limit": min(15, limit * 3) if normalized_country else limit,
             "lang": "en",
         }
-        if normalized_country == "my":
+        if normalized_country in ("", "my"):
             # Bias scoring toward Malaysia while preserving global OpenStreetMap matching.
             params["lat"] = 4.2105
             params["lon"] = 101.9758
@@ -404,6 +404,9 @@ def _build_upstream_params(
         }
         if normalized_country:
             params["filter"] = f"countrycode:{normalized_country}"
+        else:
+            # Prioritize Malaysian matches without blocking foreign countries.
+            params["bias"] = "countrycode:my"
         return params
 
     params = {
@@ -435,7 +438,7 @@ def _parse_provider_response(
 @router.get("/maps/geocode", response_model=GeocodeResponse)
 def geocode_branch_address(
     q: str = Query(..., description="Public branch street, landmark, or city query"),
-    country_code: str | None = Query(default="my", description="Optional 2-letter ISO country bias"),
+    country_code: str | None = Query(default=None, description="Optional 2-letter ISO country filter"),
     limit: int = Query(default=5, ge=1, le=5),
     user=Depends(_user),
 ):
