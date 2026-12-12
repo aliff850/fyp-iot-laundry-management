@@ -36,7 +36,10 @@ import {
   type MachineModalTab,
 } from "@/components/workspace/machines/MachineCard";
 import { formatScheduleDateLabel } from "@/components/workspace/machines/MaintenanceScheduleModal";
-import { ProgramEditorModal } from "@/components/workspace/machines/ProgramEditorModal";
+import {
+  ProgramEditorModal,
+  type ProgramDraftPayload,
+} from "@/components/workspace/machines/ProgramEditorModal";
 import { getTodayMytIsoDate } from "@/components/workspace/machines/ScheduleMaintenanceModal";
 import { MachineCountdownTimer } from "@/components/workspace/machines/MachineCountdownTimer";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
@@ -51,7 +54,15 @@ import {
   VENDOR_PARAMETER_REFERENCE,
   type VendorGroupKey,
 } from "@/components/workspace/machines/vendorParameters";
-import { Button, Input, LinkButton, Select } from "@/components/ui";
+import {
+  Button,
+  ConfirmDialog,
+  type ConfirmDialogDetail,
+  type ConfirmDialogTone,
+  Input,
+  LinkButton,
+  Select,
+} from "@/components/ui";
 import {
   TimeframeSelect,
   type TimeframeOption,
@@ -133,6 +144,15 @@ const COMMAND_ACTIONS = [
 type HistoryPeriod = "today" | "week" | "month" | "all";
 type StatsMetric = "cycles" | "running" | "revenue";
 type StatsPeriod = "day" | "week" | "month" | "all";
+
+type PendingMachineConfirm =
+  | { kind: "start"; programId: string }
+  | {
+      kind: "command";
+      action: "pause" | "resume" | "stop" | "clear_fault";
+      args: Record<string, unknown>;
+    }
+  | { kind: "delete_program"; programId: string; programLabel: string };
 
 const CHART_PALETTE: ChartTokenName[] = [
   "accent",
@@ -447,7 +467,8 @@ export function MachineDetailModal({
   const [commandsError, setCommandsError] = useState(false);
   const [historyPeriod, setHistoryPeriod] = useState<HistoryPeriod>("week");
   const [historyPage, setHistoryPage] = useState(1);
-  const [confirmStartOpen, setConfirmStartOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] =
+    useState<PendingMachineConfirm | null>(null);
   const [isPending, startTransition] = useTransition();
 
   // Statistics tab state
@@ -545,7 +566,7 @@ export function MachineDetailModal({
   };
 
   const handleClose = () => {
-    setConfirmStartOpen(false);
+    setPendingConfirm(null);
     setCommands([]);
     onClose();
   };
@@ -666,14 +687,10 @@ export function MachineDetailModal({
   ) => {
     if (!machine || !canControl) return;
     if (action === "start") {
-      setConfirmStartOpen(true);
+      setPendingConfirm({ kind: "start", programId: selectedStartProgram });
       return;
     }
-    const confirmation = `Request ${action.replaceAll("_", " ")} for ${machine.label}?`;
-    if (typeof window.confirm === "function" && !window.confirm(confirmation)) {
-      return;
-    }
-    executeCommand(action, args);
+    setPendingConfirm({ kind: "command", action, args });
   };
 
   const openProgramForm = (id: string | null) => {
@@ -682,28 +699,20 @@ export function MachineDetailModal({
     setEditorOpen(true);
   };
 
-  const handleSaveProgram = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSaveProgram = async (draft: ProgramDraftPayload) => {
     if (!machine || !editingProgramId) return;
-    if (
-      typeof window.confirm === "function" &&
-      !window.confirm(`Save program on ${machine.label}?`)
-    ) {
-      return;
-    }
-    const form = new FormData(event.currentTarget);
     const args: Record<string, unknown> = {
-      program_id: editingProgramId,
-      ...(creatingProgram ? { create: true } : {}),
-      name: String(form.get("name") || "").trim(),
-      price_myr: String(form.get("price_myr") || ""),
-      duration_seconds: Number(form.get("duration_seconds")),
-      target_temperature_c: Number(form.get("target_temperature_c")),
+      program_id: draft.program_id,
+      ...(draft.create ? { create: true } : {}),
+      name: draft.name,
+      price_myr: draft.price_myr,
+      duration_seconds: draft.duration_seconds,
+      target_temperature_c: draft.target_temperature_c,
       ...(machine.type === "dryer"
         ? {}
         : {
-          water_level: String(form.get("water_level") || "medium"),
-          spin_rpm: Number(form.get("spin_rpm")),
+          water_level: draft.water_level ?? "medium",
+          spin_rpm: draft.spin_rpm ?? 0,
         }),
     };
 
@@ -788,14 +797,11 @@ export function MachineDetailModal({
     }
   };
 
-  const handleDeleteProgram = async (programId: string, programLabel: string) => {
+  const executeDeleteProgram = async (
+    programId: string,
+    programLabel: string,
+  ) => {
     if (!machine || !/^p_[a-f0-9]{12}$/.test(programId) || savingProgram) return;
-    if (
-      typeof window.confirm === "function" &&
-      !window.confirm(`Delete custom program "${programLabel}" from ${machine.label}?`)
-    ) {
-      return;
-    }
 
     const toastId = `machine-program-delete-${machine.source_id}`;
     setSavingProgram(true);
@@ -878,6 +884,15 @@ export function MachineDetailModal({
     } finally {
       setSavingProgram(false);
     }
+  };
+
+  const handleDeleteProgram = (programId: string, programLabel: string) => {
+    if (!machine || !/^p_[a-f0-9]{12}$/.test(programId) || savingProgram) return;
+    setPendingConfirm({
+      kind: "delete_program",
+      programId,
+      programLabel,
+    });
   };
 
   if (!machine || !badge) {
@@ -993,9 +1008,9 @@ export function MachineDetailModal({
     <dialog
       ref={dialogRef}
       onCancel={(event) => {
-        if (confirmStartOpen) {
+        if (pendingConfirm) {
           event.preventDefault();
-          setConfirmStartOpen(false);
+          setPendingConfirm(null);
         } else if (editorOpen) {
           event.preventDefault();
           if (!savingProgram) setEditorOpen(false);
@@ -1004,7 +1019,7 @@ export function MachineDetailModal({
       onClick={(event) => {
         if (
           event.target === dialogRef.current &&
-          !confirmStartOpen &&
+          !pendingConfirm &&
           !editorOpen &&
           !savingProgram
         ) {
@@ -1016,7 +1031,7 @@ export function MachineDetailModal({
       className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
     >
       {/* 1. Modal Header */}
-      <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-rule pb-4">
         <div className="flex min-w-0 flex-1 items-center gap-3.5">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-raised/60">
             {isWasher ? (
@@ -1057,7 +1072,7 @@ export function MachineDetailModal({
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex shrink-0 flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
             <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
@@ -1079,215 +1094,249 @@ export function MachineDetailModal({
         </div>
       )}
 
-      {/* 2. Modal Tab Selection Bar */}
-      <div
-        role="tablist"
-        aria-label="Machine detail sections"
-        className="mt-4 flex gap-1 overflow-x-auto border-b border-rule sm:gap-2"
-      >
-        {TAB_DEFS.filter((item) => role !== "machine_maintenance" || item.key !== "statistics").map((item) => {
-          const isSelected = tab === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleTabSelect(item.key)}
-              className={
-                isSelected
-                  ? "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
-                  : "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+      {/* 2. Modal Body Split: Persistent Left Sidebar + Right Tab Column */}
+      <div className="mt-4 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto lg:flex-row lg:gap-6 lg:overflow-hidden">
+        <aside
+          aria-label="Machine summary and photo"
+          className="flex shrink-0 flex-col gap-4 lg:w-72 lg:overflow-y-auto xl:w-80"
+        >
+          {/* Clickable Machine Image (direct upload/replace without an extra modal) */}
+          {(() => {
+            const displayedImageUrl =
+              imageOverride !== undefined
+                ? imageOverride
+                : (machine.image_url ?? null);
+
+            const handleImageFileSelected = async (
+              event: React.ChangeEvent<HTMLInputElement>,
+            ) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file || imageBusy) return;
+              const allowedTypes = new Set([
+                "image/png",
+                "image/jpeg",
+                "image/webp",
+              ]);
+              if (!allowedTypes.has(file.type)) {
+                notify({
+                  kind: "error",
+                  title: "Unsupported image format",
+                  message: "Please choose a PNG, JPEG, or WebP image.",
+                });
+                return;
               }
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 3. Modal Tab Body */}
-      <div className="mt-4 min-h-0 flex-1 space-y-5 overflow-y-auto">
-        {/* TAB 1: State & Diagnostics */}
-        {tab === "diagnostics" && (
-          <div className="space-y-5">
-            {/* Clickable Machine Image (direct upload/replace without an extra modal) */}
-            {(() => {
-              const displayedImageUrl =
-                imageOverride !== undefined
-                  ? imageOverride
-                  : (machine.image_url ?? null);
-
-              const handleImageFileSelected = async (
-                event: React.ChangeEvent<HTMLInputElement>,
-              ) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file || imageBusy) return;
-                const allowedTypes = new Set([
-                  "image/png",
-                  "image/jpeg",
-                  "image/webp",
-                ]);
-                if (!allowedTypes.has(file.type)) {
-                  notify({
-                    kind: "error",
-                    title: "Unsupported image format",
-                    message: "Please choose a PNG, JPEG, or WebP image.",
-                  });
-                  return;
-                }
-                if (file.size > 2 * 1024 * 1024) {
-                  notify({
-                    kind: "error",
-                    title: "Image too large",
-                    message: "Machine image must be 2 MB or smaller.",
-                  });
-                  return;
-                }
-                setImageBusy(true);
-                try {
-                  const dataBase64 = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      const raw = typeof reader.result === "string" ? reader.result : "";
-                      const commaIdx = raw.indexOf(",");
-                      resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
-                    };
-                    reader.onerror = () => reject(new Error("Could not read file"));
-                    reader.readAsDataURL(file);
-                  });
-                  const res = await saveMachineImage(branchId, machine.source_id, {
-                    content_type: file.type as "image/png" | "image/jpeg" | "image/webp",
-                    data_base64: dataBase64,
-                  });
-                  if (!res.ok) {
-                    notify({
-                      kind: "error",
-                      title: "Image upload failed",
-                      message: res.message,
-                    });
-                    return;
-                  }
-                  setImageOverride(res.value.image_url);
-                  notify({
-                    kind: "success",
-                    title: "Machine image saved",
-                    message: `Updated photo for ${machine.label}.`,
-                  });
-                  onCommandSent?.();
-                } catch {
+              if (file.size > 2 * 1024 * 1024) {
+                notify({
+                  kind: "error",
+                  title: "Image too large",
+                  message: "Machine image must be 2 MB or smaller.",
+                });
+                return;
+              }
+              setImageBusy(true);
+              try {
+                const dataBase64 = await new Promise<string>((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const raw = typeof reader.result === "string" ? reader.result : "";
+                    const commaIdx = raw.indexOf(",");
+                    resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
+                  };
+                  reader.onerror = () => reject(new Error("Could not read file"));
+                  reader.readAsDataURL(file);
+                });
+                const res = await saveMachineImage(branchId, machine.source_id, {
+                  content_type: file.type as "image/png" | "image/jpeg" | "image/webp",
+                  data_base64: dataBase64,
+                });
+                if (!res.ok) {
                   notify({
                     kind: "error",
                     title: "Image upload failed",
-                    message: "Could not upload the selected image.",
+                    message: res.message,
                   });
-                } finally {
-                  setImageBusy(false);
+                  return;
                 }
-              };
+                setImageOverride(res.value.image_url);
+                notify({
+                  kind: "success",
+                  title: "Machine image saved",
+                  message: `Updated photo for ${machine.label}.`,
+                });
+                onCommandSent?.();
+              } catch {
+                notify({
+                  kind: "error",
+                  title: "Image upload failed",
+                  message: "Could not upload the selected image.",
+                });
+              } finally {
+                setImageBusy(false);
+              }
+            };
 
-              const handleRemoveMachineImage = async () => {
-                if (imageBusy) return;
-                setImageBusy(true);
-                try {
-                  const res = await removeMachineImage(branchId, machine.source_id);
-                  if (!res.ok) {
-                    notify({
-                      kind: "error",
-                      title: "Remove failed",
-                      message: res.message,
-                    });
-                    return;
-                  }
-                  setImageOverride(null);
-                  notify({
-                    kind: "success",
-                    title: "Machine image removed",
-                    message: `Cleared photo for ${machine.label}.`,
-                  });
-                  onCommandSent?.();
-                } catch {
+            const handleRemoveMachineImage = async () => {
+              if (imageBusy) return;
+              setImageBusy(true);
+              try {
+                const res = await removeMachineImage(branchId, machine.source_id);
+                if (!res.ok) {
                   notify({
                     kind: "error",
                     title: "Remove failed",
-                    message: "Could not remove the machine image.",
+                    message: res.message,
                   });
-                } finally {
-                  setImageBusy(false);
+                  return;
                 }
-              };
+                setImageOverride(null);
+                notify({
+                  kind: "success",
+                  title: "Machine image removed",
+                  message: `Cleared photo for ${machine.label}.`,
+                });
+                onCommandSent?.();
+              } catch {
+                notify({
+                  kind: "error",
+                  title: "Remove failed",
+                  message: "Could not remove the machine image.",
+                });
+              } finally {
+                setImageBusy(false);
+              }
+            };
 
-              return (
-                <div className="space-y-2">
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleImageFileSelected}
-                    className="sr-only"
-                    aria-label={`Upload image for ${machine.label}`}
-                  />
-                  <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
-                    <button
-                      type="button"
-                      disabled={imageBusy}
-                      onClick={() => imageInputRef.current?.click()}
-                      aria-label={
-                        displayedImageUrl
-                          ? `Replace image for ${machine.label}`
-                          : `Upload image for ${machine.label}`
-                      }
-                      className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-56"
-                    >
-                      {displayedImageUrl ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={displayedImageUrl}
-                            alt={machine.label}
-                            className="h-full w-full object-contain"
-                          />
-                          <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-canvas/80 px-3 py-2 text-xs font-medium text-ink opacity-90 transition-opacity group-hover:opacity-100">
-                            <Upload className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              {imageBusy ? "Uploading..." : "Click image to replace"}
-                            </span>
+            return (
+              <div className="space-y-2">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageFileSelected}
+                  className="sr-only"
+                  aria-label={`Upload image for ${machine.label}`}
+                />
+                <div className="relative overflow-hidden rounded-lg border border-line bg-raised/40">
+                  <button
+                    type="button"
+                    disabled={imageBusy}
+                    onClick={() => imageInputRef.current?.click()}
+                    aria-label={
+                      displayedImageUrl
+                        ? `Replace image for ${machine.label}`
+                        : `Upload image for ${machine.label}`
+                    }
+                    className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-52"
+                  >
+                    {displayedImageUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={displayedImageUrl}
+                          alt={machine.label}
+                          className="h-full w-full object-contain"
+                        />
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-canvas/80 px-3 py-2 text-xs font-medium text-ink opacity-90 transition-opacity group-hover:opacity-100">
+                          <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {imageBusy ? "Uploading..." : "Click image to replace"}
                           </span>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center gap-2 px-4 text-muted">
-                          <ImageOff className="size-8 text-faint" aria-hidden="true" />
-                          <span className="text-sm font-semibold text-ink">
-                            {imageBusy ? "Uploading..." : "No image"}
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                            <Upload className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>Click to upload image</span>
-                          </span>
-                        </div>
-                      )}
-                    </button>
-
-                    {displayedImageUrl && (
-                      <Button
-                        variant="destructive-subtle"
-                        size="sm"
-                        className="absolute right-2.5 top-2.5 z-10"
-                        disabled={imageBusy}
-                        onClick={handleRemoveMachineImage}
-                        aria-label={`Remove image for ${machine.label}`}
-                      >
-                        <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>Remove</span>
-                      </Button>
+                        </span>
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-2 px-4 text-muted">
+                        <ImageOff className="size-8 text-faint" aria-hidden="true" />
+                        <span className="text-sm font-semibold text-ink">
+                          {imageBusy ? "Uploading..." : "No image"}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                          <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>Click to upload image</span>
+                        </span>
+                      </div>
                     )}
-                  </div>
-                </div>
-              );
-            })()}
+                  </button>
 
-            {effectiveStatus === "MAINTENANCE" && (
+                  {displayedImageUrl && (
+                    <Button
+                      variant="destructive-subtle"
+                      size="sm"
+                      className="absolute right-2.5 top-2.5 z-10"
+                      disabled={imageBusy}
+                      onClick={handleRemoveMachineImage}
+                      aria-label={`Remove image for ${machine.label}`}
+                    >
+                      <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>Remove</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Live State & Countdown Summary beneath Machine Image */}
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+            <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
+              <dt className="text-xs font-medium text-muted">Machine status</dt>
+              <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
+                <span
+                  className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span>{badge.label}</span>
+              </dd>
+            </div>
+            <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
+              <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
+              <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
+                <MachineCountdownTimer
+                  key={countdownKey}
+                  initialSeconds={countdownInitialSeconds}
+                  isRunning={effectiveStatus === "RUNNING"}
+                  isPaused={effectiveStatus === "PAUSED"}
+                />
+              </dd>
+            </div>
+          </dl>
+        </aside>
+
+        {/* Right Column: Pinned Tab Navigation + Scrollable Active Tab Content */}
+        <div className="flex min-w-0 flex-1 flex-col lg:min-h-0 lg:overflow-hidden">
+          {/* Modal Tab Selection Bar */}
+          <div
+            role="tablist"
+            aria-label="Machine detail sections"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-rule sm:gap-2"
+          >
+            {TAB_DEFS.filter((item) => role !== "machine_maintenance" || item.key !== "statistics").map((item) => {
+              const isSelected = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleTabSelect(item.key)}
+                  className={
+                    isSelected
+                      ? "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-accent px-3.5 py-2 text-sm font-semibold text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+                      : "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  }
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Scrollable Tab Body */}
+          <div className="mt-4 min-h-0 flex-1 space-y-5 lg:overflow-y-auto lg:pr-1">
+            {/* TAB 1: State & Diagnostics */}
+            {tab === "diagnostics" && (
+              <div className="space-y-5">
+                {effectiveStatus === "MAINTENANCE" && (
               <div
                 role="status"
                 className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -1422,7 +1471,7 @@ export function MachineDetailModal({
             </div>
 
             {/* Sensor Grid (Unavailable until provider supplies verified readings) */}
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {isWasher && (
                 <>
                   <div className="rounded-lg border border-rule bg-raised/30 p-3.5">
@@ -1459,31 +1508,6 @@ export function MachineDetailModal({
                 <h3 className="text-base font-semibold leading-snug text-ink">
                   Machine Testing
                 </h3>
-
-                {/* Live State & Countdown Summary inside Machine Testing */}
-                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
-                    <dt className="text-xs font-medium text-muted">Machine status</dt>
-                    <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
-                      <span
-                        className={`size-2 shrink-0 rounded-full ${statusTheme.dotClass}`}
-                        aria-hidden="true"
-                      />
-                      <span>{badge.label}</span>
-                    </dd>
-                  </div>
-                  <div className={`min-w-0 rounded-lg border p-3.5 ${estimateTheme.cardClass}`}>
-                    <dt className="text-xs font-medium text-muted">Remaining estimate</dt>
-                    <dd className={`mt-1.5 text-base font-semibold tabular-nums ${estimateTheme.valueClass}`}>
-                      <MachineCountdownTimer
-                        key={countdownKey}
-                        initialSeconds={countdownInitialSeconds}
-                        isRunning={effectiveStatus === "RUNNING"}
-                        isPaused={effectiveStatus === "PAUSED"}
-                      />
-                    </dd>
-                  </div>
-                </dl>
 
                 <label className="flex w-full max-w-sm flex-col gap-2 text-sm font-medium text-ink">
                   Program for START
@@ -1939,7 +1963,7 @@ export function MachineDetailModal({
                                 !enabled || !isFresh || effectiveStatus !== "IDLE" || savingProgram
                               }
                               onClick={() =>
-                                void handleDeleteProgram(id, programDisplayName(id, saved))
+                                handleDeleteProgram(id, programDisplayName(id, saved))
                               }
                             >
                               Delete
@@ -2005,7 +2029,7 @@ export function MachineDetailModal({
                   {VENDOR_GROUP_SPECS[activeParamGroup].title}
                 </h3>
               </div>
-              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {VENDOR_GROUP_SPECS[activeParamGroup].items.map(
                   ([dtLabel, ddVal, isDisabled]) => (
                     <div
@@ -2063,6 +2087,8 @@ export function MachineDetailModal({
             </details>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       <ProgramEditorModal
@@ -2078,66 +2104,99 @@ export function MachineDetailModal({
         onClose={() => setEditorOpen(false)}
       />
 
-      {confirmStartOpen && (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby={`confirm-start-title-${machine.source_id}`}
-          aria-describedby={`confirm-start-desc-${machine.source_id}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setConfirmStartOpen(false);
-          }}
-          className="fixed inset-0 z-20 flex items-center justify-center bg-canvas/85 p-4"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-warning/40 bg-surface p-5 text-ink shadow-2xl">
-            <div className="flex items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/10">
-                <AlertTriangle className="size-5 text-warning" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 space-y-1.5">
-                <h3
-                  id={`confirm-start-title-${machine.source_id}`}
-                  className="text-base font-semibold leading-snug text-ink"
-                >
-                  Confirm Machine Start
-                </h3>
-                <p
-                  id={`confirm-start-desc-${machine.source_id}`}
-                  className="text-sm leading-relaxed text-muted"
-                >
-                  Ensure <span className="font-semibold text-ink">{machine.label}</span> is completely clear, no items or hands obstruct the drum, and the door is securely closed before starting{" "}
-                  <span className="font-semibold text-ink">
-                    {programDisplayName(selectedStartProgram, programsMap[selectedStartProgram])}
-                  </span>.
-                </p>
-              </div>
-            </div>
+      {(() => {
+        if (!pendingConfirm) return null;
 
-            <div className="flex flex-col-reverse gap-2.5 border-t border-rule pt-4 sm:flex-row sm:justify-end">
-              <Button
-                variant="subtle"
-                size="sm"
-                fullWidthOnMobile
-                onClick={() => setConfirmStartOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                fullWidthOnMobile
-                disabled={!canControl || !selectedStartProgram}
-                onClick={() => {
-                  setConfirmStartOpen(false);
-                  executeCommand("start", { program_id: selectedStartProgram });
-                }}
-              >
-                Confirm &amp; Start
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+        let tone: ConfirmDialogTone = "accent";
+        let title = "Confirm action";
+        let description: React.ReactNode = "";
+        let confirmLabel = "Confirm";
+        let confirmDisabled = false;
+        let details: ConfirmDialogDetail[] | undefined;
+
+        if (pendingConfirm.kind === "start") {
+          const programName = programDisplayName(
+            pendingConfirm.programId,
+            programsMap[pendingConfirm.programId],
+          );
+          tone = "warning";
+          title = "Confirm Machine Start";
+          description = (
+            <>
+              Ensure <span className="font-semibold text-ink">{machine.label}</span> is
+              completely clear, no items or hands obstruct the drum, and the door
+              is securely closed before starting{" "}
+              <span className="font-semibold text-ink">{programName}</span>.
+            </>
+          );
+          confirmLabel = "Confirm & Start";
+          confirmDisabled = !canControl || !pendingConfirm.programId;
+        } else if (pendingConfirm.kind === "command") {
+          const isStop = pendingConfirm.action === "stop";
+          const actionText = pendingConfirm.action.replaceAll("_", " ");
+          const verbMap: Record<typeof pendingConfirm.action, string> = {
+            pause: "Pause",
+            resume: "Resume",
+            stop: "Stop",
+            clear_fault: "Clear Fault",
+          };
+          const verb = verbMap[pendingConfirm.action];
+          tone = isStop ? "destructive" : "accent";
+          title = `Confirm ${verb}`;
+          description = (
+            <>
+              Send <span className="font-semibold text-ink">{actionText}</span> command to{" "}
+              <span className="font-semibold text-ink">{machine.label}</span>?
+            </>
+          );
+          confirmLabel = `Confirm & ${verb}`;
+          confirmDisabled = !canControl;
+        } else {
+          tone = "destructive";
+          title = "Delete Custom Program";
+          description = (
+            <>
+              Delete custom program{" "}
+              <span className="font-semibold text-ink">
+                {pendingConfirm.programLabel}
+              </span>{" "}
+              from <span className="font-semibold text-ink">{machine.label}</span>?
+            </>
+          );
+          details = [
+            { label: "Machine", value: machine.label },
+            { label: "Program", value: pendingConfirm.programLabel },
+          ];
+          confirmLabel = "Delete Program";
+          confirmDisabled = savingProgram;
+        }
+
+        const handleConfirm = () => {
+          const current = pendingConfirm;
+          setPendingConfirm(null);
+          if (current.kind === "start") {
+            executeCommand("start", { program_id: current.programId });
+          } else if (current.kind === "command") {
+            executeCommand(current.action, current.args);
+          } else {
+            void executeDeleteProgram(current.programId, current.programLabel);
+          }
+        };
+
+        return (
+          <ConfirmDialog
+            open
+            tone={tone}
+            title={title}
+            description={description}
+            details={details}
+            confirmLabel={confirmLabel}
+            confirmDisabled={confirmDisabled}
+            onCancel={() => setPendingConfirm(null)}
+            onConfirm={handleConfirm}
+          />
+        );
+      })()}
     </dialog>
   );
 }
@@ -2490,7 +2549,7 @@ export function LpgDetailModal({
       {activeIncidentsCount > 0 && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex shrink-0 flex-col gap-3 rounded-lg border border-negative/40 bg-negative/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-ink">
             <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />

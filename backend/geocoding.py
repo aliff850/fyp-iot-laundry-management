@@ -1,6 +1,7 @@
 """Owner-only cached, rate-limited branch address autocomplete & geocoding proxy (PRD AB-09, Section 5.6)."""
 
 from collections import OrderedDict
+import logging
 import math
 import os
 import re
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from onboarding import _database, _owner_organization, _user
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 ProviderName = Literal["photon", "locationiq", "geoapify", "nominatim"]
 
@@ -377,7 +379,7 @@ def _build_upstream_params(
             "limit": min(15, limit * 3) if normalized_country else limit,
             "lang": "en",
         }
-        if normalized_country == "my":
+        if normalized_country in ("", "my"):
             # Bias scoring toward Malaysia while preserving global OpenStreetMap matching.
             params["lat"] = 4.2105
             params["lon"] = 101.9758
@@ -402,6 +404,9 @@ def _build_upstream_params(
         }
         if normalized_country:
             params["filter"] = f"countrycode:{normalized_country}"
+        else:
+            # Prioritize Malaysian matches without blocking foreign countries.
+            params["bias"] = "countrycode:my"
         return params
 
     params = {
@@ -433,7 +438,7 @@ def _parse_provider_response(
 @router.get("/maps/geocode", response_model=GeocodeResponse)
 def geocode_branch_address(
     q: str = Query(..., description="Public branch street, landmark, or city query"),
-    country_code: str | None = Query(default="my", description="Optional 2-letter ISO country bias"),
+    country_code: str | None = Query(default=None, description="Optional 2-letter ISO country filter"),
     limit: int = Query(default=5, ge=1, le=5),
     user=Depends(_user),
 ):
@@ -478,29 +483,57 @@ def geocode_branch_address(
             timeout=5.0,
         )
     except httpx.RequestError as exc:
+        exc_name = type(exc).__name__
+        raw_reason = str(exc).split(" for url ", 1)[0]
+        safe_reason = re.sub(r"https?://\S+", "[upstream]", " ".join(raw_reason.strip().split()))[:120]
+        logger.warning(
+            "Geocoding request failed: provider=%s error=%s reason=%s",
+            provider,
+            exc_name,
+            safe_reason or "unknown",
+        )
+        detail_suffix = f"{provider}: {exc_name} - {safe_reason}" if safe_reason else f"{provider}: {exc_name}"
         raise HTTPException(
             503,
-            "Address search is unavailable right now. Enter the address or place the map pin manually.",
+            f"Address search is unavailable right now ({detail_suffix}). Enter the address or place the map pin manually.",
         ) from exc
 
     if response.status_code == 429:
+        logger.warning("Geocoding upstream rate-limited: provider=%s status=429", provider)
         raise HTTPException(
             status_code=429,
-            detail="Address search provider is temporarily throttled. Please wait a moment or place the map pin manually.",
+            detail=f"Address search provider is temporarily throttled ({provider} HTTP 429). Please wait a moment or place the map pin manually.",
             headers={"Retry-After": "1"},
         )
     if response.status_code != 200:
+        upstream_reason = (response.reason_phrase or "").strip()
+        try:
+            err_json = response.json()
+            if isinstance(err_json, dict):
+                msg = err_json.get("message") or err_json.get("error") or err_json.get("detail")
+                if isinstance(msg, str) and msg.strip():
+                    upstream_reason = " ".join(msg.strip().split())[:120]
+        except ValueError:
+            pass
+        logger.warning(
+            "Geocoding upstream returned error: provider=%s status=%s reason=%s",
+            provider,
+            response.status_code,
+            upstream_reason or "error",
+        )
+        reason_part = f": {upstream_reason}" if upstream_reason else ""
         raise HTTPException(
             503,
-            "Address search is unavailable right now. Enter the address or place the map pin manually.",
+            f"Address search is unavailable right now ({provider} HTTP {response.status_code}{reason_part}). Enter the address or place the map pin manually.",
         )
 
     try:
         raw_payload = response.json()
     except ValueError as exc:
+        logger.warning("Geocoding upstream returned invalid JSON: provider=%s", provider)
         raise HTTPException(
             503,
-            "Address search returned an invalid response. Enter the address or place the map pin manually.",
+            f"Address search returned an invalid response ({provider}: invalid JSON). Enter the address or place the map pin manually.",
         ) from exc
 
     results = _parse_provider_response(provider, raw_payload, normalized_country, limit)

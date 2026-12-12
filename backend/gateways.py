@@ -105,7 +105,7 @@ class DeviceApproveRequest(BaseModel):
     device_type: Literal["washer", "dryer", "washer_dryer", "lpg_edge_node"]
     label: str = Field(min_length=1, max_length=120)
     source_kind: Literal["physical", "simulated", "vendor"] = "physical"
-    capacity_kg: Optional[float] = Field(default=None, ge=1.0, le=100.0)
+    capacity_kg: Optional[float] = Field(default=None, ge=0.1, le=500.0)
     capabilities: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -438,9 +438,9 @@ def approve_device_discovery(branch_id: UUID, candidate_id: UUID, payload: Devic
         if not candidate:
             raise HTTPException(404, "Pending discovery candidate not found")
 
-        # Check duplicate active device source_id
+        # Check duplicate live device source_id
         duplicate = conn.execute(
-            "select id from public.devices where branch_id=%s and source_id=%s and status='active'",
+            "select id from public.devices where branch_id=%s and source_id=%s and status in ('active', 'maintenance')",
             (branch_id, candidate["source_id"]),
         ).fetchone()
         if duplicate:
@@ -494,6 +494,61 @@ def approve_device_discovery(branch_id: UUID, candidate_id: UUID, payload: Devic
     }
 
 
+@router.post("/branches/{branch_id}/device-discoveries/{candidate_id}/dismiss")
+def dismiss_device_discovery(branch_id: UUID, candidate_id: UUID, user=Depends(_user)):
+    with _database() as conn:
+        _assert_branch_access(conn, branch_id, user, require_owner=True)
+
+        updated = conn.execute(
+            """update public.device_discoveries
+               set decision='rejected', decided_by=%s, decided_at=now(), updated_at=now()
+               where candidate_id=%s and branch_id=%s and decision='pending'
+               returning id""",
+            (user["id"], candidate_id, branch_id),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(404, "Pending discovery candidate not found")
+
+    return {"message": "Discovery candidate dismissed."}
+
+
+@router.get("/branches/{branch_id}/devices")
+def list_branch_devices(branch_id: UUID, user=Depends(_user)):
+    with _database(read_only=True) as conn:
+        member, _ = _assert_branch_access(conn, branch_id, user, require_owner=False)
+
+        rows = conn.execute(
+            """select d.id, d.gateway_id, d.source_id, d.device_type, d.source_kind,
+                      d.label, d.status, d.capacity_kg, d.approved_at, d.updated_at,
+                      g.status as gateway_status
+               from public.devices d
+               join public.gateways g on g.id = d.gateway_id
+               where d.branch_id=%s and d.organization_id=%s
+               order by case when d.status='active' then 0 when d.status='maintenance' then 1 else 2 end,
+                        d.device_type, d.label, d.source_id""",
+            (branch_id, member["organization_id"]),
+        ).fetchall()
+
+    return {
+        "devices": [
+            {
+                "id": str(r["id"]),
+                "gateway_id": str(r["gateway_id"]),
+                "gateway_status": r["gateway_status"],
+                "source_id": r["source_id"],
+                "device_type": r["device_type"],
+                "source_kind": r["source_kind"],
+                "label": r["label"],
+                "status": r["status"],
+                "capacity_kg": float(r["capacity_kg"]) if r["capacity_kg"] is not None else None,
+                "approved_at": r["approved_at"].isoformat() if hasattr(r["approved_at"], "isoformat") else str(r["approved_at"]),
+                "updated_at": r["updated_at"].isoformat() if hasattr(r["updated_at"], "isoformat") else str(r["updated_at"]),
+            }
+            for r in rows
+        ]
+    }
+
+
 @router.post("/branches/{branch_id}/devices/{device_id}/retire")
 def retire_device(branch_id: UUID, device_id: UUID, user=Depends(_user)):
     with _database() as conn:
@@ -506,13 +561,14 @@ def retire_device(branch_id: UUID, device_id: UUID, user=Depends(_user)):
         if not dev:
             raise HTTPException(404, "Device not found")
 
-        conn.execute(
-            "update public.devices set status='retired', updated_at=now() where id=%s",
-            (device_id,),
-        )
-        conn.execute(
-            "update public.gateways set config_revision = config_revision + 1, updated_at=now() where id=%s",
-            (dev["gateway_id"],),
-        )
+        if dev["status"] != "retired":
+            conn.execute(
+                "update public.devices set status='retired', updated_at=now() where id=%s",
+                (device_id,),
+            )
+            conn.execute(
+                "update public.gateways set config_revision = config_revision + 1, updated_at=now() where id=%s",
+                (dev["gateway_id"],),
+            )
 
     return {"message": "Device retired."}

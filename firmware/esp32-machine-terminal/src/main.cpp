@@ -3,24 +3,88 @@
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Adafruit_GFX.h>
+#include <Adafruit_ILI9341.h>
 #include <Adafruit_ST7789.h>
 #include <SPI.h>
+#include <cmath>
+#include <cstring>
 #include <qrcode.h>
 #include <esp_system.h>
 #include "terminal_config.h"
 #include "machine_engine.h"
 
+#ifndef TERMINAL_SOURCE_ID
+#define TERMINAL_SOURCE_ID "washer-sim-01"
+#endif
+
 #ifndef TERMINAL_BUTTON_BACK
 #define TERMINAL_BUTTON_BACK 25
 #endif
 
+#ifndef TERMINAL_DRUM_SCK
+#define TERMINAL_DRUM_SCK 14
+#endif
+#ifndef TERMINAL_DRUM_MOSI
+#define TERMINAL_DRUM_MOSI 13
+#endif
+#ifndef TERMINAL_DRUM_CS
+#define TERMINAL_DRUM_CS 27
+#endif
+#ifndef TERMINAL_DRUM_DC
+#define TERMINAL_DRUM_DC 21
+#endif
+#ifndef TERMINAL_DRUM_RST
+#define TERMINAL_DRUM_RST 22
+#endif
+
+// Thermal & power tuning: 80 MHz CPU, Bluetooth off, +11 dBm TX cap, and MIN_MODEM sleep
+#define SPINSENSE_WIFI_MODEM_SLEEP true
+
 static const uint16_t canvas = 0x10A3, surface = 0x1082, ink = 0xF79E, muted = 0xB5B7;
 static const uint16_t accent = 0xEB0D, positive = 0x7E34, warning = 0xDDAC;
-Adafruit_ST7789 tft(TERMINAL_TFT_CS, TERMINAL_TFT_DC, TERMINAL_TFT_RST);
+static const uint16_t washGlowOuter = 0x0250, washGlowMid = 0x041B, washBlueBright = 0x05BF;
+static const uint16_t washWaterDeep = 0x090C, washWaterMid = 0x1295, bubbleFill = 0x4F5F, bubbleGlow = 0xB7FF;
+
+// Landscape orientation without MADCTL_MV (0x20) for panels whose native scan is 320x240:
+// 0x48 = MADCTL_MX | MADCTL_BGR (90 deg CCW from stock rotation 3), 0x88 = MADCTL_MY | MADCTL_BGR (opposite 180 deg)
+#ifndef MAIN_TFT_LANDSCAPE_MADCTL
+#define MAIN_TFT_LANDSCAPE_MADCTL 0x48
+#endif
+
+class SpinSenseMainTft : public Adafruit_ILI9341 {
+public:
+  using Adafruit_ILI9341::Adafruit_ILI9341;
+
+  void setLandscapeMadctl(uint8_t madctl) {
+    rotation = 1;
+    _width = ILI9341_TFTHEIGHT;
+    _height = ILI9341_TFTWIDTH;
+    sendCommand(ILI9341_MADCTL, &madctl, 1);
+  }
+};
+
+SpinSenseMainTft tft(TERMINAL_TFT_CS, TERMINAL_TFT_DC, TERMINAL_TFT_RST);
+SPIClass drumSpi(HSPI);
+Adafruit_ST7789 drumTft(&drumSpi, TERMINAL_DRUM_CS, TERMINAL_DRUM_DC, TERMINAL_DRUM_RST);
+GFXcanvas16 drumCanvas(160, 80);
+
+enum DrumMode {
+  DRUM_UNSET = -1,
+  DRUM_OFFLINE = 0,
+  DRUM_IDLE = 1,
+  DRUM_RUNNING = 2,
+  DRUM_PAUSED = 3,
+  DRUM_COMPLETE = 4,
+  DRUM_ERROR = 5,
+  DRUM_MAINTENANCE = 6
+};
+DrumMode lastDrumMode = DRUM_UNSET;
+int activeCycleDurationSeconds = 60;
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
 MachineEngine machine;
-String topicBase = String("local/devices/washer-sim-01/");
+String topicBase = String("local/devices/") + TERMINAL_SOURCE_ID + "/";
+String mqttClientId = String("spinsense-") + TERMINAL_SOURCE_ID;
 String topicSelect = topicBase + "select";
 String topicCheckout = topicBase + "checkout";
 String topicStatus = topicBase + "status";
@@ -128,29 +192,224 @@ void drawQr(const String &url) {
 }
 
 void drawCountdown() {
-  tft.fillRect(16, 126, 110, 38, canvas);
-  tft.setTextColor(ink, canvas);
-  tft.setTextSize(2);
-  tft.setCursor(16, 132);
-  if (remainingSeconds >= 0) tft.print(String(remainingSeconds) + " sec");
-  else tft.print("-- sec");
+  tft.fillRect(28, 134, 264, 68, surface);
+  tft.setTextColor(ink, surface);
+  tft.setTextSize(3);
+  tft.setCursor(28, 138);
+  if (remainingSeconds >= 0) {
+    tft.print(String(remainingSeconds) + " sec left");
+  } else {
+    tft.print("-- sec left");
+  }
+  const int barX = 28, barY = 178, barW = 264, barH = 14;
+  tft.drawRoundRect(barX, barY, barW, barH, 4, muted);
+  int total = activeCycleDurationSeconds > 0 ? activeCycleDurationSeconds : 60;
+  int rem = remainingSeconds >= 0 ? remainingSeconds : 0;
+  int elapsed = total - rem;
+  if (elapsed < 0) elapsed = 0;
+  if (elapsed > total) elapsed = total;
+  int fillW = (barW - 4) * elapsed / total;
+  if (fillW > 0) {
+    tft.fillRect(barX + 2, barY + 2, fillW, barH - 4, washBlueBright);
+  }
 }
 
-void drawDrum() {
-  static const int8_t points[8][2] = {
-    {0, -29}, {21, -21}, {29, 0}, {21, 21},
-    {0, 29}, {-21, 21}, {-29, 0}, {-21, -21}
-  };
-  const int cx = 221, cy = 148;
-  tft.fillCircle(cx, cy, 54, surface);
-  tft.drawCircle(cx, cy, 54, muted);
-  for (uint8_t i = 0; i < 3; ++i) {
-    uint8_t point = (drumFrame + i * 3) % 8;
-    tft.fillCircle(cx + points[point][0], cy + points[point][1], 10,
-                   i == 0 ? accent : ink);
+void drawDrumCanvas(DrumMode mode, uint8_t phase) {
+  for (uint8_t band = 0; band < 2; ++band) {
+    const int yOffset = band * 80;
+    const int cx = 80;
+    const int cy = 80 - yOffset;
+    drumCanvas.fillScreen(surface);
+
+  if (mode == DRUM_RUNNING) {
+    // Glowing blue radial halo around the drum bezel
+    drumCanvas.drawCircle(cx, cy, 78, washGlowOuter);
+    drumCanvas.drawCircle(cx, cy, 77, washGlowOuter);
+    drumCanvas.drawCircle(cx, cy, 75, washGlowMid);
+    drumCanvas.drawCircle(cx, cy, 74, washGlowMid);
+    drumCanvas.drawCircle(cx, cy, 72, washBlueBright);
+    drumCanvas.drawCircle(cx, cy, 71, washBlueBright);
+    drumCanvas.drawCircle(cx, cy, 69, bubbleGlow);
+    drumCanvas.fillCircle(cx, cy, 64, washWaterDeep);
+
+    // Animated sloshing wash water clipped cleanly inside inner drum radius (r=62)
+    float phaseRad = phase * (2.0f * 3.14159265f / 24.0f);
+    for (int dy = -61; dy <= 61; ++dy) {
+      int halfW = (int)sqrtf((float)(61 * 61 - dy * dy));
+      float waveY = 4.0f + 7.0f * sinf(phaseRad + (float)dy * 0.06f);
+      if ((float)dy >= waveY) {
+        uint16_t lineCol = ((float)dy < waveY + 4.0f) ? washBlueBright : washWaterMid;
+        drumCanvas.drawFastHLine(cx - halfW, cy + dy, halfW * 2 + 1, lineCol);
+      }
+    }
+
+    // 3 spinning agitator paddles orbiting smoothly inside the tub
+    for (uint8_t p = 0; p < 3; ++p) {
+      float angle = phaseRad + p * (2.0f * 3.14159265f / 3.0f);
+      int px1 = cx + (int)(cosf(angle) * 20.0f);
+      int py1 = cy + (int)(sinf(angle) * 20.0f);
+      int px2 = cx + (int)(cosf(angle + 0.25f) * 53.0f);
+      int py2 = cy + (int)(sinf(angle + 0.25f) * 53.0f);
+      drumCanvas.drawLine(px1, py1, px2, py2, bubbleGlow);
+      drumCanvas.fillCircle(px2, py2, 4, washBlueBright);
+    }
+
+    // Animated swirling foam bubbles inside the blue drum
+    for (uint8_t b = 0; b < 10; ++b) {
+      float bAngle = phaseRad * ((b & 1) ? 1.0f : -0.7f) + b * 0.6283f;
+      float radial = 18.0f + (float)((b * 7 + phase * 3) % 35);
+      int bx = cx + (int)(cosf(bAngle) * radial);
+      int by = cy + (int)(sinf(bAngle) * radial) - (int)(sinf(phaseRad + b) * 4.0f);
+      int distSq = (bx - cx) * (bx - cx) + (by - cy) * (by - cy);
+      if (distSq <= 54 * 54) {
+        uint8_t br = 3 + (b % 4);
+        drumCanvas.fillCircle(bx, by, br, bubbleFill);
+        drumCanvas.drawCircle(bx, by, br, bubbleGlow);
+        if (br >= 4) {
+          drumCanvas.drawPixel(bx - 1, by - 1, 0xFFFF);
+        }
+      }
+    }
+
+    drumCanvas.drawCircle(cx, cy, 12, bubbleGlow);
+    drumCanvas.fillCircle(cx, cy, 6, washGlowMid);
+    drumCanvas.drawCircle(cx, cy, 64, bubbleGlow);
+  } else {
+    // Static drum state (empty idle, paused, complete, error, maintenance, offline)
+    uint16_t ringColor = muted;
+    uint16_t hubColor = 0x3186;
+    if (mode == DRUM_PAUSED) {
+      ringColor = washBlueBright;
+      hubColor = warning;
+    } else if (mode == DRUM_COMPLETE) {
+      ringColor = positive;
+      hubColor = positive;
+    } else if (mode == DRUM_ERROR) {
+      ringColor = accent;
+      hubColor = accent;
+    } else if (mode == DRUM_MAINTENANCE) {
+      ringColor = warning;
+      hubColor = warning;
+    } else if (mode == DRUM_OFFLINE) {
+      ringColor = 0x4228;
+      hubColor = 0x2965;
+    }
+
+    drumCanvas.drawCircle(cx, cy, 74, ringColor);
+    drumCanvas.drawCircle(cx, cy, 72, ringColor);
+    drumCanvas.drawCircle(cx, cy, 68, muted);
+    drumCanvas.fillCircle(cx, cy, 63, 0x0841);
+
+    // Subtle interior drum perforation dots when empty/stationary
+    for (uint8_t i = 0; i < 12; ++i) {
+      float a = i * (2.0f * 3.14159265f / 12.0f);
+      int hx1 = cx + (int)(cosf(a) * 48.0f);
+      int hy1 = cy + (int)(sinf(a) * 48.0f);
+      int hx2 = cx + (int)(cosf(a + 0.26f) * 32.0f);
+      int hy2 = cy + (int)(sinf(a + 0.26f) * 32.0f);
+      drumCanvas.fillCircle(hx1, hy1, 2, 0x2124);
+      drumCanvas.fillCircle(hx2, hy2, 1, 0x2124);
+    }
+
+    if (mode == DRUM_PAUSED) {
+      drumCanvas.fillRect(cx - 12, cy - 16, 8, 32, warning);
+      drumCanvas.fillRect(cx + 4, cy - 16, 8, 32, warning);
+    } else if (mode == DRUM_COMPLETE) {
+      drumCanvas.drawLine(cx - 20, cy + 2, cx - 6, cy + 16, positive);
+      drumCanvas.drawLine(cx - 19, cy + 2, cx - 6, cy + 15, positive);
+      drumCanvas.drawLine(cx - 6, cy + 16, cx + 22, cy - 14, positive);
+      drumCanvas.drawLine(cx - 6, cy + 15, cx + 22, cy - 15, positive);
+    } else if (mode == DRUM_ERROR) {
+      drumCanvas.fillRect(cx - 3, cy - 18, 6, 22, accent);
+      drumCanvas.fillCircle(cx, cy + 14, 4, accent);
+    } else if (mode == DRUM_MAINTENANCE) {
+      drumCanvas.drawCircle(cx, cy, 14, warning);
+      drumCanvas.fillCircle(cx, cy, 5, warning);
+    } else {
+      // Empty idle drum hub
+      drumCanvas.drawCircle(cx, cy, 15, hubColor);
+      drumCanvas.drawCircle(cx, cy, 6, 0x2124);
+    }
+    drumCanvas.drawCircle(cx, cy, 64, ringColor);
+    }
+
+    drumTft.drawRGBBitmap(80, 48 + yOffset, drumCanvas.getBuffer(), 160, 80);
   }
-  tft.fillCircle(cx, cy, 4, muted);
-  lastAnimationAt = millis();
+}
+
+DrumMode resolveDrumMode() {
+  if (!machine.ready || !WiFi.isConnected() || !mqtt.connected()) {
+    return DRUM_OFFLINE;
+  }
+  const char *stateStr = machine.data["state"] | "unknown";
+  if (strcmp(stateStr, "error") == 0) return DRUM_ERROR;
+  if (strcmp(stateStr, "maintenance") == 0) return DRUM_MAINTENANCE;
+  if ((remoteFinishedAt && millis() - remoteFinishedAt < 5000) ||
+      (checkoutState == "confirmed" && hasFinalOutcome() && cycleOutcome == "completed")) {
+    return DRUM_COMPLETE;
+  }
+  if (strcmp(stateStr, "running") == 0) return DRUM_RUNNING;
+  if (strcmp(stateStr, "paused") == 0) return DRUM_PAUSED;
+  return DRUM_IDLE;
+}
+
+void drawDrumCabinet(DrumMode mode) {
+  drumTft.fillScreen(canvas);
+  uint16_t topBar = muted;
+  uint16_t border = muted;
+  const char *statusText = "IDLE - DRUM EMPTY";
+  uint16_t textCol = muted;
+
+  if (mode == DRUM_RUNNING) {
+    topBar = washBlueBright;
+    border = washBlueBright;
+    statusText = "WASHING";
+    textCol = bubbleGlow;
+  } else if (mode == DRUM_PAUSED) {
+    topBar = warning;
+    border = warning;
+    statusText = "PAUSED";
+    textCol = warning;
+  } else if (mode == DRUM_COMPLETE) {
+    topBar = positive;
+    border = positive;
+    statusText = "CYCLE COMPLETE";
+    textCol = positive;
+  } else if (mode == DRUM_ERROR) {
+    topBar = accent;
+    border = accent;
+    statusText = "MACHINE FAULT";
+    textCol = accent;
+  } else if (mode == DRUM_MAINTENANCE) {
+    topBar = warning;
+    border = warning;
+    statusText = "MAINTENANCE";
+    textCol = warning;
+  } else if (mode == DRUM_OFFLINE) {
+    topBar = 0x4228;
+    border = 0x4228;
+    statusText = "STANDBY";
+    textCol = muted;
+  }
+
+  drumTft.fillRect(0, 0, 320, 6, topBar);
+  drumTft.fillRoundRect(46, 14, 228, 214, 12, surface);
+  drumTft.drawRoundRect(46, 14, 228, 214, 12, border);
+  drumTft.setTextSize(1);
+  drumTft.setTextColor(textCol, surface);
+  int textWidth = strlen(statusText) * 6;
+  drumTft.setCursor(160 - textWidth / 2, 24);
+  drumTft.print(statusText);
+}
+
+void renderDrumScreen(bool forceRedraw) {
+  DrumMode mode = resolveDrumMode();
+  if (!forceRedraw && mode == lastDrumMode) {
+    return;
+  }
+  lastDrumMode = mode;
+  drawDrumCabinet(mode);
+  drawDrumCanvas(mode, drumFrame);
 }
 
 void drawStatusBoxScreen(const char *title, const char *subtitle, uint16_t borderColor,
@@ -205,20 +464,54 @@ void drawMaintenanceScreen(const String &faultCode, const String &faultName) {
                       "Temporarily unavailable");
 }
 
-void drawRunningMachine(const String &program) {
-  heading("Wash in progress", program + " program");
+String resolveProgramName(const String &progId) {
+  JsonObjectConst prog = machine.program(progId.c_str());
+  String label = prog["name"] | "";
+  if (label.length()) return label;
+  if (progId == "quick") return "Quick";
+  if (progId == "standard") return "Standard";
+  return progId;
+}
+
+int resolveProgramDuration(const String &progId) {
+  JsonObjectConst prog = machine.program(progId.c_str());
+  int secs = prog["duration_seconds"] | 0;
+  return secs > 0 ? secs : 60;
+}
+
+void drawRunningMachine(const String &progIdOrLabel) {
+  const char *activeId = machine.data["active_cycle"]["program_id"] | "";
+  String displayProgram = progIdOrLabel;
+  if (strlen(activeId) > 0 && machine.program(activeId).is<JsonObjectConst>()) {
+    displayProgram = resolveProgramName(String(activeId));
+    activeCycleDurationSeconds = resolveProgramDuration(String(activeId));
+  } else if (machine.program(progIdOrLabel.c_str()).is<JsonObjectConst>()) {
+    displayProgram = resolveProgramName(progIdOrLabel);
+    activeCycleDurationSeconds = resolveProgramDuration(progIdOrLabel);
+  } else if (activeCycleDurationSeconds <= 0) {
+    activeCycleDurationSeconds = 60;
+  }
+  heading("Wash in progress", displayProgram + " program");
+  tft.fillRoundRect(16, 68, 288, 146, 8, surface);
+  tft.drawRoundRect(16, 68, 288, 146, 8, washBlueBright);
   tft.setTextSize(1);
-  tft.setTextColor(muted, canvas);
-  tft.setCursor(16, 103);
-  tft.print("TIME LEFT");
+  tft.setTextColor(muted, surface);
+  tft.setCursor(28, 82);
+  tft.print("ACTIVE PROGRAM");
+  tft.setTextSize(2);
+  tft.setTextColor(ink, surface);
+  tft.setCursor(28, 96);
+  tft.print(displayProgram.substring(0, 20));
+  tft.setTextSize(1);
+  tft.setTextColor(muted, surface);
+  tft.setCursor(28, 122);
+  tft.print("TIME REMAINING");
   remainingSeconds = machine.data["remaining_seconds"].as<int>();
   drawCountdown();
-  tft.drawRoundRect(138, 64, 166, 168, 8, muted);
-  tft.fillCircle(221, 148, 57, surface);
-  drawDrum();
 }
 
 void render() {
+  renderDrumScreen(false);
   if (!machine.ready) {
     heading("Machine unavailable", "Stored state needs repair");
     return;
@@ -449,6 +742,7 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
     if (hasFinalOutcome() && resultShownAt == 0) resultShownAt = millis();
     if (wasRunning && !hasFinalOutcome() && checkoutState == "confirmed" && commandStatus == "succeeded" && machineState.equalsIgnoreCase("running")) {
       drawCountdown();
+      renderDrumScreen(false);
       return;
     }
     render();
@@ -494,24 +788,40 @@ void returnToPrograms() {
 }
 
 void setup() {
+  setCpuFrequencyMhz(80);
+  btStop();
   Serial.begin(115200);
   delay(200);
-  Serial.println("\n[Boot] SpinSense machine terminal starting");
+  Serial.println("\n[Boot] SpinSense dual-TFT machine terminal starting");
+  Serial.printf("[Boot] heap free=%u maxAlloc=%u drumBuf=%p\n",
+                ESP.getFreeHeap(), ESP.getMaxAllocHeap(), drumCanvas.getBuffer());
+  pinMode(TERMINAL_TFT_CS, OUTPUT);
+  digitalWrite(TERMINAL_TFT_CS, HIGH);
+  pinMode(TERMINAL_DRUM_CS, OUTPUT);
+  digitalWrite(TERMINAL_DRUM_CS, HIGH);
   pinMode(TERMINAL_BUTTON_QUICK, INPUT_PULLUP);
   pinMode(TERMINAL_BUTTON_STANDARD, INPUT_PULLUP);
   pinMode(TERMINAL_BUTTON_BACK, INPUT_PULLUP);
   quickWasHigh = digitalRead(TERMINAL_BUTTON_QUICK);
   standardWasHigh = digitalRead(TERMINAL_BUTTON_STANDARD);
   backWasHigh = digitalRead(TERMINAL_BUTTON_BACK);
-  tft.init(240, 320);
-  tft.setRotation(1);
+  SPI.begin();
+  tft.begin();
+  tft.setLandscapeMadctl(MAIN_TFT_LANDSCAPE_MADCTL);
+  Serial.printf("[TFT] 2.8in MADCTL=0x%02X width=%d height=%d\n",
+                MAIN_TFT_LANDSCAPE_MADCTL, tft.width(), tft.height());
+  drumSpi.begin(TERMINAL_DRUM_SCK, -1, TERMINAL_DRUM_MOSI, TERMINAL_DRUM_CS);
+  drumTft.init(240, 320);
+  drumTft.setRotation(3);
   machine.begin();
+  renderDrumScreen(true);
   render();
   WiFi.persistent(false);
   WiFi.disconnect(true, true);
   delay(150);
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
+  WiFi.setSleep(SPINSENSE_WIFI_MODEM_SLEEP ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.setAutoReconnect(false);
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
@@ -547,7 +857,7 @@ void loop() {
     static unsigned long lastMqtt = 0;
     if (millis() - lastMqtt > 3000) {
       lastMqtt = millis();
-      if (mqtt.connect("spinsense-washer-sim-01", TERMINAL_MQTT_USERNAME, TERMINAL_MQTT_PASSWORD)) {
+      if (mqtt.connect(mqttClientId.c_str(), TERMINAL_MQTT_USERNAME, TERMINAL_MQTT_PASSWORD)) {
         mqtt.subscribe(topicCheckout.c_str(), 1);
         mqtt.subscribe(topicStatus.c_str(), 0);
         mqtt.subscribe(topicCommands.c_str(), 1);
@@ -559,6 +869,16 @@ void loop() {
     }
   }
   mqtt.loop();
+  if (machine.ready && !machine.hasClock() && mqtt.connected()) {
+    static uint64_t lastPreClockPresence = 0;
+    uint64_t nowMs = MachineEngine::uptimeMs();
+    if (lastPreClockPresence == 0 || nowMs - lastPreClockPresence >= 10000) {
+      String presence = machine.presencePayload();
+      if (mqtt.publish(topicPresence.c_str(), presence.c_str(), false)) {
+        lastPreClockPresence = nowMs;
+      }
+    }
+  }
   if (machine.ready && machine.hasClock()) {
     static bool firstSample = true;
     if (firstSample) {
@@ -609,7 +929,8 @@ void loop() {
       }
       lastRetry = now;
     }
-    if (String(machine.data["state"] | "unknown") == "running") {
+    const char *currentMachineState = machine.data["state"] | "unknown";
+    if (strcmp(currentMachineState, "running") == 0) {
       static uint64_t lastCounter = 0;
       if (now - lastCounter >= 1000) {
         remainingSeconds = machine.data["remaining_seconds"].as<int>();
@@ -662,7 +983,7 @@ void loop() {
     lastSelect = millis();
     if (checkoutState == "ready") returnToPrograms();
     else if (checkoutState.isEmpty() && quickHigh && standardHigh &&
-             String(machine.data["state"] | "unknown") == "idle") {
+             strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       String id = selectedProgramId();
       if (id.length()) selectProgram(id.c_str());
     }
@@ -678,13 +999,18 @@ void loop() {
     checkoutState = "ready";
     render();
   }
-  if (String(machine.data["state"] | "unknown") == "running" && millis() - lastAnimationAt >= 250) {
-    drumFrame = (drumFrame + 1) % 8;
-    drawDrum();
+  if (strcmp(machine.data["state"] | "unknown", "running") == 0 && millis() - lastAnimationAt >= 160) {
+    drumFrame = (drumFrame + 1) % 24;
+    if (lastDrumMode != DRUM_RUNNING) {
+      renderDrumScreen(true);
+    } else {
+      drawDrumCanvas(DRUM_RUNNING, drumFrame);
+    }
+    lastAnimationAt = millis();
   }
   if (remoteFinishedAt && millis() - remoteFinishedAt >= 5000) {
     remoteFinishedAt = 0;
-    if (checkoutState == "confirmed" && String(machine.data["state"] | "unknown") == "idle") {
+    if (checkoutState == "confirmed" && strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       requestId = "";
       checkoutUrl = "";
       checkoutState = "";
@@ -703,5 +1029,5 @@ void loop() {
     resultShownAt = 0;
     render();
   }
-  delay(30);
+  delay(35);
 }

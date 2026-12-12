@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { SessionCleanup } from "@/components/auth/SessionCleanup";
 import { ActionToastProvider } from "@/components/workspace/common/ActionToastContext";
+import { PwaLaunchScreen } from "@/components/workspace/common/PwaLaunchScreen";
 
 export const metadata: Metadata = {
   applicationName: "SpinSense Operator",
@@ -12,6 +13,7 @@ export const metadata: Metadata = {
     capable: true,
     title: "SpinSense Operator",
     statusBarStyle: "black-translucent",
+    startupImage: ["/branding/apple-startup-1170x2532.png"],
   },
   icons: {
     icon: [{ url: "/branding/spinsense.svg", type: "image/svg+xml" }],
@@ -24,6 +26,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className="h-full scheme-dark">
       <body className="relative min-h-screen bg-canvas font-sans text-sm leading-normal text-ink antialiased">
+        <PwaLaunchScreen />
         <SessionCleanup />
         <ActionToastProvider>{children}</ActionToastProvider>
       </body>

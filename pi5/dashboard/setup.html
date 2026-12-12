@@ -3,62 +3,57 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SpinSense Pi Gateway — First-Time Setup</title>
-  <link rel="icon" type="image/svg+xml" href="/static/spinsense.svg">
-  <link rel="preload" href="/static/fonts/Manrope-variable.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="/static/dashboard.css">
+  <meta name="color-scheme" content="dark">
+  <title>SpinSense Gateway — First-Time Setup</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='spinsense.svg') }}">
+  <link rel="preload" href="{{ url_for('static', filename='fonts/Manrope-variable.ttf') }}" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
 </head>
 <body class="min-h-screen bg-canvas font-sans text-sm text-ink antialiased">
   <main class="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-4 py-8">
-    <section class="rounded-md border border-line bg-surface p-6 shadow-xl">
+    <section class="rounded-lg border border-line bg-surface p-6 shadow-xl md:p-7">
       <div class="mb-5 flex items-center gap-3">
-        <img src="/static/spinsense.svg" alt="" width="28" height="28" aria-hidden="true" class="size-7 shrink-0 rounded-full">
+        <img src="{{ url_for('static', filename='spinsense.svg') }}" alt="" width="28" height="28" aria-hidden="true" class="size-7 shrink-0 rounded-full">
         <span class="text-lg font-semibold tracking-tight text-ink">SpinSense</span>
       </div>
-      <h1 class="text-xl font-bold tracking-tight text-ink">First-Time Gateway Setup</h1>
-      <p class="mt-1 text-xs text-muted">
-        Create your local Staff and Installer accounts. Save or download these credentials before completing setup.
-      </p>
+      <h1 class="text-2xl font-semibold tracking-tight text-ink">First-time gateway setup</h1>
 
-      <p id="setupError" role="alert" class="mt-4 hidden rounded-md border border-negative/40 bg-negative/10 px-3 py-2.5 text-sm font-medium text-negative"></p>
+      <p id="setupError" role="alert" class="mt-4 hidden rounded-md border border-negative/40 bg-negative/10 px-3.5 py-2.5 text-sm font-medium text-negative"></p>
 
-      <form id="firstTimeSetupForm" class="mt-5 space-y-5">
-        <div class="space-y-3 rounded-md border border-rule bg-raised/30 p-4">
-          <div class="flex items-center justify-between gap-2">
+      <form id="firstTimeSetupForm" class="mt-6 space-y-5">
+        <div class="space-y-3.5 rounded-lg border border-rule bg-raised/30 p-4">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 class="text-sm font-semibold text-ink">Local Staff Account</h2>
-            <button id="genStaffPassBtn" type="button" class="inline-flex min-h-9 items-center rounded border border-line bg-raised px-2.5 text-xs font-medium text-ink hover:bg-navy-hover">Generate</button>
+            <button id="genStaffPassBtn" type="button" class="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent">Generate password</button>
           </div>
-          <div class="space-y-1">
+          <div class="space-y-1.5">
             <label for="setupStaffUser" class="block text-xs font-medium text-muted">Staff username</label>
-            <input id="setupStaffUser" type="text" required value="staff" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+            <input id="setupStaffUser" type="text" required value="staff" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3.5 text-sm text-ink transition-colors focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-accent">
           </div>
-          <div class="space-y-1">
+          <div class="space-y-1.5">
             <label for="setupStaffPass" class="block text-xs font-medium text-muted">Staff password (min 8 chars)</label>
-            <input id="setupStaffPass" type="text" required minlength="8" autocomplete="new-password" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+            <input id="setupStaffPass" type="text" required minlength="8" autocomplete="new-password" class="min-h-11 w-full rounded-md border border-control bg-raised px-3.5 font-mono text-sm text-ink transition-colors focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-accent">
           </div>
         </div>
 
-        <div class="space-y-3 rounded-md border border-rule bg-raised/30 p-4">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold text-ink">Installer Account (Gateway Pairing)</h2>
-            <button id="genInstallerPassBtn" type="button" class="inline-flex min-h-9 items-center rounded border border-line bg-raised px-2.5 text-xs font-medium text-ink hover:bg-navy-hover">Generate</button>
+        <div class="space-y-3.5 rounded-lg border border-rule bg-raised/30 p-4">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h2 class="text-sm font-semibold text-ink">Unique Installer Code</h2>
+            <button id="genInstallerCodeBtn" type="button" class="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent">Generate code</button>
           </div>
-          <div class="space-y-1">
-            <label for="setupInstallerUser" class="block text-xs font-medium text-muted">Installer username</label>
-            <input id="setupInstallerUser" type="text" required value="installer" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
-          </div>
-          <div class="space-y-1">
-            <label for="setupInstallerPass" class="block text-xs font-medium text-muted">Installer password (min 8 chars)</label>
-            <input id="setupInstallerPass" type="text" required minlength="8" autocomplete="new-password" class="min-h-11 w-full rounded-md border border-control bg-raised px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          <div class="space-y-1.5">
+            <label for="setupInstallerCode" class="block text-xs font-medium text-muted">Installer code (min 8 chars)</label>
+            <input id="setupInstallerCode" type="text" required minlength="8" autocomplete="off" class="min-h-11 w-full rounded-md border border-control bg-raised px-3.5 font-mono text-sm text-ink transition-colors focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-accent">
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="copyCredsBtn" type="button" class="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-line bg-raised px-3 text-xs font-medium text-ink hover:bg-navy-hover">Copy credentials</button>
-          <button id="downloadCredsBtn" type="button" class="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-line bg-raised px-3 text-xs font-medium text-ink hover:bg-navy-hover">Download .txt</button>
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button id="copyCredsBtn" type="button" class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent">Copy credentials</button>
+          <button id="downloadCredsBtn" type="button" class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-raised px-4 text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-line focus-visible:outline-2 focus-visible:outline-accent">Download .txt</button>
         </div>
+        <p id="setupCopyStatus" aria-live="polite" class="hidden text-center text-xs font-medium"></p>
 
-        <button id="completeSetupBtn" type="submit" class="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-navy px-4 text-sm font-semibold text-ink transition-colors hover:bg-navy-hover disabled:opacity-50">
+        <button id="completeSetupBtn" type="submit" class="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-full bg-navy px-5 text-sm font-semibold text-ink transition-colors hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50">
           Save &amp; Complete Setup
         </button>
       </form>
@@ -68,33 +63,53 @@
   <script>
     (function () {
       const byId = id => document.getElementById(id);
-      const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+      const PASS_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+      const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
       function genPass(len = 14) {
         const arr = new Uint8Array(len);
         crypto.getRandomValues(arr);
-        return Array.from(arr, b => ALPHABET[b % ALPHABET.length]).join("");
+        return Array.from(arr, b => PASS_ALPHABET[b % PASS_ALPHABET.length]).join("");
+      }
+      function genInstallerCode() {
+        const arr = new Uint8Array(12);
+        crypto.getRandomValues(arr);
+        const raw = Array.from(arr, b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+        return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
       }
       function formatText() {
         return [
-          "SpinSense Pi 5 Local Dashboard Credentials",
-          "==========================================",
-          `Staff Username:     ${byId("setupStaffUser").value.trim()}`,
-          `Staff Password:     ${byId("setupStaffPass").value}`,
-          `Installer Username: ${byId("setupInstallerUser").value.trim()}`,
-          `Installer Password: ${byId("setupInstallerPass").value}`,
+          "SpinSense Pi 5 Local Gateway Credentials",
+          "========================================",
+          `Staff Username:  ${byId("setupStaffUser").value.trim()}`,
+          `Staff Password:  ${byId("setupStaffPass").value}`,
+          `Installer Code:  ${byId("setupInstallerCode").value.trim()}`,
           "",
         ].join("\n");
       }
+      function showCopyStatus(msg, isError) {
+        const el = byId("setupCopyStatus");
+        if (!el) return;
+        el.textContent = msg;
+        el.className = isError
+          ? "text-center text-xs font-medium text-warning"
+          : "text-center text-xs font-medium text-positive";
+      }
       byId("setupStaffPass").value = genPass();
-      byId("setupInstallerPass").value = genPass();
+      byId("setupInstallerCode").value = genInstallerCode();
       byId("genStaffPassBtn").addEventListener("click", () => { byId("setupStaffPass").value = genPass(); });
-      byId("genInstallerPassBtn").addEventListener("click", () => { byId("setupInstallerPass").value = genPass(); });
+      byId("genInstallerCodeBtn").addEventListener("click", () => { byId("setupInstallerCode").value = genInstallerCode(); });
       byId("copyCredsBtn").addEventListener("click", async () => {
         try {
+          if (!navigator.clipboard || !navigator.clipboard.writeText) {
+            throw new Error("Clipboard API unavailable");
+          }
           await navigator.clipboard.writeText(formatText());
           byId("copyCredsBtn").textContent = "Copied!";
+          showCopyStatus("Credentials copied to clipboard.", false);
           setTimeout(() => { byId("copyCredsBtn").textContent = "Copy credentials"; }, 2000);
-        } catch {}
+        } catch {
+          showCopyStatus("Clipboard unavailable on this origin; use Download .txt instead.", true);
+        }
       });
       byId("downloadCredsBtn").addEventListener("click", () => {
         const blob = new Blob([formatText()], { type: "text/plain;charset=utf-8" });
@@ -104,6 +119,7 @@
         a.download = "spinsense-pi5-credentials.txt";
         a.click();
         URL.revokeObjectURL(url);
+        showCopyStatus("Credentials downloaded as spinsense-pi5-credentials.txt.", false);
       });
       byId("firstTimeSetupForm").addEventListener("submit", async event => {
         event.preventDefault();
@@ -119,8 +135,7 @@
             body: JSON.stringify({
               staff_username: byId("setupStaffUser").value.trim(),
               staff_password: byId("setupStaffPass").value,
-              setup_username: byId("setupInstallerUser").value.trim(),
-              setup_password: byId("setupInstallerPass").value,
+              installer_code: byId("setupInstallerCode").value.trim(),
             }),
           });
           const data = await res.json().catch(() => ({}));

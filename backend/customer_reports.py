@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-SPECIALIST_ROLES = ("machine_maintenance", "lpg_maintenance")
+SPECIALIST_ROLES = ("machine_maintenance",)
 
 
 def _utc_iso(value: Any) -> str:
@@ -160,14 +160,8 @@ def load_open_branch_incidents_for_reports(
     *,
     role: str,
 ) -> list[dict[str, Any]]:
-    """Return active/unresolved branch incidents linkable during report triage."""
-    domains = (
-        ["machine"]
-        if role == "machine_maintenance"
-        else ["lpg"]
-        if role == "lpg_maintenance"
-        else ["machine", "lpg"]
-    )
+    """Return active/unresolved machine incidents linkable during report triage."""
+    domains = ["machine"]
     rows = conn.execute(
         """select id, reference_code, source_id, asset_name, domain, severity,
                   fault_code, fault_name, edge_condition_state, workflow_state,
@@ -260,10 +254,8 @@ def investigate_branch_report(
         ).fetchone()
         if not inc_row:
             raise HTTPException(404, "Linked incident not found for this branch")
-        if actor_role == "machine_maintenance" and inc_row["domain"] != "machine":
-            raise HTTPException(403, "Machine maintenance specialists cannot link LPG incidents")
-        if actor_role == "lpg_maintenance" and inc_row["domain"] != "lpg":
-            raise HTTPException(403, "LPG maintenance specialists cannot link machine incidents")
+        if inc_row["domain"] != "machine":
+            raise HTTPException(422, "Customer reports can only link to machine incidents")
         effective_incident_id = inc_row["id"]
         linked_ref = inc_row["reference_code"]
         incident_domain = inc_row["domain"]
@@ -303,10 +295,8 @@ def investigate_branch_report(
             raise HTTPException(403, "Only owners and assigned branch managers can assign maintenance tasks")
         if assigned_to_user_id is None:
             raise HTTPException(422, "Select a specialist before creating a maintenance task")
-        task_domain = incident_domain or (
-            "lpg" if assigned_specialist_role == "lpg_maintenance" else "machine"
-        )
-        required_role = "lpg_maintenance" if task_domain == "lpg" else "machine_maintenance"
+        task_domain = "machine"
+        required_role = "machine_maintenance"
         assignee = conn.execute(
             """select m.user_id, m.role, m.state, m.active
                from public.memberships m

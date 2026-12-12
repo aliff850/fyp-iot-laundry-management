@@ -7,10 +7,17 @@ import {
   geocodeBranchAddress,
   getBranchOverviewAnalytics,
   getOrganizationAnalytics,
+  getReportEmailSchedule,
+  sendReportEmailNow,
+  updateReportEmailSchedule,
   type BranchReportPayload,
   type GeocodeResult,
   type OverviewAnalyticsPeriod,
+  type ReportEmailSchedule,
+  type ReportEmailScheduleInterval,
+  type ReportEmailSendNowResponse,
   type ReportPeriod,
+  type ReportThemePreference,
 } from "@/lib/auth/business";
 import type { FetchOverviewAnalyticsResult } from "@/app/branches/[branchId]/overview/actions";
 
@@ -89,11 +96,11 @@ export async function generateBranchesReportAction(
   period: ReportPeriod,
   useLlm: boolean = false
 ): Promise<GenerateBranchesReportResult> {
-  if (period !== "week" && period !== "month" && period !== "all") {
+  if (period !== "week" && period !== "biweek" && period !== "month" && period !== "all") {
     return {
       ok: false,
       status: 400,
-      message: "Report timeframe must be 7 days, 30 days, or All-Time.",
+      message: "Report timeframe must be 7 days, 14 days, 30 days, or All-Time.",
     };
   }
   const normalizedScope = (selectionId || "").trim() || "all";
@@ -101,6 +108,58 @@ export async function generateBranchesReportAction(
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
   const result = await generateBranchReport(normalizedScope, period, useLlm);
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
+}
+
+export type FetchReportEmailScheduleResult =
+  | { ok: true; data: ReportEmailSchedule }
+  | { ok: false; status: number; message: string };
+
+export async function fetchReportEmailScheduleAction(): Promise<FetchReportEmailScheduleResult> {
+  const result = await getReportEmailSchedule();
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
+}
+
+export async function saveReportEmailScheduleAction(input: {
+  enabled: boolean;
+  intervalDays: ReportEmailScheduleInterval;
+  reportTheme: ReportThemePreference;
+}): Promise<FetchReportEmailScheduleResult> {
+  const safeInterval: ReportEmailScheduleInterval =
+    input.intervalDays === 14 || input.intervalDays === 30 ? input.intervalDays : 7;
+  const safeTheme: ReportThemePreference = input.reportTheme === "light" ? "light" : "dark";
+  const result = await updateReportEmailSchedule({
+    enabled: Boolean(input.enabled),
+    interval_days: safeInterval,
+    report_theme: safeTheme,
+  });
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return { ok: true, data: result.value };
+}
+
+export type SendReportEmailNowResult =
+  | { ok: true; data: ReportEmailSendNowResponse }
+  | { ok: false; status: number; message: string };
+
+export async function sendReportEmailNowAction(input: {
+  intervalDays: ReportEmailScheduleInterval;
+  reportTheme: ReportThemePreference;
+}): Promise<SendReportEmailNowResult> {
+  const safeInterval: ReportEmailScheduleInterval =
+    input.intervalDays === 14 || input.intervalDays === 30 ? input.intervalDays : 7;
+  const safeTheme: ReportThemePreference = input.reportTheme === "light" ? "light" : "dark";
+  const result = await sendReportEmailNow({
+    interval_days: safeInterval,
+    report_theme: safeTheme,
+  });
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

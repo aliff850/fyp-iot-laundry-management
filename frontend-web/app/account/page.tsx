@@ -84,7 +84,7 @@ export default async function AccountPage() {
 
         {["owner", "branch_manager", "machine_maintenance", "lpg_maintenance"].includes(
           membership.role ?? "",
-        ) && <PushNotificationToggle variant="card" />}
+        ) && <PushNotificationToggle variant="card" userRole={membership.role} />}
       </div>
     </WorkspaceShell>
   );

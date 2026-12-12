@@ -776,7 +776,11 @@ def test_email_fallback_for_zero_subscriptions_and_preferences_routes(monkeypatc
         client = TestClient(main.app)
         pref_res = client.patch("/push/preferences", json={"email_fallback_enabled": True})
         assert pref_res.status_code == 200
-        assert pref_res.json() == {"email_fallback_enabled": True}
+        pref_body = pref_res.json()
+        assert pref_body["email_fallback_enabled"] is True
+        assert pref_body["role"] == "owner"
+        assert pref_body["alert_preferences"]["machine_cycle_complete"] is True
+        assert pref_body["alert_preferences"]["customer_reports"] is True
 
         test_res = client.post("/push/test")
         assert test_res.status_code == 200
@@ -784,3 +788,344 @@ def test_email_fallback_for_zero_subscriptions_and_preferences_routes(monkeypatc
         assert test_res.json()["failed"] == 0
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_customer_report_push_routes_to_customer_reports_without_pii(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "id": SUB_1,
+                "user_id": USER,
+                "endpoint": "https://push.example.com/sub/owner",
+                "p256dh": "k1",
+                "auth": "a1",
+                "push_alert_preferences": {"customer_reports": True},
+            }
+        ],
+        [],
+    ]
+    conn.execute.return_value.fetchone.side_effect = [
+        {"name": "MSU Shah Alam"},
+        {"id": ATTEMPT_1},
+    ]
+
+    report_id = UUID("12121212-1212-1212-1212-121212121212")
+    sent = push_notifications.evaluate_and_dispatch_customer_report(
+        conn,
+        organization_id=ORG,
+        branch_id=BRANCH_A,
+        report={
+            "id": report_id,
+            "reference_code": "RPT-ABCDEF12",
+            "source_id": "washer-01",
+            "asset_name": "Single washer 1",
+            "category": "machine_stopped",
+            "created_at": datetime(2026, 12, 11, 2, 0, tzinfo=timezone.utc),
+        },
+    )
+    assert sent == 1
+    assert len(sent_payloads) == 1
+    payload = sent_payloads[0]
+    assert payload["kind"] == "customer_report"
+    assert payload["category"] == "machine"
+    assert payload["url"] == f"/branches/{BRANCH_A}/customer-reports"
+    assert payload["report_id"] == str(report_id)
+    assert "Single washer 1" in payload["body"]
+    assert "RPT-ABCDEF12" in payload["body"]
+
+    # Confirm recipient SQL restricts lpg_maintenance to category='lpg'
+    recipient_sql = conn.execute.call_args_list[0].args[0]
+    assert "(%s = 'machine' and m.role = 'machine_maintenance'" in recipient_sql
+
+
+def test_machine_cycle_push_formats_test_run_and_skips_stale_catchup(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    device = {
+        "id": DEV_M1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "washer-01",
+        "label": "Single washer 1",
+    }
+    now_utc = datetime.now(timezone.utc)
+
+    fresh_cycle = SimpleNamespace(
+        outcome="completed",
+        program_id="Standard",
+        running_seconds=180,
+        finished_at=now_utc - timedelta(seconds=5),
+    )
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "id": SUB_1,
+                "user_id": USER,
+                "endpoint": "https://push.example.com/sub/1",
+                "p256dh": "k",
+                "auth": "a",
+                "push_alert_preferences": {},
+            }
+        ],
+        [],
+    ]
+    conn.execute.return_value.fetchone.side_effect = [
+        {"name": "MSU Shah Alam"},
+        {"id": ATTEMPT_1},
+    ]
+    sent = push_notifications.evaluate_and_dispatch_machine_cycle(
+        conn,
+        device=device,
+        cycle=fresh_cycle,
+        is_test_run=True,
+    )
+    assert sent == 1
+    assert sent_payloads[0]["kind"] == "machine_completed"
+    assert sent_payloads[0]["title"] == "Test run completed | MSU Shah Alam"
+    assert "Test run with Single washer 1 finished Standard (180 s)" in sent_payloads[0]["body"]
+
+    # Stale historical cycle (>10m old) does not flood Web Push after outage
+    stale_cycle = SimpleNamespace(
+        outcome="completed",
+        program_id="Standard",
+        running_seconds=180,
+        finished_at=now_utc - timedelta(minutes=25),
+    )
+    assert (
+        push_notifications.evaluate_and_dispatch_machine_cycle(
+            MagicMock(),
+            device=device,
+            cycle=stale_cycle,
+            is_test_run=False,
+        )
+        == 0
+    )
+
+
+def test_granular_push_category_opt_out_suppresses_push_and_fallback_only(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    route_conn = MagicMock()
+    route_conn.execute.return_value.fetchone.side_effect = [
+        {
+            "push_email_fallback": False,
+            "push_alert_preferences": {"machine_cycle_complete": False},
+            "email": "tech@spinsense.test",
+        },
+        {
+            "push_email_fallback": False,
+            "push_alert_preferences": {"machine_cycle_complete": False},
+        },
+    ]
+    monkeypatch.setattr(push_notifications, "_database", _mock_db(route_conn))
+    monkeypatch.setattr(push_notifications, "_membership", lambda _c, _u: _member("machine_maintenance"))
+    main.app.dependency_overrides[push_notifications._user] = lambda: {"id": str(USER)}
+    try:
+        client = TestClient(main.app)
+        get_res = client.get("/push/preferences")
+        assert get_res.status_code == 200
+        get_data = get_res.json()
+        assert get_data["role"] == "machine_maintenance"
+        assert get_data["alert_preferences"]["machine_cycle_complete"] is False
+        assert get_data["alert_preferences"]["machine_fault"] is True
+        assert "lpg_gas_leak" not in get_data["alert_preferences"]
+
+        patch_res = client.patch(
+            "/push/preferences",
+            json={"alert_preferences": {"machine_cycle_complete": False}},
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["alert_preferences"]["machine_cycle_complete"] is False
+    finally:
+        main.app.dependency_overrides.clear()
+
+    # Dispatching machine_completed is skipped for opted-out user while fault stays enabled
+    disp_conn = MagicMock()
+    disp_conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "id": SUB_1,
+                "user_id": USER,
+                "endpoint": "https://push.example.com/sub/1",
+                "p256dh": "k",
+                "auth": "a",
+                "push_alert_preferences": {"machine_cycle_complete": False},
+            }
+        ],
+        [],
+    ]
+    disp_conn.execute.return_value.fetchone.side_effect = [{"name": "MSU Shah Alam"}]
+    cycle = SimpleNamespace(
+        outcome="completed",
+        program_id="Quick",
+        running_seconds=60,
+        finished_at=datetime.now(timezone.utc),
+    )
+    device = {
+        "id": DEV_M1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "washer-01",
+        "label": "Washer 01",
+    }
+    sent = push_notifications.evaluate_and_dispatch_machine_cycle(
+        disp_conn,
+        device=device,
+        cycle=cycle,
+        is_test_run=False,
+    )
+    assert sent == 0
+    assert sent_payloads == []
+
+
+def test_due_maintenance_schedules_push_dispatches_daily_deduped(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    from zoneinfo import ZoneInfo
+
+    today_iso = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).date().isoformat()
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+    monkeypatch.setattr(push_notifications, "persist_rolled_schedules", lambda *_args: None)
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "id": BRANCH_A,
+                "organization_id": ORG,
+                "name": "MSU Shah Alam",
+                "maintenance_schedules": [
+                    {
+                        "id": "sched-1",
+                        "start_date": today_iso,
+                        "next_due_date": today_iso,
+                        "interval_days": 7,
+                        "machine_source_ids": ["washer-01"],
+                    }
+                ],
+            }
+        ],
+        [{"source_id": "washer-01", "label": "Single washer 1"}],
+        [
+            {
+                "id": SUB_1,
+                "user_id": USER,
+                "endpoint": "https://push.example.com/sub/1",
+                "p256dh": "k",
+                "auth": "a",
+                "push_alert_preferences": {"maintenance_schedule": True},
+            }
+        ],
+        [],
+    ]
+    conn.execute.return_value.fetchone.side_effect = [
+        {"name": "MSU Shah Alam"},
+        {"id": ATTEMPT_1},
+    ]
+    monkeypatch.setattr(push_notifications, "_database", _mock_db(conn))
+
+    sent = push_notifications.evaluate_due_maintenance_schedules_push(force=True)
+    assert sent == 1
+    assert sent_payloads[0]["kind"] == "machine_maintenance_due"
+    assert "Single washer 1" in sent_payloads[0]["body"]
+
+
+def test_lpg_push_uses_configured_weight_and_ppm_thresholds(monkeypatch):
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "priv-key")
+
+    sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_send_web_push",
+        lambda _sub, payload_json, *_args: sent_payloads.append(json.loads(payload_json)),
+    )
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        None,
+        {"name": "Subang Jaya"},
+        {"id": ATTEMPT_1},
+        {"id": ATTEMPT_1},
+    ]
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": SUB_1,
+            "user_id": USER,
+            "endpoint": "https://push.example.com/sub/1",
+            "p256dh": "p256dh-val",
+            "auth": "auth-val",
+        }
+    ]
+    device = {
+        "id": DEV_L1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "tank-01",
+        "label": "Tank 01",
+        "status": "active",
+        "lpg_config": {
+            "gas_warn_ppm": 50.0,
+            "gas_crit_ppm": 150.0,
+            "low_lpg_warn_kg": 4.0,
+            "low_lpg_crit_kg": 1.2,
+        },
+    }
+    sent = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={
+            "freshness": "fresh",
+            "sample_at": "2026-11-16T01:05:00Z",
+            "values": {"lpg_percent": 25.0, "lpg_weight_kg": 3.4, "estimated_ppm": 65.0},
+            "quality": {
+                "maintenance_mode": False,
+                "ppm_calibrated": True,
+                "gas_condition": "normal",
+            },
+        },
+        gas_info={
+            "ppm_calibrated": True,
+            "gas_condition": "normal",
+            "estimated_ppm": 65.0,
+        },
+    )
+    assert sent == 2
+    kinds = {p["kind"] for p in sent_payloads}
+    assert kinds == {"lpg_low", "lpg_gas_warning"}
+    low_payload = next(p for p in sent_payloads if p["kind"] == "lpg_low")
+    assert "3.40 kg remaining" in low_payload["body"]

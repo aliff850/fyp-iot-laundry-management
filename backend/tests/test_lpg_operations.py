@@ -729,3 +729,120 @@ def test_lpg_maintenance_status_skips_history_query_when_presence_samples_exist(
     res = lpg.get_lpg_maintenance_status(BRANCH, "lpg-01", {"id": USER})
     assert res["stability"]["stable"] is True
     assert not any("telemetry_observations" in c.args[0] for c in conn.execute.call_args_list)
+
+
+def test_update_lpg_alert_settings_validates_and_persists(monkeypatch):
+    from pydantic import ValidationError
+
+    # Basic threshold validation (no cylinder capacity cap)
+    with pytest.raises(ValidationError):
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=100.0,
+            gas_crit_ppm=80.0,  # <= warn
+            low_lpg_warn_kg=3.0,
+            low_lpg_crit_kg=1.0,
+        )
+    with pytest.raises(ValidationError):
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=25.0,
+            gas_crit_ppm=80.0,
+            low_lpg_warn_kg=2.0,
+            low_lpg_crit_kg=2.5,  # >= warn
+        )
+
+    # Works for all permitted roles (e.g. lpg_maintenance) even with 0 devices registered
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("lpg_maintenance", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"?column?": 1},  # branch assignment
+        {"full_name": "Farah LPG"},
+        {
+            "lpg_alert_settings": {
+                "gas_warn_ppm": 35.0,
+                "gas_crit_ppm": 150.0,
+                "low_lpg_warn_kg": 20.0,
+                "low_lpg_crit_kg": 5.0,
+                "updated_by": "Farah LPG",
+                "updated_at": "2026-12-12T03:00:00Z",
+            }
+        },
+    ]
+    conn_ok.execute.return_value.fetchall.return_value = []
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+    res = lpg.update_branch_lpg_alert_settings(
+        BRANCH,
+        lpg.LpgAlertSettingsRequest(
+            gas_warn_ppm=35.0,
+            gas_crit_ppm=150.0,
+            low_lpg_warn_kg=20.0,
+            low_lpg_crit_kg=5.0,
+        ),
+        {"id": USER},
+    )
+    assert res["branch_id"] == str(BRANCH)
+    assert res["alert_settings"]["gas_warn_ppm"] == 35.0
+    assert res["alert_settings"]["gas_crit_ppm"] == 150.0
+    assert res["alert_settings"]["low_lpg_warn_kg"] == 20.0
+    assert res["alert_settings"]["low_lpg_crit_kg"] == 5.0
+    sql_log = "\n".join(c.args[0] for c in conn_ok.execute.call_args_list)
+    assert "update public.branches" in sql_log
+    assert "set lpg_alert_settings =" in sql_log
+
+
+def test_edge_lpg_commands_returns_alert_settings_and_overview_uses_weight():
+    gw_id = UUID("77777777-7777-7777-7777-777777777777")
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = []
+    conn.execute.return_value.fetchone.return_value = {
+        "lpg_alert_settings": {
+            "gas_warn_ppm": 35.0,
+            "gas_crit_ppm": 150.0,
+            "low_lpg_warn_kg": 4.0,
+            "low_lpg_crit_kg": 1.5,
+        }
+    }
+    orig_db = lpg._database
+    lpg._database = _mock_db(conn)
+    try:
+        res = lpg.poll_edge_lpg_commands({"id": gw_id, "branch_id": BRANCH, "status": "active"})
+    finally:
+        lpg._database = orig_db
+
+    assert res["commands"] == []
+    assert res["alert_settings"] == {
+        "gas_warn_ppm": 35.0,
+        "gas_crit_ppm": 150.0,
+        "low_lpg_warn_kg": 4.0,
+        "low_lpg_crit_kg": 1.5,
+    }
+
+    # Weight threshold triggers WARNING even if lpg_percent >= 15%
+    summary = lpg.summarize_branch_lpg_overview(
+        [
+            {
+                "observation": {
+                    "freshness": "fresh",
+                    "values": {"lpg_percent": 25.0, "lpg_weight_kg": 3.5},
+                },
+                "lpg_config": {"low_lpg_warn_kg": 4.0, "low_lpg_crit_kg": 1.5},
+            }
+        ]
+    )
+    assert summary["manifold_status"] == "WARNING"
+    assert summary["status"] == "Low Gas Warning"
+
+    # Weight threshold triggers CRITICAL even if lpg_percent >= 5%
+    summary_crit = lpg.summarize_branch_lpg_overview(
+        [
+            {
+                "observation": {
+                    "freshness": "fresh",
+                    "values": {"lpg_percent": 9.0, "lpg_weight_kg": 1.2},
+                },
+                "lpg_config": {"low_lpg_warn_kg": 4.0, "low_lpg_crit_kg": 1.5},
+            }
+        ]
+    )
+    assert summary_crit["manifold_status"] == "CRITICAL"
+    assert summary_crit["status"] == "Critical Depletion"

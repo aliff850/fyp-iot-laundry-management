@@ -479,3 +479,90 @@ def test_only_manual_maintenance_log_endpoint_inserts_maintenance_logs():
                 inserting_files.add("/".join(rel_parts))
 
     assert inserting_files == {"backend/maintenance_logs.py"}
+
+
+def test_lpg_specialist_accesses_lpg_logs_via_real_branch_auth_and_is_blocked_from_machine_logs(monkeypatch):
+    import branches
+
+    conn = MagicMock()
+    now = datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc)
+    log_id = uuid4()
+
+    lpg_member = {"organization_id": ORG, "role": "lpg_maintenance", "state": "active", "active": True}
+    branch_row = {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG}
+
+    monkeypatch.setattr(branches, "_membership", lambda _conn, _uid: lpg_member)
+    monkeypatch.setattr(maintenance_logs, "_database", _mock_db(conn))
+
+    # 1. Assigned LPG specialist listing branch maintenance logs gets only domain='lpg'
+    conn.execute.return_value.fetchone.side_effect = [
+        branch_row,
+        {"?column?": 1},  # branch_assignments
+        {"total": 1},
+    ]
+    conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": log_id,
+            "reference_code": "MNT-LPG100",
+            "branch_id": BRANCH,
+            "device_id": DEVICE,
+            "source_id": "lpg-node-01",
+            "asset_name": "Main LPG Bank",
+            "domain": "lpg",
+            "log_kind": "tank_swap",
+            "lpg_session_id": uuid4(),
+            "incident_id": None,
+            "error_code": "LPG-SWAP",
+            "fault_name": None,
+            "technician_name": "Chong LPG",
+            "performed_by_user_id": TECH_USER,
+            "performed_by_role": "lpg_maintenance",
+            "work_done": "Swapped cylinder and verified tare.",
+            "outcome": "completed",
+            "created_at": now,
+        }
+    ]
+    res = maintenance_logs.list_branch_maintenance_logs(
+        BRANCH,
+        domain=None,
+        source_id=None,
+        incident_id=None,
+        error_code=None,
+        search=None,
+        page=1,
+        page_size=25,
+        user={"id": TECH_USER},
+    )
+    assert res["total"] == 1
+    assert res["items"][0]["domain"] == "lpg"
+    list_query = next(
+        c for c in conn.execute.call_args_list if "from public.machine_maintenance_logs" in c.args[0] and "count(*)" not in c.args[0]
+    )
+    assert list_query.args[1][2] == ["lpg"]
+
+    # 2. Requesting domain='machine' explicitly returns 403
+    conn.execute.return_value.fetchone.side_effect = [branch_row, {"?column?": 1}]
+    with pytest.raises(HTTPException) as exc_domain:
+        maintenance_logs.list_branch_maintenance_logs(
+            BRANCH,
+            domain="machine",
+            source_id=None,
+            incident_id=None,
+            error_code=None,
+            search=None,
+            page=1,
+            page_size=25,
+            user={"id": TECH_USER},
+        )
+    assert exc_domain.value.status_code == 403
+
+    # 3. Machine-only create endpoint still rejects lpg_maintenance cleanly
+    body = maintenance_logs.MaintenanceLogCreateRequest(
+        error_code="E01",
+        technician_name="Chong LPG",
+        work_done="Attempted machine log",
+    )
+    with pytest.raises(HTTPException) as exc_machine:
+        maintenance_logs.create_machine_maintenance_log(BRANCH, "washer-sim-01", body, user={"id": TECH_USER})
+    assert exc_machine.value.status_code == 403
+    assert "machine management" in exc_machine.value.detail.lower()

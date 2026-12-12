@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/public_models.dart';
+import '../services/cycle_watch_coordinator.dart';
 import '../services/location_service.dart';
 import '../services/public_api_service.dart';
 import '../theme/spinsense_theme.dart';
@@ -16,6 +18,21 @@ import 'report_problem_screen.dart';
 
 typedef UrlLaunchHandler = Future<bool> Function(Uri uri);
 
+/// Builds a `https://wa.me/<digits>` link from local or international phone text.
+@visibleForTesting
+Uri? buildWhatsAppUri(String rawPhone) {
+  final trimmed = rawPhone.trim();
+  if (trimmed.isEmpty) return null;
+  var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (!trimmed.startsWith('+') && digits.startsWith('00') && digits.length > 2) {
+    digits = digits.substring(2);
+  } else if (!trimmed.startsWith('+') && digits.startsWith('0') && digits.length > 1) {
+    digits = '60${digits.substring(1)}';
+  }
+  if (digits.length < 6) return null;
+  return Uri.parse('https://wa.me/$digits');
+}
+
 class BranchDetailScreen extends StatefulWidget {
   const BranchDetailScreen({
     super.key,
@@ -24,6 +41,8 @@ class BranchDetailScreen extends StatefulWidget {
     this.initialSummary,
     this.distanceKm,
     this.launchExternalUrl,
+    this.watchCoordinator,
+    this.pollInterval = const Duration(seconds: 8),
   });
 
   final PublicApiService apiService;
@@ -31,20 +50,73 @@ class BranchDetailScreen extends StatefulWidget {
   final PublicBranchSummary? initialSummary;
   final double? distanceKm;
   final UrlLaunchHandler? launchExternalUrl;
+  final CycleWatchCoordinator? watchCoordinator;
+  final Duration? pollInterval;
 
   @override
   State<BranchDetailScreen> createState() => _BranchDetailScreenState();
 }
 
-class _BranchDetailScreenState extends State<BranchDetailScreen> {
+class _BranchDetailScreenState extends State<BranchDetailScreen>
+    with WidgetsBindingObserver {
+  final ValueNotifier<PublicBranchAvailabilityResponse?> _liveDataNotifier =
+      ValueNotifier<PublicBranchAvailabilityResponse?>(null);
+
   PublicBranchAvailabilityResponse? _data;
   bool _isLoading = true;
+  bool _isRefreshingSilently = false;
+  bool _isForeground = true;
+  bool _watchUpdatedDuringTick = false;
+  Timer? _pollTimer;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.watchCoordinator?.addListener(_handleWatchCoordinatorChanged);
     _load();
+    _startPolling();
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.watchCoordinator?.removeListener(_handleWatchCoordinatorChanged);
+    _liveDataNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextForeground = state == AppLifecycleState.resumed;
+    if (_isForeground == nextForeground) return;
+    _isForeground = nextForeground;
+    if (_isForeground) {
+      unawaited(_silentRefresh());
+    }
+  }
+
+  void _startPolling() {
+    final interval = widget.pollInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    _pollTimer = Timer.periodic(interval, (_) {
+      unawaited(_silentRefresh());
+    });
+  }
+
+  void _handleWatchCoordinatorChanged() {
+    if (!mounted) return;
+    final polled =
+        widget.watchCoordinator?.latestBranchAvailability(widget.branchId);
+    if (polled != null && !_isLoading) {
+      _watchUpdatedDuringTick = true;
+      _liveDataNotifier.value = polled;
+      setState(() {
+        _data = polled;
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -55,16 +127,52 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     try {
       final result = await widget.apiService.fetchBranchAvailability(widget.branchId);
       if (!mounted) return;
+      _watchUpdatedDuringTick = false;
+      _liveDataNotifier.value = result;
       setState(() {
         _data = result;
         _isLoading = false;
       });
+      if (widget.watchCoordinator != null) {
+        unawaited(widget.watchCoordinator!.processBranchAvailability(result));
+      }
     } on PublicApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
         _errorMessage = e.message;
       });
+    }
+  }
+
+  Future<void> _silentRefresh() async {
+    if (!mounted || !_isForeground || _isLoading || _isRefreshingSilently) {
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) return;
+
+    if (_watchUpdatedDuringTick) {
+      // Skip redundant fetch if CycleWatchCoordinator just refreshed this branch.
+      _watchUpdatedDuringTick = false;
+      return;
+    }
+
+    _isRefreshingSilently = true;
+    try {
+      final result = await widget.apiService.fetchBranchAvailability(widget.branchId);
+      if (!mounted) return;
+      _liveDataNotifier.value = result;
+      setState(() {
+        _data = result;
+        _errorMessage = null;
+      });
+      if (widget.watchCoordinator != null) {
+        unawaited(widget.watchCoordinator!.processBranchAvailability(result));
+      }
+    } on PublicApiException {
+      // Preserve last known state silently during transient background refresh errors.
+    } finally {
+      _isRefreshingSilently = false;
     }
   }
 
@@ -112,9 +220,17 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     await _launchUri(webMapUri, 'Unable to open external directions.');
   }
 
-  Future<void> _callBranch(String phone) async {
-    final telUri = Uri(scheme: 'tel', path: phone.trim());
-    await _launchUri(telUri, 'Unable to open phone dialer.');
+  Future<void> _openWhatsApp(String phone) async {
+    final waUri = buildWhatsAppUri(phone);
+    if (waUri == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invalid contact number for WhatsApp.')),
+        );
+      }
+      return;
+    }
+    await _launchUri(waUri, 'Unable to open WhatsApp.');
   }
 
   void _openReportScreen(PublicBranchDetail branch, PublicMachine machine) {
@@ -136,6 +252,10 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
     showPublicMachineSheet(
       context: context,
       machine: machine,
+      branchId: branch.branchId,
+      branchName: branch.name,
+      watchCoordinator: widget.watchCoordinator,
+      branchAvailabilityListenable: _liveDataNotifier,
       onReportProblem: () => _openReportScreen(branch, machine),
     );
   }
@@ -295,8 +415,9 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                     )
                 : null,
             onDirections: branch.hasCoordinates ? () => _openDirections(branch) : null,
-            onCall: branch.contactPhone != null
-                ? () => _callBranch(branch.contactPhone!)
+            onWhatsApp: branch.contactPhone != null &&
+                    buildWhatsAppUri(branch.contactPhone!) != null
+                ? () => _openWhatsApp(branch.contactPhone!)
                 : null,
           ),
           const SizedBox(height: 14),
@@ -333,6 +454,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.washersAvailable,
                 totalCount: payload.summary.washersTotal,
                 machines: washers,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -343,6 +466,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.dryersAvailable,
                 totalCount: payload.summary.dryersTotal,
                 machines: dryers,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -353,6 +478,8 @@ class _BranchDetailScreenState extends State<BranchDetailScreen> {
                 availableCount: payload.summary.washerDryersAvailable,
                 totalCount: payload.summary.washerDryersTotal,
                 machines: combined,
+                isWatching: (m) =>
+                    widget.watchCoordinator?.isWatching(m.machineId) ?? false,
                 onInspect: (m) => _inspectMachine(branch, m),
               ),
               const SizedBox(height: 20),
@@ -371,7 +498,7 @@ class _BranchIdentityCard extends StatelessWidget {
     this.distanceKm,
     this.onBannerTap,
     this.onDirections,
-    this.onCall,
+    this.onWhatsApp,
   });
 
   final PublicBranchDetail branch;
@@ -379,7 +506,7 @@ class _BranchIdentityCard extends StatelessWidget {
   final double? distanceKm;
   final VoidCallback? onBannerTap;
   final VoidCallback? onDirections;
-  final VoidCallback? onCall;
+  final VoidCallback? onWhatsApp;
 
   @override
   Widget build(BuildContext context) {
@@ -467,26 +594,10 @@ class _BranchIdentityCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: onDirections,
-                  icon: const Icon(Icons.directions_outlined, size: 18),
-                  label: Text(
-                    onDirections != null
-                        ? 'Directions'
-                        : 'Coordinates unavailable',
-                  ),
-                ),
-                if (onCall != null)
-                  OutlinedButton.icon(
-                    onPressed: onCall,
-                    icon: const Icon(Icons.call_outlined, size: 18),
-                    label: Text(branch.contactPhone!),
-                  ),
-              ],
+            _HeaderActionButtons(
+              onDirections: onDirections,
+              onWhatsApp: onWhatsApp,
+              phoneLabel: branch.contactPhone,
             ),
               ],
             ),
@@ -497,12 +608,83 @@ class _BranchIdentityCard extends StatelessWidget {
   }
 }
 
+class _HeaderActionButtons extends StatelessWidget {
+  const _HeaderActionButtons({
+    required this.onDirections,
+    required this.onWhatsApp,
+    required this.phoneLabel,
+  });
+
+  final VoidCallback? onDirections;
+  final VoidCallback? onWhatsApp;
+  final String? phoneLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final directionsButton = ElevatedButton.icon(
+      style: ElevatedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      onPressed: onDirections,
+      icon: const Icon(Icons.directions_outlined, size: 18),
+      label: Text(
+        onDirections != null ? 'Directions' : 'Coordinates unavailable',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
+    if (onWhatsApp == null || phoneLabel == null || phoneLabel!.trim().isEmpty) {
+      return SizedBox(width: double.infinity, child: directionsButton);
+    }
+
+    final whatsAppButton = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      onPressed: onWhatsApp,
+      icon: const Icon(Icons.chat_outlined, size: 18),
+      label: Text(
+        phoneLabel!,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 300) {
+          return SizedBox(
+            width: double.infinity,
+            child: Row(
+              children: [
+                Expanded(child: directionsButton),
+                const SizedBox(width: 10),
+                Expanded(child: whatsAppButton),
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            directionsButton,
+            const SizedBox(height: 10),
+            whatsAppButton,
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _MachineCategorySection extends StatelessWidget {
   const _MachineCategorySection({
     required this.title,
     required this.availableCount,
     required this.totalCount,
     required this.machines,
+    required this.isWatching,
     required this.onInspect,
   });
 
@@ -510,6 +692,7 @@ class _MachineCategorySection extends StatelessWidget {
   final int availableCount;
   final int totalCount;
   final List<PublicMachine> machines;
+  final bool Function(PublicMachine) isWatching;
   final ValueChanged<PublicMachine> onInspect;
 
   @override
@@ -556,6 +739,7 @@ class _MachineCategorySection extends StatelessWidget {
                     if (i > 0) const SizedBox(height: 10),
                     PublicMachineCard(
                       machine: machines[i],
+                      isWatching: isWatching(machines[i]),
                       onInspect: () => onInspect(machines[i]),
                     ),
                   ],
@@ -574,6 +758,7 @@ class _MachineCategorySection extends StatelessWidget {
                       width: itemWidth,
                       child: PublicMachineCard(
                         machine: m,
+                        isWatching: isWatching(m),
                         onInspect: () => onInspect(m),
                       ),
                     ),

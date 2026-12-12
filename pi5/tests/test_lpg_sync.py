@@ -34,13 +34,19 @@ class _FakeCursor:
                 self._result = [dict(dev)]
             return
 
+        if q.startswith("SELECT lpg_gas_warn_ppm, lpg_gas_crit_ppm, lpg_low_warn_kg, lpg_low_crit_kg FROM gateway_configuration"):
+            gw_id = params[0]
+            gw_cfg = self.state.get("gateway_configs", {}).get(gw_id)
+            self._result = [dict(gw_cfg)] if gw_cfg else []
+            return
+
         if q.startswith("SELECT mq6_vcc_v, mq6_rl_kohm") and "FROM lpg_node_config" in q:
             gw_id, src = params
             cfg = self.state["configs"].get((gw_id, src))
             self._result = [dict(cfg)] if cfg else []
             return
 
-        if q.startswith("SELECT source_id, mq6_vcc_v") and "FROM lpg_node_config" in q:
+        if "FROM lpg_node_config" in q and "source_id" in q.split("FROM")[0]:
             gw_id = params[0]
             rows = [dict(v, source_id=k[1]) for k, v in sorted(self.state["configs"].items()) if k[0] == gw_id]
             self._result = rows
@@ -136,6 +142,15 @@ class _FakeCursor:
                         row["verified_samples_json"] = samples_json
             return
 
+        if q.startswith("UPDATE gateway_configuration SET lpg_gas_warn_ppm=%s"):
+            warn_ppm, crit_ppm, warn_kg, crit_kg, gw_id = params
+            gw_cfg = self.state.setdefault("gateway_configs", {}).setdefault(gw_id, {})
+            gw_cfg["lpg_gas_warn_ppm"] = warn_ppm
+            gw_cfg["lpg_gas_crit_ppm"] = crit_ppm
+            gw_cfg["lpg_low_warn_kg"] = warn_kg
+            gw_cfg["lpg_low_crit_kg"] = crit_kg
+            return
+
         if q.startswith("INSERT INTO lpg_node_config"):
             (
                 gw_id, src, vcc_v, rl_kohm, divider, ro_kohm, baseline_v,
@@ -205,6 +220,14 @@ def _make_worker(monkeypatch):
             }
         },
         "configs": {},
+        "gateway_configs": {
+            "gw-1": {
+                "lpg_gas_warn_ppm": 20.0,
+                "lpg_gas_crit_ppm": 80.0,
+                "lpg_low_warn_kg": None,
+                "lpg_low_crit_kg": None,
+            }
+        },
         "sessions": [],
         "telemetry": [],
     }
@@ -466,3 +489,34 @@ def test_lpg_set_tare_weight_updates_config_and_allows_bench_zero_tare(monkeypat
     })
     assert status_bad == "failed"
     assert "tare" in (reason_bad or "").lower()
+
+
+def test_sync_lpg_operations_applies_cloud_alert_settings(monkeypatch):
+    worker, state, _ = _make_worker(monkeypatch)
+    # Intentionally zero rows in lpg_node_config to confirm branch-wide thresholds
+    # are stored on gateway_configuration rather than tied to any device.
+    assert state["configs"] == {}
+    post_res = MagicMock()
+    post_res.status_code = 200
+    post_res.raise_for_status.return_value = None
+    get_res = MagicMock()
+    get_res.raise_for_status.return_value = None
+    get_res.json.return_value = {
+        "commands": [],
+        "alert_settings": {
+            "gas_warn_ppm": 45.0,
+            "gas_crit_ppm": 180.0,
+            "low_lpg_warn_kg": 4.25,
+            "low_lpg_crit_kg": 1.35,
+        },
+    }
+    worker.session.post = MagicMock(return_value=post_res)
+    worker.session.get = MagicMock(return_value=get_res)
+
+    worker.sync_lpg_operations()
+    gw_cfg = state["gateway_configs"]["gw-1"]
+    assert gw_cfg["lpg_gas_warn_ppm"] == 45.0
+    assert gw_cfg["lpg_gas_crit_ppm"] == 180.0
+    assert gw_cfg["lpg_low_warn_kg"] == 4.25
+    assert gw_cfg["lpg_low_crit_kg"] == 1.35
+    assert worker.last_lpg_state_digest is None

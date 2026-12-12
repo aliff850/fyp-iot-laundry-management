@@ -188,4 +188,72 @@ void main() {
     expect(seenIds[2], isNot(seenIds[1]));
     expect(find.text('RPT-NEWID999'), findsOneWidget);
   });
+
+  testWidgets('stretches optional follow-up contact choices evenly across full width on 390px and 320px viewports', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: ReportProblemScreen(
+          apiService: PublicApiService(
+            baseUrl: 'https://x.test',
+            client: MockClient((_) async => http.Response('{}', 200)),
+          ),
+          branchId: 'b-1',
+          branchName: 'City Hub',
+          organizationName: 'Alpha Wash',
+          machineId: 'm-1',
+          machineLabel: 'Washer #01',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final noneFinder = find.text('No contact');
+    final emailFinder = find.text('Email');
+    final phoneFinder = find.text('Phone');
+    await tester.ensureVisible(noneFinder);
+    await tester.pumpAndSettle();
+
+    final noneBox = tester.getRect(
+      find.ancestor(of: noneFinder, matching: find.byType(InkWell)).first,
+    );
+    final emailBox = tester.getRect(
+      find.ancestor(of: emailFinder, matching: find.byType(InkWell)).first,
+    );
+    final phoneBox = tester.getRect(
+      find.ancestor(of: phoneFinder, matching: find.byType(InkWell)).first,
+    );
+
+    // 390px - 32px form horizontal padding = 358px total width across 3 equal chips + 2x8px gaps.
+    expect(noneBox.width, closeTo(emailBox.width, 1.5));
+    expect(emailBox.width, closeTo(phoneBox.width, 1.5));
+    expect(noneBox.width + 8 + emailBox.width + 8 + phoneBox.width, closeTo(358.0, 2.0));
+    expect(noneBox.top, closeTo(emailBox.top, 1.5));
+    expect(emailBox.top, closeTo(phoneBox.top, 1.5));
+
+    // Also verifies full-width equal sizing cleanly on narrow 320px phones.
+    tester.view.physicalSize = const Size(320, 900);
+    await tester.pumpAndSettle();
+
+    final narrowNone = tester.getRect(
+      find.ancestor(of: noneFinder, matching: find.byType(InkWell)).first,
+    );
+    final narrowEmail = tester.getRect(
+      find.ancestor(of: emailFinder, matching: find.byType(InkWell)).first,
+    );
+    final narrowPhone = tester.getRect(
+      find.ancestor(of: phoneFinder, matching: find.byType(InkWell)).first,
+    );
+    expect(
+      narrowNone.width + 8 + narrowEmail.width + 8 + narrowPhone.width,
+      closeTo(288.0, 2.0),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

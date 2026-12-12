@@ -1126,9 +1126,9 @@ def _authorize_branch_access(conn, user_id: UUID, branch_id: UUID, allowed_roles
     if member["state"] != "active":
         raise HTTPException(403, "An active membership is required")
     role = member["role"]
-    if role == "lpg_maintenance":
-        raise HTTPException(403, "LPG specialists cannot access machine management")
     if role not in allowed_roles:
+        if role == "lpg_maintenance":
+            raise HTTPException(403, "LPG specialists cannot access machine management")
         raise HTTPException(403, f"Action not permitted for role {role}")
     organization = member["organization_id"]
     branch = conn.execute(
@@ -1216,7 +1216,7 @@ def emergency_shutoff(branch_id: UUID, body: EmergencyShutoffRequest, user=Depen
 
 class CustomerReportInvestigateRequest(BaseModel):
     notes: str = Field(..., min_length=1, max_length=1000, description="Investigation findings or action plan")
-    assigned_specialist_role: Literal["machine_maintenance", "lpg_maintenance"] | None = None
+    assigned_specialist_role: Literal["machine_maintenance"] | None = None
     linked_incident_id: UUID | None = None
     create_maintenance_task: bool = False
     assigned_to_user_id: UUID | None = None
@@ -1247,7 +1247,9 @@ def _authorize_reports_access(conn, user_id: UUID, branch_id: UUID):
     if member["state"] != "active":
         raise HTTPException(403, "An active membership is required")
     role = member["role"]
-    if role not in ("owner", "branch_manager", "machine_maintenance", "lpg_maintenance"):
+    if role == "lpg_maintenance":
+        raise HTTPException(403, "Customer reports cover washer and dryer machines only")
+    if role not in ("owner", "branch_manager", "machine_maintenance"):
         raise HTTPException(403, f"Action not permitted for role {role}")
 
     organization = member["organization_id"]

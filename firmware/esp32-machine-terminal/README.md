@@ -4,22 +4,28 @@ This is a separate ESP32 from the physical LPG node. It owns the simulated washe
 
 ## Hardware preflight
 
-The reported screen is a 240×320 ST7789V SPI module with `CS`, `DC`, `RST`, `SDA`, `SCL`, `VCC`, and `GND`. Confirm the exact module's operating voltage, pin markings and backlight wiring before powering it. The initial firmware assumes a standard ESP32 DevKit and the following connections:
+The terminal drives **two** 240×320 SPI TFT screens on separate hardware SPI buses (`VSPI` and `HSPI`) alongside three tactile buttons (no touch pins wired):
 
-| TFT/button pin | ESP32 pin |
-|---|---|
-| TFT `SCL` (SPI clock) | GPIO18 |
-| TFT `SDA` (SPI MOSI) | GPIO23 |
-| TFT `CS` | GPIO5 |
-| TFT `DC` | GPIO16 |
-| TFT `RST` | GPIO17 |
-| TFT `GND` | GND |
-| TFT `VCC` | Module-compatible supply, verified from its documentation |
-| Up button (formerly Quick) | GPIO32 to GND |
-| Down button (formerly Standard) | GPIO33 to GND |
-| Select / Back button | GPIO25 to GND |
+| Screen / Control Pin | ESP32 Pin | Bus / Notes |
+|---|---|---|
+| **2.8" Control TFT (ILI9341)** `SCK` | `GPIO18` | `VSPI` clock |
+| **2.8" Control TFT** `SDI(MOSI)` | `GPIO23` | `VSPI` MOSI |
+| **2.8" Control TFT** `CS` | `GPIO5` | `TERMINAL_TFT_CS` |
+| **2.8" Control TFT** `DC` | `GPIO16` | `TERMINAL_TFT_DC` |
+| **2.8" Control TFT** `RESET` | `GPIO17` | `TERMINAL_TFT_RST` |
+| **2.8" Control TFT** `LED` | `3V3` | Backlight supply |
+| **2.8" Control TFT** `VCC` / `GND` | `VIN` (`5V`, `J1` open) or `3V3` (`J1` bridged) / `GND` | Verify `J1` jumper on 2.8" PCB before powering; leave `SDO(MISO)` and `T_*` disconnected |
+| **2.0" Drum TFT (ST7789V)** `SCL` | `GPIO14` | `HSPI` clock (`TERMINAL_DRUM_SCK`) |
+| **2.0" Drum TFT** `SDA` | `GPIO13` | `HSPI` MOSI (`TERMINAL_DRUM_MOSI`) |
+| **2.0" Drum TFT** `CS` | `GPIO27` | `TERMINAL_DRUM_CS` |
+| **2.0" Drum TFT** `DC` | `GPIO21` | `TERMINAL_DRUM_DC` |
+| **2.0" Drum TFT** `RST` | `GPIO22` | `TERMINAL_DRUM_RST` |
+| **2.0" Drum TFT** `VCC` / `GND` | `3V3` / `GND` | Empty drum on idle; glowing blue bubble animation while running |
+| Up button (formerly Quick) | `GPIO32` to `GND` | `INPUT_PULLUP` |
+| Down button (formerly Standard) | `GPIO33` to `GND` | `INPUT_PULLUP` |
+| Select / Back button | `GPIO25` to `GND` | `INPUT_PULLUP` |
 
-All three buttons use `INPUT_PULLUP`, so pressing connects the pin to GND. Keep the TFT and buttons on the spare ESP32 only. If the actual board uses different safe pins, change only the private `include/terminal_config.h` before compilation.
+All three buttons use `INPUT_PULLUP`, so pressing connects the pin to GND. Keep the TFT and buttons on the spare ESP32 only. If the actual board uses different safe pins, change only the private `include/terminal_config.h` before compilation. The 2.8" main display applies `MAIN_TFT_LANDSCAPE_MADCTL` (`0x48` by default, or `0x88` for 180° opposite) with `320 × 240` logical bounds via `SpinSenseMainTft` so landscape-native panels render across the full 320px width while `drumTft` stays at `setRotation(3)`.
 
 Unplug USB before adding Back. Place its four legs across the breadboard center gap like the working Quick and Standard buttons. Connect ESP32 GPIO25 to a row with one button leg, and connect GND to the opposite contact that is open while released and closed when pressed. Keep the existing button wires and TFT wiring unchanged. Do not connect GPIO25 to `3V3`.
 

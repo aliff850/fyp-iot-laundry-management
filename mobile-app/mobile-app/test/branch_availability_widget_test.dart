@@ -6,11 +6,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_app/models/public_models.dart';
 import 'package:mobile_app/screens/branch_detail_screen.dart';
+import 'package:mobile_app/services/cycle_watch_coordinator.dart';
+import 'package:mobile_app/services/local_notification_service.dart';
 import 'package:mobile_app/services/public_api_service.dart';
 import 'package:mobile_app/theme/spinsense_theme.dart';
 import 'package:mobile_app/widgets/branch_banner_image.dart';
 import 'package:mobile_app/widgets/branch_images_gallery.dart';
 import 'package:mobile_app/widgets/peak_demand_hours_card.dart';
+import 'package:mobile_app/widgets/public_machine_sheet.dart';
 import 'package:mobile_app/widgets/weekly_hours_card.dart';
 
 void main() {
@@ -189,10 +192,137 @@ void main() {
 
     expect(find.text('Configured programs'), findsOneWidget);
     expect(find.text('Normal Wash'), findsOneWidget);
-    expect(find.text('Report problem'), findsOneWidget);
+    final notifyFinder = find.text('Notify me when finished');
+    final reportFinder = find.text('Report problem');
+    expect(notifyFinder, findsOneWidget);
+    expect(reportFinder, findsOneWidget);
+    expect(
+      tester.getRect(notifyFinder).bottom,
+      lessThan(tester.getRect(reportFinder).top),
+    );
+    expect(
+      find.text('Start your cycle at the machine, then tap Notify me when finished.'),
+      findsOneWidget,
+    );
     expect(find.text('Freshness'), findsNothing);
     expect(find.text('Last update'), findsNothing);
     expect(launchedUris, isEmpty);
+  });
+
+  testWidgets('arms and cancels Notify when finished on In use machines above Report problem and triggers completion notification', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    var dryerAvailable = false;
+    final client = MockClient((req) async {
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-watch',
+            'name': 'Glenmarie Branch',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {
+            'washers_available': 0,
+            'washers_total': 0,
+            'dryers_available': dryerAvailable ? 1 : 0,
+            'dryers_total': 1,
+            'washer_dryers_available': 0,
+            'washer_dryers_total': 0,
+            'total_available': dryerAvailable ? 1 : 0,
+            'total_machines': 1,
+          },
+          'machines': [
+            {
+              'machine_id': 'm-d1',
+              'source_id': 'd1',
+              'label': 'Dryer #01',
+              'device_type': 'dryer',
+              'capacity_kg': 14,
+              'capabilities': {'supports_wash': false, 'supports_dry': true},
+              'availability': dryerAvailable ? 'available' : 'in_use',
+              'remaining_seconds_estimate': dryerAvailable ? null : 45,
+              'source_kind': 'simulated',
+              'freshness': 'fresh',
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final apiService = PublicApiService(baseUrl: 'https://x.test', client: client);
+    final driver = _TestNotificationDriver();
+    final coordinator = CycleWatchCoordinator(
+      apiService: apiService,
+      notifications: driver,
+      storage: InMemoryWatchStorage(),
+      fastPollInterval: const Duration(minutes: 5),
+      normalPollInterval: const Duration(minutes: 5),
+    );
+    addTearDown(coordinator.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: apiService,
+          branchId: 'b-watch',
+          watchCoordinator: coordinator,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('Machine details'), 200);
+    await tester.ensureVisible(find.text('Machine details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Machine details'));
+    await tester.pumpAndSettle();
+
+    final notifyBtn = find.text('Notify me when finished');
+    final reportBtn = find.text('Report problem');
+    expect(notifyBtn, findsOneWidget);
+    expect(reportBtn, findsOneWidget);
+    expect(
+      tester.getRect(notifyBtn).bottom,
+      lessThan(tester.getRect(reportBtn).top),
+    );
+
+    await tester.ensureVisible(notifyBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(notifyBtn);
+    await tester.pumpAndSettle();
+
+    expect(coordinator.isWatching('m-d1'), isTrue);
+    expect(find.text('Cancel finish alert'), findsOneWidget);
+    expect(
+      find.text('Finish alert active — we will notify you as soon as this cycle finishes.'),
+      findsOneWidget,
+    );
+
+    // Close sheet and verify Alert set badge appears on the card
+    await tester.tap(find.byTooltip('Close machine details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alert set'), findsOneWidget);
+
+    // Server transitions machine to available -> triggers finish alert & removes badge
+    dryerAvailable = true;
+    await coordinator.pollBranch('b-watch');
+    await tester.pumpAndSettle();
+
+    expect(coordinator.isWatching('m-d1'), isFalse);
+    expect(driver.alerts, hasLength(1));
+    expect(driver.alerts.single, 'Cycle finished — Dryer #01');
+    expect(find.text('Alert set'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('displays Branch closed by operator reason on machine card when operator-closed', (
@@ -733,4 +863,289 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('PublicMachineSheetBody displays Web tab-open reminder when watching in browser mode', (
+    tester,
+  ) async {
+    final machine = PublicMachine.fromJson({
+      'machine_id': 'm-web-1',
+      'source_id': 'w1',
+      'label': 'Washer #01',
+      'device_type': 'washer',
+      'capacity_kg': 14,
+      'capabilities': {'supports_wash': true, 'supports_dry': false},
+      'availability': 'in_use',
+      'remaining_seconds_estimate': 600,
+      'source_kind': 'simulated',
+      'freshness': 'fresh',
+    });
+
+    final coordinator = CycleWatchCoordinator(
+      apiService: PublicApiService(
+        baseUrl: 'https://x.test',
+        client: MockClient((_) async => http.Response('{}', 200)),
+      ),
+      notifications: _TestNotificationDriver(),
+      storage: InMemoryWatchStorage(),
+      fastPollInterval: const Duration(minutes: 5),
+      normalPollInterval: const Duration(minutes: 5),
+    );
+
+    await coordinator.armWatch(
+      branchId: 'b-web-1',
+      branchName: 'Web Branch',
+      machine: machine,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: Scaffold(
+          body: PublicMachineSheetBody(
+            machine: machine,
+            branchId: 'b-web-1',
+            branchName: 'Web Branch',
+            watchCoordinator: coordinator,
+            isWebOverride: true,
+            onReportProblem: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Finish alert active — we will notify you as soon as this cycle finishes.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Keep this browser tab open for live completion alerts (native lock-screen alerts require the Android app).',
+      ),
+      findsOneWidget,
+    );
+    coordinator.dispose();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('buildWhatsAppUri normalizes Malaysian local, +60, 00-prefixed, and invalid numbers', () {
+    expect(
+      buildWhatsAppUri('+60 3-5521 2888').toString(),
+      'https://wa.me/60355212888',
+    );
+    expect(
+      buildWhatsAppUri('012-345 6789').toString(),
+      'https://wa.me/60123456789',
+    );
+    expect(
+      buildWhatsAppUri('0065 6123 4567').toString(),
+      'https://wa.me/6561234567',
+    );
+    expect(buildWhatsAppUri('   '), isNull);
+    expect(buildWhatsAppUri('123'), isNull);
+  });
+
+  testWidgets('BranchDetailScreen opens WhatsApp instead of tel: and stretches header buttons full width cleanly', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final launchedUris = <Uri>[];
+    final client = MockClient((req) async {
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-wa',
+            'name': 'Glenmarie Store',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'latitude': 3.0738,
+            'longitude': 101.4910,
+            'contact_phone': '+60 3-5521 2888',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {},
+          'machines': [],
+        }),
+        200,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          branchId: 'b-wa',
+          launchExternalUrl: (uri) async {
+            launchedUris.add(uri);
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final directionsBtn = find.widgetWithText(ElevatedButton, 'Directions');
+    final whatsAppBtn = find.widgetWithText(OutlinedButton, '+60 3-5521 2888');
+    expect(directionsBtn, findsOneWidget);
+    expect(whatsAppBtn, findsOneWidget);
+    expect(find.byIcon(Icons.call_outlined), findsNothing);
+    expect(find.byIcon(Icons.chat_outlined), findsOneWidget);
+
+    final dirRect = tester.getRect(directionsBtn);
+    final waRect = tester.getRect(whatsAppBtn);
+    // Side-by-side equal width filling the card inner width (390 - 32 outer - 32 inner = 326).
+    expect(dirRect.width, closeTo(waRect.width, 1.5));
+    expect(dirRect.width + 10 + waRect.width, closeTo(326.0, 2.0));
+    expect(dirRect.top, closeTo(waRect.top, 1.5));
+
+    await tester.tap(whatsAppBtn);
+    await tester.pumpAndSettle();
+
+    expect(launchedUris, hasLength(1));
+    expect(launchedUris.single.toString(), 'https://wa.me/60355212888');
+
+    // Narrow 320px phones stack full-width cleanly without overflow.
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+
+    final narrowDirRect = tester.getRect(directionsBtn);
+    final narrowWaRect = tester.getRect(whatsAppBtn);
+    expect(narrowDirRect.width, closeTo(256.0, 2.0));
+    expect(narrowWaRect.width, closeTo(256.0, 2.0));
+    expect(narrowWaRect.top, greaterThan(narrowDirRect.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('BranchDetailScreen auto-refreshes machine availability silently and updates an open PublicMachineSheet live', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    var washerAvailable = false;
+    var fetchCount = 0;
+
+    final client = MockClient((req) async {
+      fetchCount += 1;
+      return http.Response(
+        jsonEncode({
+          'branch': {
+            'branch_id': 'b-live',
+            'name': 'Live Branch',
+            'organization_id': 'org-1',
+            'organization_name': 'SpinCo',
+            'timezone': 'Asia/Kuala_Lumpur',
+            'service_status': 'open',
+            'hours_status': 'open_regular_hours',
+          },
+          'summary': {
+            'washers_available': washerAvailable ? 1 : 0,
+            'washers_total': 1,
+            'dryers_available': 0,
+            'dryers_total': 0,
+            'washer_dryers_available': 0,
+            'washer_dryers_total': 0,
+            'total_available': washerAvailable ? 1 : 0,
+            'total_machines': 1,
+          },
+          'machines': [
+            {
+              'machine_id': 'm-w1',
+              'source_id': 'w1',
+              'label': 'Washer #01',
+              'device_type': 'washer',
+              'capacity_kg': 14,
+              'capabilities': {'supports_wash': true, 'supports_dry': false},
+              'availability': washerAvailable ? 'available' : 'in_use',
+              'remaining_seconds_estimate': washerAvailable ? null : 300,
+              'source_kind': 'simulated',
+              'freshness': 'fresh',
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SpinSenseTheme.darkTheme,
+        home: BranchDetailScreen(
+          apiService: PublicApiService(baseUrl: 'https://x.test', client: client),
+          branchId: 'b-live',
+          pollInterval: const Duration(seconds: 8),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(fetchCount, 1);
+    expect(find.text('In use'), findsOneWidget);
+    expect(find.text('Est. 5 min remaining'), findsOneWidget);
+
+    // Open the bottom sheet while machine is In use.
+    await tester.scrollUntilVisible(find.text('Washer #01'), 150);
+    await tester.ensureVisible(find.text('Washer #01'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Washer #01'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('In use'), findsNWidgets(2));
+    expect(find.text('Notify me when finished'), findsOneWidget);
+
+    // Flip server state and advance past 8s poll interval without closing the sheet.
+    washerAvailable = true;
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+
+    expect(fetchCount, greaterThanOrEqualTo(2));
+    expect(find.text('Available'), findsNWidgets(2));
+    expect(
+      find.text('Start your cycle at the machine, then tap Notify me when finished.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _TestNotificationDriver implements CustomerNotificationDriver {
+  final List<String> alerts = [];
+
+  @override
+  Future<void> initialize({required NotificationTapCallback onTap}) async {}
+
+  @override
+  Future<String?> getLaunchPayload() async => null;
+
+  @override
+  Future<NotificationPermissionState> requestPermission() async =>
+      NotificationPermissionState.granted;
+
+  @override
+  Future<bool> openNotificationSettings() async => true;
+
+  @override
+  Future<void> syncForegroundWatch({
+    required int activeCount,
+    required String title,
+    required String body,
+  }) async {}
+
+  @override
+  Future<void> showCycleAlert({
+    required int notificationId,
+    required String title,
+    required String body,
+    required String payload,
+  }) async {
+    alerts.add(title);
+  }
 }

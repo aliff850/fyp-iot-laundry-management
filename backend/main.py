@@ -24,6 +24,7 @@ from incidents import router as incidents_router
 from maintenance_logs import router as maintenance_logs_router
 from maintenance_schedules import router as maintenance_schedules_router
 from geocoding import router as geocoding_router
+from demo_checkouts import router as demo_checkouts_router
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -50,12 +51,30 @@ if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
         "auto_configure": False,
     }
 
+def _cors_allowed_origins() -> List[str]:
+    """Return deduplicated allowed browser origins from operator and public customer web env vars."""
+    operator_raw = os.getenv(
+        "OPERATOR_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
+    public_raw = os.getenv("PUBLIC_WEB_ORIGINS", "")
+    seen: set[str] = set()
+    origins: List[str] = []
+    for raw_group in (operator_raw, public_raw):
+        for origin in raw_group.split(","):
+            cleaned = origin.strip().rstrip("/")
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                origins.append(cleaned)
+    return origins
+
+
 app = FastAPI(**_FASTAPI_KWARGS)
 
-# Only explicitly configured operator origins may use cross-origin API requests.
+# Only explicitly configured operator and public customer web origins may use cross-origin API requests.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in os.getenv("OPERATOR_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if origin.strip()],
+    allow_origins=_cors_allowed_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -76,15 +95,19 @@ app.include_router(incidents_router)
 app.include_router(maintenance_logs_router)
 app.include_router(maintenance_schedules_router)
 app.include_router(geocoding_router)
+app.include_router(demo_checkouts_router)
 
 @app.middleware("http")
 async def retire_unsecured_prototype(request, call_next):
     path = request.url.path
     allowed = (
-        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/incidents", "/maintenance-tasks", "/maps/geocode"}
+        path in {"/api", "/api/status", "/public/organizations", "/public/branches", "/public/registration-email-check", "/me", "/onboarding", "/join-requests", "/branches", "/branches/manager-options", "/organization", "/organization/analytics", "/organization/reports/generate", "/organization/logo", "/personnel", "/notifications", "/notifications/read", "/incidents", "/maintenance-tasks", "/maps/geocode", "/edge/demo-checkouts"}
         or path.startswith("/push/")
         or path.startswith("/public/branches/")
+        or path.startswith("/public/demo-checkouts/")
         or path.startswith("/join-requests/")
+        or path.startswith("/organization/reports/")
+        or path.startswith("/internal/scheduled-reports/")
         or path.startswith("/branches/")
         or path.startswith("/personnel/")
         or path.startswith("/incidents/")

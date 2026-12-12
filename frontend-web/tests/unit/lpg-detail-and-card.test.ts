@@ -112,6 +112,54 @@ describe("LpgCylinderCard streamlined display and actions", () => {
     expect(staleHtml).toContain("Offline");
     expect(staleHtml).not.toContain("Stale");
   });
+
+  it("avoids false Baseline needed warnings when offline, formats Last sample in MYT, and uses semantic fuel bar colors", () => {
+    const base = makeLpgDevice();
+    const uncalibratedOfflineHtml = renderToStaticMarkup(
+      React.createElement(LpgCylinderCard, {
+        device: makeLpgDevice({
+          operating_mode: "offline",
+          gas_interpretation: {
+            ppm_calibrated: false,
+            gas_condition: "unknown",
+            estimated_ppm: null,
+          },
+          observation: {
+            ...base.observation!,
+            freshness: "offline",
+          },
+        }),
+        branchId: BRANCH_ID,
+      }),
+    );
+
+    expect(uncalibratedOfflineHtml).toContain("Offline");
+    expect(uncalibratedOfflineHtml).not.toContain("Baseline needed");
+    expect(uncalibratedOfflineHtml).toContain("MYT");
+
+    const healthyHtml = renderToStaticMarkup(
+      React.createElement(LpgCylinderCard, {
+        device: makeLpgDevice(),
+        branchId: BRANCH_ID,
+      }),
+    );
+    expect(healthyHtml).toContain("fill-positive");
+
+    const lowHtml = renderToStaticMarkup(
+      React.createElement(LpgCylinderCard, {
+        device: makeLpgDevice({
+          operating_mode: "low",
+          observation: {
+            ...base.observation!,
+            values: { ...base.observation!.values, lpg_percent: 10 },
+          },
+        }),
+        branchId: BRANCH_ID,
+      }),
+    );
+    expect(lowHtml).toContain("fill-warning");
+    expect(lowHtml).toContain("Low — Replace soon");
+  });
 });
 
 describe("LpgDetailModal & MachineDetailModal persistent modal integration", () => {
@@ -180,5 +228,34 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(lpgServiceHandler).not.toContain("setSelectedSourceId(null)");
     expect(lpgViewSrc).toContain("onDeviceRenamed=");
     expect(modalSrc).toContain("saveLpgNodeLabel(branchId, device.source_id, cleaned)");
+
+    const asideIdx = modalSrc.indexOf('aria-label="Machine summary and photo"');
+    const tablistIdx = modalSrc.indexOf('aria-label="Machine detail sections"');
+    const statusIdx = modalSrc.indexOf("Machine status");
+    const estimateIdx = modalSrc.indexOf("Remaining estimate");
+    const rightScrollIdx = modalSrc.indexOf("lg:overflow-y-auto lg:pr-1");
+    const hwIdx = modalSrc.indexOf("Hardware Identity");
+    const sensorIdx = modalSrc.indexOf("Water level");
+    const testingIdx = modalSrc.indexOf("Machine Testing");
+
+    expect(asideIdx).toBeGreaterThan(-1);
+    expect(statusIdx).toBeGreaterThan(asideIdx);
+    expect(estimateIdx).toBeGreaterThan(statusIdx);
+    expect(tablistIdx).toBeGreaterThan(estimateIdx);
+    expect(rightScrollIdx).toBeGreaterThan(tablistIdx);
+    expect(hwIdx).toBeGreaterThan(rightScrollIdx);
+    expect(sensorIdx).toBeGreaterThan(hwIdx);
+    expect(testingIdx).toBeGreaterThan(sensorIdx);
+  });
+
+  it("offsets sticky WorkspaceVerticalNav cleanly below the fixed WorkspaceShell header", () => {
+    const navPath = path.resolve(
+      process.cwd(),
+      "components/workspace/layout/WorkspaceVerticalNav.tsx",
+    );
+    const navSrc = fs.readFileSync(navPath, "utf8");
+    expect(navSrc).toContain("md:sticky md:top-24");
+    expect(navSrc).toContain("md:max-h-[calc(100dvh-7rem)] md:overflow-y-auto");
+    expect(navSrc).not.toContain("md:top-6");
   });
 });

@@ -118,3 +118,23 @@ def save_gateway_db_state(
         )
     conn.commit()
 
+
+def ensure_local_gateway_binding(conn, filepath: str = DEFAULT_CREDENTIAL_PATH) -> Dict[str, Any]:
+    """Ensure a persistent local gateway_id exists in credentials and MariaDB before cloud pairing.
+
+    Uses INSERT IGNORE so an already-active or awaiting_confirmation binding is never overwritten.
+    """
+    gw_id, _cred = get_or_create_gateway_credentials(filepath)
+    state = load_gateway_db_state(conn, gw_id)
+    if state.get("gateway_id") == gw_id:
+        return state
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """INSERT IGNORE INTO gateway_configuration
+               (gateway_id, organization_id, branch_id, status, config_revision)
+               VALUES (%s, NULL, NULL, 'unpaired', 1)""",
+            (gw_id,),
+        )
+    conn.commit()
+    return load_gateway_db_state(conn, gw_id)
+

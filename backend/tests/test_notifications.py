@@ -84,6 +84,7 @@ def test_owner_receives_multi_branch_machine_and_lpg_events_with_branch_names(mo
         ],
         [],
         [],
+        [],
         [
             {
                 "id": DEV_L1,
@@ -154,6 +155,7 @@ def test_machine_specialist_scoped_to_machines_and_blocked_from_lpg(monkeypatch)
                 },
             }
         ],
+        [],
         [],
         [],
         [],
@@ -255,6 +257,7 @@ def test_lowercase_esp32_states_and_durable_fault_incidents_logged_without_dupli
                 },
             },
         ],
+        [],
         [],
         [],
         [],
@@ -365,6 +368,7 @@ def test_durable_machine_and_lpg_maintenance_history_shown_after_returning_to_id
                 "active_incident_id": None,
             }
         ],
+        [],
         # Completed maintenance work log
         [
             {
@@ -503,6 +507,7 @@ def test_maintenance_due_emits_single_deterministic_notification_and_rolls_overd
         [],
         [],
         [],
+        [],
     ]
     monkeypatch.setattr(notifications, "_database", _mock_db(conn))
     monkeypatch.setattr(
@@ -524,3 +529,235 @@ def test_maintenance_due_emits_single_deterministic_notification_and_rolls_overd
     assert rolled_by_id["sched-overdue"]["next_due_date"] == (
         today_myt - timedelta(days=1) + timedelta(days=21)
     ).isoformat()
+
+
+def test_notifications_read_state_persisted_and_low_lpg_warning_emitted(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=10)
+    saved_iso = (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+    low_event_id = f"live:{BRANCH_A}:lpg:lpg-node-01:low"
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        {
+            "last_read_at": datetime.fromisoformat(saved_iso.replace("Z", "+00:00")),
+            "read_event_markers": {low_event_id: "warning"},
+        },
+        {
+            "last_read_at": now,
+            "read_event_markers": {low_event_id: "warning"},
+        },
+    ]
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [],
+        [
+            {
+                "id": DEV_L1,
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-01",
+                "source_kind": "physical",
+                "label": "Main LPG Bank",
+                "capacity_kg": 14.0,
+                "status": "active",
+                "record_id": REC_1,
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"lpg_percent": 11.4},
+                "quality": {"source_time_quality": "device_reported", "weight_valid": True},
+                "active_incident_id": None,
+            }
+        ],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("lpg_maintenance", "active"))
+
+    res = notifications.get_notifications(category="lpg", branch_id=None, limit=100, user={"id": USER})
+    assert res["last_read_at"] == saved_iso
+    assert res["read_event_markers"] == {low_event_id: "warning"}
+    low_events = [ev for ev in res["events"] if ev["kind"] == "lpg_low"]
+    assert len(low_events) == 1
+    assert low_events[0]["id"] == low_event_id
+    assert low_events[0]["severity"] == "warning"
+
+    main.app.dependency_overrides[notifications._user] = lambda: {"id": USER}
+    try:
+        client = TestClient(main.app)
+        mark_resp = client.post(
+            "/notifications/read",
+            json={
+                "last_read_at": now.isoformat(),
+                "read_event_markers": {low_event_id: "warning", "": "ignored"},
+            },
+        )
+        assert mark_resp.status_code == 200
+        body = mark_resp.json()
+        assert body["ok"] is True
+        assert body["read_event_markers"] == {low_event_id: "warning"}
+        assert "insert into public.user_notification_states" in conn.execute.call_args_list[-1].args[0]
+    finally:
+        main.app.dependency_overrides.clear()
+
+
+def test_remote_test_run_wording_and_customer_report_events(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=6)
+    report_id = UUID("12121212-1212-1212-1212-121212121212")
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [
+            {
+                "id": DEV_M1,
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "device_type": "washer",
+                "source_kind": "simulated",
+                "label": "Single washer 1",
+                "status": "active",
+                "cloud_seen_at": recent,
+                "gateway_seen_at": recent,
+                "last_start_actor_id": USER,
+                "last_start_at": recent,
+                "last_cycle_finished_at": now - timedelta(minutes=20),
+                "state_payload": {
+                    "state": "RUNNING",
+                    "settings": {"program_id": "standard"},
+                    "programs": {"standard": {"name": "Standard"}},
+                },
+            }
+        ],
+        [
+            {
+                "cycle_id": CYCLE_1,
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "label": "Single washer 1",
+                "program_id": "standard",
+                "running_seconds": 120,
+                "outcome": "completed",
+                "started_at": now - timedelta(minutes=25),
+                "finished_at": now - timedelta(minutes=20),
+                "is_test_run": True,
+            }
+        ],
+        [],
+        [
+            {
+                "id": report_id,
+                "reference_code": "RPT-12121212",
+                "branch_id": BRANCH_A,
+                "source_id": "washer-01",
+                "asset_name": "Single washer 1",
+                "category": "machine_stopped",
+                "status": "received",
+                "created_at": recent,
+            }
+        ],
+        [],
+        [],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("owner", "active"))
+
+    res = notifications.get_notifications(category="all", branch_id=None, limit=100, user={"id": USER})
+
+    assert res["devices"][0]["is_test_run"] is True
+    by_id = {ev["id"]: ev for ev in res["events"]}
+
+    running_ev = by_id[f"live:{BRANCH_A}:machine:washer-01:running"]
+    assert running_ev["title"] == "Test run started"
+    assert running_ev["detail"] == "Test run with Single washer 1 started Standard"
+    assert running_ev["is_test_run"] is True
+
+    cycle_ev = by_id[f"cycle:{BRANCH_A}:{CYCLE_1}:completed"]
+    assert cycle_ev["title"] == "Test run completed"
+    assert cycle_ev["detail"] == "Test run with Single washer 1 finished Standard (120 s)"
+    assert cycle_ev["is_test_run"] is True
+
+    report_ev = by_id[f"report:{report_id}"]
+    assert report_ev["kind"] == "customer_report"
+    assert report_ev["href"] == f"/branches/{BRANCH_A}/customer-reports"
+    assert report_ev["reference_code"] == "RPT-12121212"
+    assert "Single washer 1" in report_ev["detail"]
+
+
+def test_notifications_use_configured_weight_and_ppm_thresholds(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=6)
+    branch_alerts = {
+        "gas_warn_ppm": 50.0,
+        "gas_crit_ppm": 150.0,
+        "low_lpg_warn_kg": 4.0,
+        "low_lpg_crit_kg": 1.2,
+    }
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [],
+        [
+            {
+                "id": DEV_L1,
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-01",
+                "source_kind": "physical",
+                "label": "Main LPG Bank",
+                "capacity_kg": 14.0,
+                "status": "active",
+                "record_id": REC_1,
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"lpg_percent": 25.0, "lpg_weight_kg": 3.5, "estimated_ppm": 60.0},
+                "quality": {
+                    "source_time_quality": "device_reported",
+                    "weight_valid": True,
+                    "ppm_calibrated": True,
+                    "gas_condition": "normal",
+                },
+                "branch_lpg_alert_settings": branch_alerts,
+                "active_incident_id": None,
+            },
+            {
+                "id": UUID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"),
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-02",
+                "source_kind": "physical",
+                "label": "Reserve Tank 2",
+                "capacity_kg": 50.0,
+                "status": "active",
+                "record_id": UUID("99999999-9999-9999-9999-999999999998"),
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"lpg_percent": 75.0, "lpg_weight_kg": 1.0, "estimated_ppm": 180.0},
+                "quality": {
+                    "source_time_quality": "device_reported",
+                    "weight_valid": True,
+                    "ppm_calibrated": True,
+                    "gas_condition": "normal",
+                },
+                "branch_lpg_alert_settings": branch_alerts,
+                "active_incident_id": None,
+            },
+        ],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("owner", "active"))
+
+    res = notifications.get_notifications(category="lpg", branch_id=None, limit=100, user={"id": USER})
+    by_source_kind = {(ev["source_id"], ev["kind"]): ev for ev in res["events"]}
+    assert ("lpg-node-01", "lpg_low") in by_source_kind
+    assert "3.50 kg remaining" in by_source_kind[("lpg-node-01", "lpg_low")]["detail"]
+    assert ("lpg-node-01", "lpg_gas_warning") in by_source_kind
+    assert "60 ppm" in by_source_kind[("lpg-node-01", "lpg_gas_warning")]["detail"]
+    assert ("lpg-node-02", "lpg_critical") in by_source_kind
+    assert ("lpg-node-02", "lpg_gas_critical") in by_source_kind

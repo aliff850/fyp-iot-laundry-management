@@ -8,11 +8,16 @@ import {
   urlBase64ToUint8Array,
 } from "@/components/workspace/notifications/pushClient";
 import {
+  getPushCategoryOptionsForRole,
+} from "@/components/workspace/notifications/PushNotificationToggle";
+import {
+  buildActiveReadMarkers,
   computeUnreadNotifications,
   detectNotificationTransitions,
   mergeNotificationEvents,
   notificationHref,
   notificationVisuals,
+  selectDropdownPreviewItems,
 } from "@/components/workspace/notifications/notificationLogic";
 import type {
   NotificationDeviceSummary,
@@ -327,5 +332,157 @@ describe("Push-only service worker & Web Push helpers", () => {
     );
     expect(notificationCenterSrc).toContain("result.status === 401 || result.status === 403");
     expect(notificationCenterSrc).toContain("unsubscribeBrowserPush");
+  });
+
+  it("keeps active low-LPG warning marked read across heartbeats while surfacing escalations and dropdown alerts", () => {
+    const lowLpg: WorkspaceNotificationEvent = {
+      id: `live:${BRANCH_A}:lpg:lpg-node-01:low`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "lpg",
+      kind: "lpg_low",
+      severity: "warning",
+      title: "LPG gas level low",
+      detail: "Main Tank at 11.2% remaining",
+      source_id: "lpg-node-01",
+      device_label: "Main Tank",
+      occurred_at: "2026-12-07T01:00:00Z",
+      active: true,
+    };
+    const newerCycles: WorkspaceNotificationEvent[] = Array.from({ length: 6 }, (_, idx) => ({
+      id: `cycle:${BRANCH_A}:c-${idx}:completed`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "machine_completed",
+      severity: "positive",
+      title: "Cycle completed",
+      detail: `Washer 0${idx + 1} finished Standard`,
+      source_id: `washer-0${idx + 1}`,
+      device_label: `Washer 0${idx + 1}`,
+      occurred_at: `2026-12-07T01:0${idx + 1}:00Z`,
+      active: false,
+    }));
+    const sortedFeed = [...newerCycles].reverse().concat([lowLpg]);
+
+    // Dropdown prioritizes active low-LPG alert ahead of 6 newer cycle logs
+    const dropdownItems = selectDropdownPreviewItems(sortedFeed, 5, "", {});
+    expect(dropdownItems).toHaveLength(5);
+    expect(dropdownItems[0].id).toBe(lowLpg.id);
+
+    // Marking read persists active marker so subsequent telemetry heartbeats stay read
+    const markers = buildActiveReadMarkers(sortedFeed);
+    expect(markers).toEqual({ [lowLpg.id]: "warning" });
+    const laterHeartbeat = { ...lowLpg, occurred_at: "2026-12-07T01:20:00Z" };
+    const afterHeartbeat = computeUnreadNotifications(
+      [laterHeartbeat, ...newerCycles],
+      "2026-12-07T01:10:00Z",
+      markers,
+    );
+    expect(afterHeartbeat.unreadCount).toBe(0);
+
+    // Escalation from low (<15%) to critical (<5%) creates a new unread alert
+    const critLpg: WorkspaceNotificationEvent = {
+      ...lowLpg,
+      id: `live:${BRANCH_A}:lpg:lpg-node-01:critical`,
+      kind: "lpg_critical",
+      severity: "negative",
+      title: "LPG gas critically low",
+      detail: "Main Tank at 3.8% remaining",
+      occurred_at: "2026-12-07T01:25:00Z",
+    };
+    const afterEscalation = computeUnreadNotifications(
+      [critLpg],
+      "2026-12-07T01:10:00Z",
+      markers,
+    );
+    expect(afterEscalation.unreadCount).toBe(1);
+    expect(afterEscalation.hasCriticalUnread).toBe(true);
+  });
+
+  it("formats remote test run notifications and routes customer reports to branch reports", () => {
+    const idleSeed = detectNotificationTransitions(
+      null,
+      [makeDevice({ source_id: "washer-01", label: "Single washer 1", state: "IDLE" })],
+      "2026-12-11T01:00:00Z",
+    );
+    const startedStep = detectNotificationTransitions(
+      idleSeed.nextMap,
+      [
+        makeDevice({
+          source_id: "washer-01",
+          label: "Single washer 1",
+          state: "RUNNING",
+          program_id: "standard",
+          is_test_run: true,
+          sample_at: "2026-12-11T01:00:08Z",
+        }),
+      ],
+      "2026-12-11T01:00:08Z",
+    );
+    expect(startedStep.triggeredEvents).toHaveLength(1);
+    expect(startedStep.triggeredEvents[0].title).toBe("Test run started");
+    expect(startedStep.triggeredEvents[0].detail).toBe(
+      "Test run with Single washer 1 started Standard",
+    );
+
+    const customerReportEvent: WorkspaceNotificationEvent = {
+      id: "report:1212",
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "customer_report",
+      severity: "warning",
+      title: "Customer report received",
+      detail: "Single washer 1 — Stopped mid-cycle (RPT-12121212)",
+      source_id: "washer-01",
+      device_label: "Single washer 1",
+      report_id: "1212",
+      occurred_at: "2026-12-11T01:05:00Z",
+      active: true,
+    };
+    expect(notificationVisuals(customerReportEvent).kindLabel).toBe("Customer Report");
+    expect(notificationHref(customerReportEvent)).toBe(
+      `/branches/${BRANCH_A}/customer-reports`,
+    );
+  });
+
+  it("scopes device push alert category checkboxes cleanly by operator role", () => {
+    const ownerKeys = getPushCategoryOptionsForRole("owner").map((c) => c.key);
+    expect(ownerKeys).toEqual([
+      "machine_cycle_complete",
+      "machine_fault",
+      "customer_reports",
+      "maintenance_schedule",
+      "lpg_gas_leak",
+      "lpg_low_tank",
+      "maintenance_activity",
+    ]);
+
+    const machineKeys = getPushCategoryOptionsForRole("machine_maintenance").map((c) => c.key);
+    expect(machineKeys).toContain("machine_cycle_complete");
+    expect(machineKeys).toContain("customer_reports");
+    expect(machineKeys).not.toContain("lpg_gas_leak");
+    expect(machineKeys).not.toContain("lpg_low_tank");
+
+    const lpgKeys = getPushCategoryOptionsForRole("lpg_maintenance").map((c) => c.key);
+    expect(lpgKeys).toEqual(["lpg_gas_leak", "lpg_low_tank", "maintenance_activity"]);
+  });
+
+  it("includes a Settings LinkButton to /account#push-notifications in the inline notification bar", () => {
+    const toggleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "PushNotificationToggle.tsx"),
+      "utf8",
+    );
+    expect(toggleSrc).toContain('href="/account#push-notifications"');
+    expect(toggleSrc).toContain('id="push-notifications"');
+    expect(toggleSrc).toContain("Settings");
+    expect(toggleSrc).toContain("onOpenSettings");
+
+    const centerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "NotificationCenter.tsx"),
+      "utf8",
+    );
+    expect(centerSrc).toContain("onOpenSettings={() => setIsModalOpen(false)}");
   });
 });

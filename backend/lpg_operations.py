@@ -92,7 +92,7 @@ def _authorize_lpg_access(conn, user_id: UUID, branch_id: UUID, allowed_roles: t
         raise HTTPException(403, f"Action not permitted for role {role}")
     organization = member["organization_id"]
     branch = conn.execute(
-        "select id, name, organization_id from public.branches where id=%s and organization_id=%s",
+        "select id, name, organization_id, lpg_alert_settings from public.branches where id=%s and organization_id=%s",
         (branch_id, organization),
     ).fetchone()
     if not branch:
@@ -187,7 +187,10 @@ def _project_safety_observation(row: dict[str, Any], now: datetime) -> dict[str,
     }
 
 
-def _gas_interpretation_from_observation(obs: dict[str, Any] | None) -> dict[str, Any]:
+def _gas_interpretation_from_observation(
+    obs: dict[str, Any] | None,
+    lpg_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if obs is None:
         return {
             "ppm_calibrated": False,
@@ -207,6 +210,22 @@ def _gas_interpretation_from_observation(obs: dict[str, Any] | None) -> dict[str
     allowed = ("normal", "warning", "critical", "out_of_range", "unavailable")
     cond = raw_cond if raw_cond in allowed else "unavailable"
     est_ppm = obs.get("values", {}).get("estimated_ppm") if obs.get("freshness") == "fresh" else None
+    warn_ppm = _finite_number(lpg_config.get("gas_warn_ppm")) if isinstance(lpg_config, dict) else None
+    crit_ppm = _finite_number(lpg_config.get("gas_crit_ppm")) if isinstance(lpg_config, dict) else None
+    if (
+        isinstance(est_ppm, (int, float))
+        and math.isfinite(est_ppm)
+        and warn_ppm is not None
+        and crit_ppm is not None
+        and crit_ppm > warn_ppm
+        and cond in ("normal", "warning", "critical")
+    ):
+        if float(est_ppm) >= crit_ppm:
+            cond = "critical"
+        elif float(est_ppm) >= warn_ppm:
+            cond = "warning"
+        else:
+            cond = "normal"
     return {
         "ppm_calibrated": True,
         "gas_condition": cond,
@@ -214,18 +233,94 @@ def _gas_interpretation_from_observation(obs: dict[str, Any] | None) -> dict[str
     }
 
 
-def _serialize_lpg_config(row: dict[str, Any]) -> dict[str, Any]:
+def _resolve_low_lpg_band(
+    values: dict[str, Any] | None,
+    lpg_config: dict[str, Any] | None = None,
+) -> Literal["critical", "low", "normal"] | None:
+    vals = values if isinstance(values, dict) else {}
+    cfg = lpg_config if isinstance(lpg_config, dict) else {}
+    weight_kg = _finite_number(vals.get("lpg_weight_kg"))
+    pct = _finite_number(vals.get("lpg_percent"))
+    warn_kg = _finite_number(cfg.get("low_lpg_warn_kg"))
+    crit_kg = _finite_number(cfg.get("low_lpg_crit_kg"))
+
+    if warn_kg is not None or crit_kg is not None:
+        if weight_kg is None:
+            return None
+        if crit_kg is not None and weight_kg <= crit_kg:
+            return "critical"
+        if warn_kg is not None and weight_kg <= warn_kg:
+            return "low"
+        return "normal"
+
+    if pct is None:
+        return None
+    if pct < 5.0:
+        return "critical"
+    if pct < 15.0:
+        return "low"
+    return "normal"
+
+
+def _serialize_branch_alert_settings(raw: Any) -> dict[str, Any]:
+    cfg = raw if isinstance(raw, dict) else {}
+    warn_ppm = _finite_number(cfg.get("gas_warn_ppm"))
+    crit_ppm = _finite_number(cfg.get("gas_crit_ppm"))
+    resolved_warn_ppm = round(warn_ppm, 1) if warn_ppm is not None and warn_ppm > 0 else 20.0
+    resolved_crit_ppm = (
+        round(crit_ppm, 1)
+        if crit_ppm is not None and crit_ppm > resolved_warn_ppm
+        else max(80.0, round(resolved_warn_ppm * 2.0, 1))
+    )
+    low_warn_kg = _finite_number(cfg.get("low_lpg_warn_kg"))
+    low_crit_kg = _finite_number(cfg.get("low_lpg_crit_kg"))
+    resolved_low_warn_kg = round(low_warn_kg, 2) if low_warn_kg is not None and low_warn_kg > 0 else None
+    resolved_low_crit_kg = (
+        round(low_crit_kg, 2)
+        if low_crit_kg is not None and low_crit_kg >= 0
+        else None
+    )
+    if (
+        resolved_low_warn_kg is not None
+        and resolved_low_crit_kg is not None
+        and resolved_low_crit_kg >= resolved_low_warn_kg
+    ):
+        resolved_low_crit_kg = None
+    updated_by = cfg.get("updated_by")
+    updated_at = cfg.get("updated_at")
+    return {
+        "gas_warn_ppm": resolved_warn_ppm,
+        "gas_crit_ppm": resolved_crit_ppm,
+        "low_lpg_warn_kg": resolved_low_warn_kg,
+        "low_lpg_crit_kg": resolved_low_crit_kg,
+        "updated_by": str(updated_by).strip()[:80] if isinstance(updated_by, str) and updated_by.strip() else None,
+        "updated_at": str(updated_at) if isinstance(updated_at, str) and updated_at.strip() else None,
+    }
+
+
+def _serialize_lpg_config(row: dict[str, Any], branch_alert_settings: dict[str, Any] | None = None) -> dict[str, Any]:
     rated_cap = _finite_number(row.get("cfg_rated_capacity_kg"))
     if rated_cap is None:
         rated_cap = _finite_number(row.get("capacity_kg"))
+    alerts = _serialize_branch_alert_settings(
+        branch_alert_settings
+        if isinstance(branch_alert_settings, dict)
+        else (
+            row.get("branch_lpg_alert_settings")
+            if isinstance(row.get("branch_lpg_alert_settings"), dict)
+            else row
+        )
+    )
     return {
         "mq6_vcc_v": _finite_number(row.get("mq6_vcc_v")) or 5.0,
         "mq6_rl_kohm": _finite_number(row.get("mq6_rl_kohm")) or 20.0,
         "mq6_divider_ratio": _finite_number(row.get("mq6_divider_ratio")) or 1.0,
         "mq6_ro_kohm": _finite_number(row.get("mq6_ro_kohm")),
         "mq6_baseline_v": _finite_number(row.get("mq6_baseline_v")),
-        "gas_warn_ppm": _finite_number(row.get("gas_warn_ppm")) or 20.0,
-        "gas_crit_ppm": _finite_number(row.get("gas_crit_ppm")) or 80.0,
+        "gas_warn_ppm": alerts["gas_warn_ppm"],
+        "gas_crit_ppm": alerts["gas_crit_ppm"],
+        "low_lpg_warn_kg": alerts["low_lpg_warn_kg"],
+        "low_lpg_crit_kg": alerts["low_lpg_crit_kg"],
         "cylinder_tare_kg": _finite_number(row.get("cylinder_tare_kg")),
         "rated_capacity_kg": rated_cap,
         "stability_tolerance_kg": _finite_number(row.get("stability_tolerance_kg")) or DEFAULT_STABILITY_TOLERANCE_KG,
@@ -311,6 +406,7 @@ def load_branch_safety_nodes(
         """select d.id, d.source_id, d.source_kind, d.label, d.capacity_kg, d.status,
                   o.record_id, o.gateway_receipt_at, o.source_recorded_at,
                   o.cloud_received_at, o.payload, o.quality,
+                  b.lpg_alert_settings as branch_lpg_alert_settings,
                   cfg.mq6_vcc_v, cfg.mq6_rl_kohm, cfg.mq6_divider_ratio,
                   cfg.mq6_ro_kohm, cfg.mq6_baseline_v, cfg.gas_warn_ppm, cfg.gas_crit_ppm,
                   cfg.cylinder_tare_kg, cfg.rated_capacity_kg as cfg_rated_capacity_kg,
@@ -327,6 +423,7 @@ def load_branch_safety_nodes(
                   lc.issued_at as pending_command_issued_at,
                   coalesce(inc_cnt.active_count, 0) as active_incidents_count
            from public.devices d
+           join public.branches b on b.id = d.branch_id and b.organization_id = d.organization_id
            left join public.lpg_latest o on o.device_id = d.id
            left join public.lpg_node_config cfg on cfg.device_id = d.id
            left join lateral (
@@ -342,6 +439,7 @@ def load_branch_safety_nodes(
                from public.lpg_commands lc
                where lc.device_id = d.id
                  and lc.status in ('queued', 'dispatched')
+                 and lc.action <> 'update_alert_settings'
                  and lc.expires_at > now()
                order by lc.issued_at desc
                limit 1
@@ -385,15 +483,14 @@ def load_branch_safety_nodes(
             else None
         )
         obs_values = (obs or {}).get("values") or {}
-        lpg_pct = obs_values.get("lpg_percent")
+        lpg_cfg = _serialize_lpg_config(row)
         is_fresh_obs = bool(obs and obs.get("freshness") == "fresh")
-        is_low_fuel = bool(
-            not is_maint
-            and is_fresh_obs
-            and isinstance(lpg_pct, (int, float))
-            and math.isfinite(lpg_pct)
-            and float(lpg_pct) < 15.0
+        low_band = (
+            _resolve_low_lpg_band(obs_values, lpg_cfg)
+            if (not is_maint and is_fresh_obs)
+            else None
         )
+        is_low_fuel = low_band in ("low", "critical")
         if is_maint:
             operating_mode = "maintenance"
         elif is_low_fuel:
@@ -426,9 +523,17 @@ def load_branch_safety_nodes(
             "low_fuel_reminder": is_low_fuel,
             "maintenance_mode": is_maint,
             "maintenance_session": maint_session,
-            "lpg_config": _serialize_lpg_config(row),
+            "lpg_config": lpg_cfg,
             "pending_command": pending_command,
-            "gas_interpretation": _gas_interpretation_from_observation(obs),
+            "gas_interpretation": _gas_interpretation_from_observation(
+                obs,
+                row.get("branch_lpg_alert_settings")
+                if isinstance(row.get("branch_lpg_alert_settings"), dict)
+                else {
+                    "gas_warn_ppm": row.get("gas_warn_ppm"),
+                    "gas_crit_ppm": row.get("gas_crit_ppm"),
+                },
+            ),
             "active_incidents_count": int(row.get("active_incidents_count") or 0),
             "observation": obs,
         })
@@ -463,12 +568,17 @@ def summarize_branch_lpg_overview(devices: list[dict[str, Any]]) -> dict[str, An
     """Compute Branch Overview LPG projection from approved lpg_edge_node telemetry."""
     counts = summarize_safety_nodes(devices)
     fresh_percents: list[float] = []
+    fresh_bands: list[str] = []
     for dev in devices:
         obs = dev.get("observation")
         if obs and obs["freshness"] == "fresh":
-            pct = obs.get("values", {}).get("lpg_percent")
+            values = obs.get("values") or {}
+            pct = values.get("lpg_percent")
             if isinstance(pct, (int, float)) and math.isfinite(pct):
                 fresh_percents.append(float(pct))
+            band = _resolve_low_lpg_band(values, dev.get("lpg_config"))
+            if band is not None:
+                fresh_bands.append(band)
 
     avg_pct = round(sum(fresh_percents) / len(fresh_percents), 1) if fresh_percents else None
 
@@ -478,10 +588,10 @@ def summarize_branch_lpg_overview(devices: list[dict[str, Any]]) -> dict[str, An
     elif counts["fresh_nodes"] == 0:
         manifold_status = "UNKNOWN"
         status_label = "Awaiting fresh gateway telemetry"
-    elif avg_pct is not None and avg_pct < 5.0:
+    elif "critical" in fresh_bands or (not fresh_bands and avg_pct is not None and avg_pct < 5.0):
         manifold_status = "CRITICAL"
         status_label = "Critical Depletion"
-    elif avg_pct is not None and avg_pct < 15.0:
+    elif "low" in fresh_bands or (not fresh_bands and avg_pct is not None and avg_pct < 15.0):
         manifold_status = "WARNING"
         status_label = "Low Gas Warning"
     else:
@@ -555,6 +665,22 @@ class LpgGasBaselineRequest(BaseModel):
         return self
 
 
+class LpgAlertSettingsRequest(BaseModel):
+    gas_warn_ppm: float = Field(..., gt=0.0, le=100000.0)
+    gas_crit_ppm: float = Field(..., gt=0.0, le=100000.0)
+    low_lpg_warn_kg: float = Field(..., gt=0.0, le=10000.0)
+    low_lpg_crit_kg: float = Field(..., ge=0.0, le=10000.0)
+    updated_by: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_thresholds(self):
+        if self.gas_crit_ppm <= self.gas_warn_ppm:
+            raise ValueError("Critical ppm threshold must exceed warning threshold")
+        if self.low_lpg_crit_kg >= self.low_lpg_warn_kg:
+            raise ValueError("Critical LPG weight threshold must be below warning weight threshold")
+        return self
+
+
 class EdgeLpgCommandResult(BaseModel):
     command_id: UUID
     status: Literal["succeeded", "failed", "expired", "unknown"]
@@ -571,6 +697,8 @@ class EdgeLpgNodeConfigSync(BaseModel):
     mq6_baseline_v: float | None = None
     gas_warn_ppm: float = Field(default=20.0, ge=10.0, le=10000.0)
     gas_crit_ppm: float = Field(default=80.0, ge=20.0, le=20000.0)
+    low_lpg_warn_kg: float | None = Field(default=None, ge=0.1, le=500.0)
+    low_lpg_crit_kg: float | None = Field(default=None, ge=0.0, le=500.0)
     cylinder_tare_kg: float | None = None
     rated_capacity_kg: float | None = None
     stability_tolerance_kg: float = Field(default=0.25, gt=0.0, le=10.0)
@@ -606,6 +734,7 @@ def _load_lpg_device_for_branch(
     source_id: str,
     *,
     for_update: bool = False,
+    require_active_gateway: bool | None = None,
 ) -> dict[str, Any]:
     lock_clause = " for update of d" if for_update else ""
     latest_cols = (
@@ -632,7 +761,8 @@ def _load_lpg_device_for_branch(
     ).fetchone()
     if not device:
         raise HTTPException(404, "Approved LPG node not found")
-    if for_update and device.get("gateway_status") != "active":
+    must_be_active = for_update if require_active_gateway is None else require_active_gateway
+    if must_be_active and device.get("gateway_status") != "active":
         raise HTTPException(409, "Branch gateway is not active")
     return device
 
@@ -712,13 +842,14 @@ def _enqueue_lpg_command(
 def get_branch_lpg_safety(branch_id: UUID, user=Depends(_user)):
     now = datetime.now(timezone.utc)
     with _database(read_only=True) as conn:
-        member, _ = _authorize_lpg_access(
+        member, branch = _authorize_lpg_access(
             conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
         )
         devices = load_branch_safety_nodes(conn, member["organization_id"], branch_id, now=now)
     return {
         "branch_id": str(branch_id),
         "checked_at": _utc_iso(now),
+        "alert_settings": _serialize_branch_alert_settings(branch.get("lpg_alert_settings")),
         "devices": devices,
         "summary": summarize_safety_nodes(devices),
     }
@@ -729,7 +860,7 @@ def get_lpg_maintenance_status(branch_id: UUID, source_id: str, user=Depends(_us
     source_id = _validate_source_id(source_id)
     now = datetime.now(timezone.utc)
     with _database(read_only=True) as conn:
-        member, _ = _authorize_lpg_access(
+        member, branch = _authorize_lpg_access(
             conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
         )
         organization_id = member["organization_id"]
@@ -767,7 +898,10 @@ def get_lpg_maintenance_status(branch_id: UUID, source_id: str, user=Depends(_us
             else []
         )
 
-    lpg_config = _serialize_lpg_config({**(cfg_row or {}), "capacity_kg": device.get("capacity_kg")})
+    lpg_config = _serialize_lpg_config(
+        {**(cfg_row or {}), "capacity_kg": device.get("capacity_kg")},
+        branch.get("lpg_alert_settings"),
+    )
     stability_rows: list[dict[str, Any]] = []
     if isinstance(raw_recent, list) and raw_recent:
         for item in raw_recent:
@@ -1080,6 +1214,88 @@ def calibrate_lpg_gas_baseline(branch_id: UUID, source_id: str, body: LpgGasBase
     return resp
 
 
+@router.put("/branches/{branch_id}/lpg/alert-settings")
+def update_branch_lpg_alert_settings(branch_id: UUID, body: LpgAlertSettingsRequest, user=Depends(_user)):
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_lpg_observation,
+    )
+
+    warn_ppm = round(float(body.gas_warn_ppm), 1)
+    crit_ppm = round(float(body.gas_crit_ppm), 1)
+    warn_kg = round(float(body.low_lpg_warn_kg), 2)
+    crit_kg = round(float(body.low_lpg_crit_kg), 2)
+    saved_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            member, _ = _authorize_lpg_access(
+                conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
+            )
+            organization_id = member["organization_id"]
+            actor_label = _actor_label(conn, user["id"], body.updated_by)
+            raw_settings = {
+                "gas_warn_ppm": warn_ppm,
+                "gas_crit_ppm": crit_ppm,
+                "low_lpg_warn_kg": warn_kg,
+                "low_lpg_crit_kg": crit_kg,
+                "updated_by": actor_label,
+                "updated_at": saved_iso,
+            }
+            updated_row = conn.execute(
+                """update public.branches
+                   set lpg_alert_settings = %s
+                   where id = %s and organization_id = %s
+                   returning lpg_alert_settings""",
+                (Jsonb(raw_settings), branch_id, organization_id),
+            ).fetchone()
+            if not updated_row:
+                raise HTTPException(404, "Branch not found")
+            alert_settings = _serialize_branch_alert_settings(updated_row.get("lpg_alert_settings") or raw_settings)
+
+            branch_devices = conn.execute(
+                """select d.id, d.source_id, d.source_kind, d.label, d.status,
+                          o.record_id, o.gateway_receipt_at, o.source_recorded_at,
+                          o.cloud_received_at, o.payload, o.quality
+                   from public.devices d
+                   left join public.lpg_latest o on o.device_id = d.id
+                   where d.branch_id=%s
+                     and d.organization_id=%s
+                     and d.device_type='lpg_edge_node'
+                     and d.status in ('active', 'maintenance')""",
+                (branch_id, organization_id),
+            ).fetchall()
+            eval_now = datetime.now(timezone.utc)
+            for row in branch_devices:
+                if not row.get("record_id"):
+                    continue
+                obs = _project_safety_observation(row, eval_now)
+                gas_info = _gas_interpretation_from_observation(obs, alert_settings)
+                try:
+                    evaluate_and_dispatch_lpg_observation(
+                        conn,
+                        device={
+                            "id": row["id"],
+                            "organization_id": organization_id,
+                            "branch_id": branch_id,
+                            "source_id": row["source_id"],
+                            "label": row.get("label") or row["source_id"],
+                            "status": row.get("status") or "active",
+                            "lpg_config": alert_settings,
+                        },
+                        observation=obs,
+                        gas_info=gas_info,
+                    )
+                except Exception:
+                    pass
+    dispatch_post_commit_async(push_plan)
+    return {
+        "branch_id": str(branch_id),
+        "alert_settings": alert_settings,
+    }
+
+
 @router.post("/branches/{branch_id}/lpg/{source_id}/tare-weight", status_code=202)
 def set_lpg_tare_weight(branch_id: UUID, source_id: str, body: LpgTareWeightRequest, user=Depends(_user)):
     source_id = _validate_source_id(source_id)
@@ -1211,6 +1427,15 @@ def poll_edge_lpg_commands(gateway=Depends(_gateway)):
                 "update public.lpg_commands set status='dispatched', dispatched_at=now() where id=%s",
                 (row["id"],),
             )
+        branch_row = conn.execute(
+            """select lpg_alert_settings
+               from public.branches
+               where id=%s""",
+            (gateway.get("branch_id"),),
+        ).fetchone()
+        branch_alerts = _serialize_branch_alert_settings(
+            branch_row.get("lpg_alert_settings") if isinstance(branch_row, dict) else None
+        )
     return {
         "commands": [
             {
@@ -1222,7 +1447,13 @@ def poll_edge_lpg_commands(gateway=Depends(_gateway)):
                 "expires_at": _utc_iso(row.get("expires_at")),
             }
             for row in rows
-        ]
+        ],
+        "alert_settings": {
+            "gas_warn_ppm": branch_alerts["gas_warn_ppm"],
+            "gas_crit_ppm": branch_alerts["gas_crit_ppm"],
+            "low_lpg_warn_kg": branch_alerts["low_lpg_warn_kg"],
+            "low_lpg_crit_kg": branch_alerts["low_lpg_crit_kg"],
+        },
     }
 
 
@@ -1451,8 +1682,6 @@ def report_edge_lpg_command_result(body: EdgeLpgCommandResult, gateway=Depends(_
                            mq6_divider_ratio=excluded.mq6_divider_ratio,
                            mq6_ro_kohm=excluded.mq6_ro_kohm,
                            mq6_baseline_v=excluded.mq6_baseline_v,
-                           gas_warn_ppm=excluded.gas_warn_ppm,
-                           gas_crit_ppm=excluded.gas_crit_ppm,
                            updated_by_label=excluded.updated_by_label,
                            updated_by_user_id=excluded.updated_by_user_id,
                            updated_at=now()""",
@@ -1541,8 +1770,8 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                 """insert into public.lpg_node_config
                    (device_id, organization_id, branch_id, gateway_id, source_id,
                     mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
-                    gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg,
-                    stability_tolerance_kg, updated_by_label, updated_at)
+                    gas_warn_ppm, gas_crit_ppm,
+                    cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg, updated_by_label, updated_at)
                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
                    on conflict (device_id) do update set
                        mq6_vcc_v=excluded.mq6_vcc_v,
@@ -1550,8 +1779,6 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                        mq6_divider_ratio=excluded.mq6_divider_ratio,
                        mq6_ro_kohm=excluded.mq6_ro_kohm,
                        mq6_baseline_v=excluded.mq6_baseline_v,
-                       gas_warn_ppm=excluded.gas_warn_ppm,
-                       gas_crit_ppm=excluded.gas_crit_ppm,
                        cylinder_tare_kg=coalesce(excluded.cylinder_tare_kg, public.lpg_node_config.cylinder_tare_kg),
                        rated_capacity_kg=coalesce(excluded.rated_capacity_kg, public.lpg_node_config.rated_capacity_kg),
                        stability_tolerance_kg=excluded.stability_tolerance_kg,
@@ -2123,10 +2350,15 @@ def update_lpg_node_label(
                  and source_id = %s
                  and status in ('active', 'maintenance')
                  and device_type = 'lpg_edge_node'
-               returning source_id, label""",
+               returning gateway_id, source_id, label""",
             (cleaned_label, branch_id, member["organization_id"], source_id),
         ).fetchone()
         if not updated:
             raise HTTPException(404, "LPG node not found")
+        if updated.get("gateway_id"):
+            conn.execute(
+                "update public.gateways set config_revision = config_revision + 1, updated_at = now() where id = %s",
+                (updated["gateway_id"],),
+            )
 
     return {"source_id": updated["source_id"], "label": updated["label"]}

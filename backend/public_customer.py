@@ -4,6 +4,7 @@ import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -26,6 +27,7 @@ from storage_images import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 LOGO_BUCKET = "organization-logos"
 MAX_LOGO_BYTES = 1_048_576  # 1 MB
@@ -813,151 +815,183 @@ def submit_public_machine_report(
     now_utc = datetime.now(timezone.utc)
     fingerprint = _report_fingerprint(machine_id.strip(), body)
 
-    with _database() as conn:
-        branch = conn.execute(
-            """select b.id, b.organization_id
-               from public.branches b
-               join public.organizations o on o.id = b.organization_id
-               where b.id = %s
-                 and b.is_published = true
-                 and o.state = 'active'""",
-            (branch_id,),
-        ).fetchone()
-        if not branch:
-            raise HTTPException(404, "Published branch not found")
+    from push_notifications import (
+        deferred_push_delivery,
+        dispatch_post_commit_async,
+        evaluate_and_dispatch_customer_report,
+    )
 
-        org_id = branch["organization_id"]
-        parsed_uuid: UUID | None = None
-        try:
-            parsed_uuid = UUID(machine_id)
-        except ValueError:
-            parsed_uuid = None
-
-        if parsed_uuid is not None:
-            device = conn.execute(
-                """select id, gateway_id, source_id, label, device_type
-                   from public.devices
-                   where branch_id = %s
-                     and organization_id = %s
-                     and (id = %s or source_id = %s)
-                     and status in ('active', 'maintenance')
-                     and device_type in ('washer', 'dryer', 'washer_dryer')
-                   limit 1""",
-                (branch_id, org_id, parsed_uuid, machine_id),
+    with deferred_push_delivery() as push_plan:
+        with _database() as conn:
+            branch = conn.execute(
+                """select b.id, b.organization_id
+                   from public.branches b
+                   join public.organizations o on o.id = b.organization_id
+                   where b.id = %s
+                     and b.is_published = true
+                     and o.state = 'active'""",
+                (branch_id,),
             ).fetchone()
-        else:
-            device = conn.execute(
-                """select id, gateway_id, source_id, label, device_type
-                   from public.devices
-                   where branch_id = %s
-                     and organization_id = %s
-                     and source_id = %s
-                     and status in ('active', 'maintenance')
-                     and device_type in ('washer', 'dryer', 'washer_dryer')
-                   limit 1""",
-                (branch_id, org_id, machine_id),
+            if not branch:
+                raise HTTPException(404, "Published branch not found")
+
+            org_id = branch["organization_id"]
+            parsed_uuid: UUID | None = None
+            try:
+                parsed_uuid = UUID(machine_id)
+            except ValueError:
+                parsed_uuid = None
+
+            if parsed_uuid is not None:
+                device = conn.execute(
+                    """select id, gateway_id, source_id, label, device_type
+                       from public.devices
+                       where branch_id = %s
+                         and organization_id = %s
+                         and (id = %s or source_id = %s)
+                         and status in ('active', 'maintenance')
+                         and device_type in ('washer', 'dryer', 'washer_dryer')
+                       limit 1""",
+                    (branch_id, org_id, parsed_uuid, machine_id),
+                ).fetchone()
+            else:
+                device = conn.execute(
+                    """select id, gateway_id, source_id, label, device_type
+                       from public.devices
+                       where branch_id = %s
+                         and organization_id = %s
+                         and source_id = %s
+                         and status in ('active', 'maintenance')
+                         and device_type in ('washer', 'dryer', 'washer_dryer')
+                       limit 1""",
+                    (branch_id, org_id, machine_id),
+                ).fetchone()
+
+            if not device:
+                raise HTTPException(404, "Public machine not found in this branch")
+
+            conn.execute(
+                "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"{branch_id}:{body.request_id}",),
+            )
+            existing = conn.execute(
+                """select id, reference_code, request_fingerprint, created_at
+                   from public.customer_reports
+                   where branch_id = %s and request_id = %s""",
+                (branch_id, body.request_id),
+            ).fetchone()
+            if existing:
+                if existing["request_fingerprint"] != fingerprint:
+                    raise HTTPException(409, "This report request ID was already used with different details")
+                response.status_code = 200
+                return {
+                    "report_id": str(existing["id"]),
+                    "reference_code": existing["reference_code"],
+                    "received_at": _utc_iso(existing["created_at"]),
+                }
+
+            # Persistent abuse rate limit per anonymized caller + branch
+            conn.execute(
+                "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"rate:{rate_key}",),
+            )
+            rate = conn.execute(
+                """select attempts, window_started_at
+                   from public.customer_report_rate_limits
+                   where client_key = %s for update""",
+                (rate_key,),
+            ).fetchone()
+            cutoff = now_utc - timedelta(seconds=REPORT_RATE_LIMIT_WINDOW_SECONDS)
+            if not rate or rate["window_started_at"] < cutoff:
+                conn.execute(
+                    """insert into public.customer_report_rate_limits (client_key, attempts, window_started_at, last_attempt_at)
+                       values (%s, 1, %s, %s)
+                       on conflict (client_key) do update
+                         set attempts = 1, window_started_at = excluded.window_started_at, last_attempt_at = excluded.last_attempt_at""",
+                    (rate_key, now_utc, now_utc),
+                )
+            elif rate["attempts"] >= REPORT_RATE_LIMIT_MAX:
+                retry_after = max(1, int((rate["window_started_at"] + timedelta(seconds=REPORT_RATE_LIMIT_WINDOW_SECONDS) - now_utc).total_seconds()))
+                raise HTTPException(
+                    429,
+                    "Too many problem reports submitted. Please wait before trying again.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            else:
+                conn.execute(
+                    """update public.customer_report_rate_limits
+                       set attempts = attempts + 1, last_attempt_at = %s
+                       where client_key = %s""",
+                    (now_utc, rate_key),
+                )
+
+            report_uuid = uuid4()
+            reference_code = f"RPT-{str(report_uuid)[:8].upper()}"
+            inserted = conn.execute(
+                """insert into public.customer_reports (
+                       id, reference_code, organization_id, branch_id, device_id, gateway_id,
+                       source_id, asset_name, asset_type, request_id, request_fingerprint,
+                       category, description, reporter_name, contact_type, contact_value,
+                       contact_consent, status, source_kind
+                   ) values (
+                       %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s,
+                       %s, 'received', 'customer'
+                   )
+                   returning id, reference_code, created_at""",
+                (
+                    report_uuid,
+                    reference_code,
+                    org_id,
+                    branch_id,
+                    device["id"],
+                    device["gateway_id"],
+                    device["source_id"],
+                    device["label"],
+                    device["device_type"],
+                    body.request_id,
+                    fingerprint,
+                    body.category,
+                    body.description,
+                    body.reporter_name,
+                    body.contact_type,
+                    body.contact_value,
+                    body.contact_consent,
+                ),
             ).fetchone()
 
-        if not device:
-            raise HTTPException(404, "Public machine not found in this branch")
-
-        conn.execute(
-            "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"{branch_id}:{body.request_id}",),
-        )
-        existing = conn.execute(
-            """select id, reference_code, request_fingerprint, created_at
-               from public.customer_reports
-               where branch_id = %s and request_id = %s""",
-            (branch_id, body.request_id),
-        ).fetchone()
-        if existing:
-            if existing["request_fingerprint"] != fingerprint:
-                raise HTTPException(409, "This report request ID was already used with different details")
-            response.status_code = 200
-            return {
-                "report_id": str(existing["id"]),
-                "reference_code": existing["reference_code"],
-                "received_at": _utc_iso(existing["created_at"]),
-            }
-
-        # Persistent abuse rate limit per anonymized caller + branch
-        conn.execute(
-            "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"rate:{rate_key}",),
-        )
-        rate = conn.execute(
-            """select attempts, window_started_at
-               from public.customer_report_rate_limits
-               where client_key = %s for update""",
-            (rate_key,),
-        ).fetchone()
-        cutoff = now_utc - timedelta(seconds=REPORT_RATE_LIMIT_WINDOW_SECONDS)
-        if not rate or rate["window_started_at"] < cutoff:
             conn.execute(
-                """insert into public.customer_report_rate_limits (client_key, attempts, window_started_at, last_attempt_at)
-                   values (%s, 1, %s, %s)
-                   on conflict (client_key) do update
-                     set attempts = 1, window_started_at = excluded.window_started_at, last_attempt_at = excluded.last_attempt_at""",
-                (rate_key, now_utc, now_utc),
-            )
-        elif rate["attempts"] >= REPORT_RATE_LIMIT_MAX:
-            retry_after = max(1, int((rate["window_started_at"] + timedelta(seconds=REPORT_RATE_LIMIT_WINDOW_SECONDS) - now_utc).total_seconds()))
-            raise HTTPException(
-                429,
-                "Too many problem reports submitted. Please wait before trying again.",
-                headers={"Retry-After": str(retry_after)},
-            )
-        else:
-            conn.execute(
-                """update public.customer_report_rate_limits
-                   set attempts = attempts + 1, last_attempt_at = %s
-                   where client_key = %s""",
-                (now_utc, rate_key),
+                """insert into public.customer_report_history (
+                       report_id, action, actor_role, note
+                   ) values (%s, 'received', 'customer', %s)""",
+                (report_uuid, "Submitted via public customer app"),
             )
 
-        report_uuid = uuid4()
-        reference_code = f"RPT-{str(report_uuid)[:8].upper()}"
-        inserted = conn.execute(
-            """insert into public.customer_reports (
-                   id, reference_code, organization_id, branch_id, device_id, gateway_id,
-                   source_id, asset_name, asset_type, request_id, request_fingerprint,
-                   category, description, reporter_name, contact_type, contact_value,
-                   contact_consent, status, source_kind
-               ) values (
-                   %s, %s, %s, %s, %s, %s,
-                   %s, %s, %s, %s, %s,
-                   %s, %s, %s, %s, %s,
-                   %s, 'received', 'customer'
-               )
-               returning id, reference_code, created_at""",
-            (
-                report_uuid,
-                reference_code,
-                org_id,
-                branch_id,
-                device["id"],
-                device["gateway_id"],
-                device["source_id"],
-                device["label"],
-                device["device_type"],
-                body.request_id,
-                fingerprint,
-                body.category,
-                body.description,
-                body.reporter_name,
-                body.contact_type,
-                body.contact_value,
-                body.contact_consent,
-            ),
-        ).fetchone()
+            if inserted:
+                try:
+                    with conn.transaction():
+                        evaluate_and_dispatch_customer_report(
+                            conn,
+                            organization_id=org_id,
+                            branch_id=branch_id,
+                            report={
+                                "id": inserted["id"],
+                                "reference_code": inserted["reference_code"],
+                                "source_id": device["source_id"],
+                                "asset_name": device["label"],
+                                "category": body.category,
+                                "created_at": inserted["created_at"],
+                            },
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "Customer report Web Push evaluation skipped (%s)",
+                        type(exc).__name__,
+                    )
 
-        conn.execute(
-            """insert into public.customer_report_history (
-                   report_id, action, actor_role, note
-               ) values (%s, 'received', 'customer', %s)""",
-            (report_uuid, "Submitted via public customer app"),
-        )
+    if push_plan.has_work:
+        dispatch_post_commit_async(push_plan)
 
     return {
         "report_id": str(inserted["id"]),

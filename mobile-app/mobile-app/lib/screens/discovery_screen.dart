@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../models/public_models.dart';
+import '../services/cycle_watch_coordinator.dart';
 import '../services/location_service.dart';
 import '../services/public_api_service.dart';
 import '../theme/spinsense_theme.dart';
@@ -19,17 +22,25 @@ class DiscoveryScreen extends StatefulWidget {
     this.apiService,
     this.locationService,
     this.tileProvider,
+    this.watchCoordinator,
+    this.isWebOverride,
+    this.pollInterval = const Duration(seconds: 20),
   });
 
   final PublicApiService? apiService;
   final LocationService? locationService;
   final TileProvider? tileProvider;
+  final CycleWatchCoordinator? watchCoordinator;
+  @visibleForTesting
+  final bool? isWebOverride;
+  final Duration? pollInterval;
 
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
 }
 
-class _DiscoveryScreenState extends State<DiscoveryScreen> {
+class _DiscoveryScreenState extends State<DiscoveryScreen>
+    with WidgetsBindingObserver {
   late final PublicApiService _apiService;
   late final LocationService _locationService;
   final MapController _mapController = MapController();
@@ -43,6 +54,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   DiscoveryFilterState _filters = const DiscoveryFilterState();
   String _appliedQuery = '';
   _MobilePane _mobilePane = _MobilePane.list;
+  bool _hasOpenedMobileMap = false;
 
   bool _isLoading = true;
   bool _isLoadingMore = false;
@@ -53,20 +65,114 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   Map<String, double> _distancesKm = const {};
   bool _nearMeSortActive = false;
   bool _nearMeAllPagesLoaded = false;
+  int _nearMeFocusEpoch = 0;
+  int _fitAllEpoch = 0;
   LocationLookupResult? _locationBanner;
+  bool _isRefreshingSilently = false;
+  bool _isForeground = true;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _apiService = widget.apiService ?? PublicApiService();
     _locationService = widget.locationService ?? const GeolocatorLocationService();
     _loadInitial();
+    _startPolling();
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextForeground = state == AppLifecycleState.resumed;
+    if (_isForeground == nextForeground) return;
+    _isForeground = nextForeground;
+    if (_isForeground) {
+      unawaited(_silentRefreshBranches());
+    }
+  }
+
+  void _startPolling() {
+    final interval = widget.pollInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    _pollTimer = Timer.periodic(interval, (_) {
+      unawaited(_silentRefreshBranches());
+    });
+  }
+
+  Future<void> _silentRefreshBranches() async {
+    if (!mounted ||
+        !_isForeground ||
+        _isLoading ||
+        _isLoadingMore ||
+        _isRefreshingSilently) {
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) return;
+
+    _isRefreshingSilently = true;
+    try {
+      final firstPage = await _apiService.fetchBranches(
+        q: _appliedQuery.isEmpty ? null : _appliedQuery,
+        organizationId: _filters.organizationId,
+        machineType: _filters.machineType,
+        minCapacityKg: _filters.minCapacityKg,
+        availableOnly: _filters.availableOnly,
+        openNowOnly: _filters.openNowOnly,
+        limit: 20,
+      );
+      var refreshed = firstPage.branches;
+      var nextCursor = firstPage.nextCursor;
+      var nearComplete = _nearMeSortActive && nextCursor == null;
+
+      if (_nearMeSortActive && _customerCoords != null) {
+        if (nextCursor != null) {
+          final allPage = await _apiService.loadRemainingPagesForSort(
+            currentPage: firstPage,
+            q: _appliedQuery.isEmpty ? null : _appliedQuery,
+            organizationId: _filters.organizationId,
+            machineType: _filters.machineType,
+            minCapacityKg: _filters.minCapacityKg,
+            availableOnly: _filters.availableOnly,
+            openNowOnly: _filters.openNowOnly,
+          );
+          refreshed = allPage.branches;
+          nextCursor = allPage.nextCursor;
+          nearComplete = nextCursor == null;
+        }
+        final sorted = _sortByDistance(refreshed, _customerCoords!);
+        refreshed = sorted.$1;
+        if (!mounted) return;
+        setState(() {
+          _branches = refreshed;
+          _distancesKm = sorted.$2;
+          _nextCursor = nextCursor;
+          _nearMeAllPagesLoaded = nearComplete;
+          _errorMessage = null;
+        });
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _branches = refreshed;
+        _nextCursor = nextCursor;
+        _nearMeAllPagesLoaded = nearComplete;
+        _errorMessage = null;
+      });
+    } on PublicApiException {
+      // Preserve last loaded directory quietly on transient background refresh errors.
+    } finally {
+      _isRefreshingSilently = false;
+    }
   }
 
   Future<void> _loadInitial() async {
@@ -253,12 +359,23 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         _nearMeAllPagesLoaded = resolvedPage.nextCursor == null;
         _isLocatingNearMe = false;
         _errorMessage = null;
+        _selectedBranchId = null;
+        _nearMeFocusEpoch += 1;
       });
     } on PublicApiException catch (e) {
       if (!mounted) return;
+      final sortedFallback = _branches.isEmpty
+          ? null
+          : _sortByDistance(_branches, coords);
       setState(() {
+        if (sortedFallback != null) {
+          _branches = sortedFallback.$1;
+          _distancesKm = sortedFallback.$2;
+        }
         _isLocatingNearMe = false;
         _errorMessage = e.message;
+        _selectedBranchId = null;
+        _nearMeFocusEpoch += 1;
       });
     }
   }
@@ -270,6 +387,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       _distancesKm = const {};
       _customerCoords = null;
       _locationBanner = null;
+      _selectedBranchId = null;
+      _nearMeFocusEpoch = 0;
+      _fitAllEpoch += 1;
     });
     _loadBranches(reset: true);
   }
@@ -301,17 +421,21 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     _loadBranches(reset: true);
   }
 
-  void _openBranchDetail(PublicBranchSummary branch) {
-    Navigator.of(context).push(
+  Future<void> _openBranchDetail(PublicBranchSummary branch) async {
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => BranchDetailScreen(
           apiService: _apiService,
           branchId: branch.branchId,
           initialSummary: branch,
           distanceKm: _distancesKm[branch.branchId],
+          watchCoordinator: widget.watchCoordinator,
         ),
       ),
     );
+    if (mounted) {
+      unawaited(_silentRefreshBranches());
+    }
   }
 
   void _focusBranchOnMap(PublicBranchSummary branch, {required bool isCompact}) {
@@ -319,6 +443,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       _selectedBranchId = branch.branchId;
       if (isCompact) {
         _mobilePane = _MobilePane.map;
+        _hasOpenedMobileMap = true;
       }
     });
     if (branch.hasCoordinates) {
@@ -415,13 +540,19 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                           ],
                           selected: {_mobilePane},
                           onSelectionChanged: (sel) {
-                            setState(() => _mobilePane = sel.first);
+                            setState(() {
+                              _mobilePane = sel.first;
+                              if (sel.first == _MobilePane.map) {
+                                _hasOpenedMobileMap = true;
+                              }
+                            });
                           },
                         ),
                 ),
                 if (_locationBanner != null && !_locationBanner!.isGranted)
                   _LocationNoticeBanner(
                     result: _locationBanner!,
+                    isWeb: widget.isWebOverride ?? kIsWeb,
                     onDismiss: () => setState(() => _locationBanner = null),
                     onOpenSettings: () async {
                       if (_locationBanner!.outcome == LocationOutcome.serviceDisabled) {
@@ -444,8 +575,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                               flex: 6,
                               child: BranchMapPane(
                                 branches: _branches,
+                                isLoading: _isLoading,
                                 selectedBranchId: _selectedBranchId,
                                 customerCoordinates: _customerCoords,
+                                nearMeFocusEpoch: _nearMeFocusEpoch,
+                                fitAllEpoch: _fitAllEpoch,
                                 mapController: _mapController,
                                 tileProvider: widget.tileProvider,
                                 hasActiveFilters:
@@ -453,34 +587,49 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                                 onClearFilters: _clearAllFilters,
                                 onSelectBranch: (b) =>
                                     setState(() => _selectedBranchId = b.branchId),
+                                onClearSelection: () =>
+                                    setState(() => _selectedBranchId = null),
                                 onOpenBranch: _openBranchDetail,
                               ),
                             ),
                           ],
                         )
-                      : (_mobilePane == _MobilePane.list
-                          ? _buildListPane(isCompact: true)
-                          : BranchMapPane(
-                              branches: _branches,
-                              selectedBranchId: _selectedBranchId,
-                              customerCoordinates: _customerCoords,
-                              mapController: _mapController,
-                              tileProvider: widget.tileProvider,
-                              hasActiveFilters:
-                                  _appliedQuery.isNotEmpty || _filters.hasActiveFilters,
-                              onClearFilters: _clearAllFilters,
-                              onSelectBranch: (b) =>
-                                  setState(() => _selectedBranchId = b.branchId),
-                              onOpenBranch: _openBranchDetail,
-                              onSwitchToList: () =>
-                                  setState(() => _mobilePane = _MobilePane.list),
-                            )),
+                      : _buildMobileBody(),
                 ),
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildMobileBody() {
+    if (!_hasOpenedMobileMap && _mobilePane == _MobilePane.list) {
+      return _buildListPane(isCompact: true);
+    }
+    return IndexedStack(
+      index: _mobilePane == _MobilePane.list ? 0 : 1,
+      children: [
+        _buildListPane(isCompact: true),
+        BranchMapPane(
+          branches: _branches,
+          isLoading: _isLoading,
+          selectedBranchId: _selectedBranchId,
+          customerCoordinates: _customerCoords,
+          nearMeFocusEpoch: _nearMeFocusEpoch,
+          fitAllEpoch: _fitAllEpoch,
+          mapController: _mapController,
+          tileProvider: widget.tileProvider,
+          hasActiveFilters:
+              _appliedQuery.isNotEmpty || _filters.hasActiveFilters,
+          onClearFilters: _clearAllFilters,
+          onSelectBranch: (b) => setState(() => _selectedBranchId = b.branchId),
+          onClearSelection: () => setState(() => _selectedBranchId = null),
+          onOpenBranch: _openBranchDetail,
+          onSwitchToList: () => setState(() => _mobilePane = _MobilePane.list),
+        ),
+      ],
     );
   }
 
@@ -810,19 +959,22 @@ class _SearchAndFilterBar extends StatelessWidget {
 class _LocationNoticeBanner extends StatelessWidget {
   const _LocationNoticeBanner({
     required this.result,
+    required this.isWeb,
     required this.onDismiss,
     required this.onOpenSettings,
   });
 
   final LocationLookupResult result;
+  final bool isWeb;
   final VoidCallback onDismiss;
   final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
     final canOpenSettings =
-        result.outcome == LocationOutcome.deniedForever ||
-        result.outcome == LocationOutcome.serviceDisabled;
+        !isWeb &&
+        (result.outcome == LocationOutcome.deniedForever ||
+            result.outcome == LocationOutcome.serviceDisabled);
 
     return Container(
       width: double.infinity,

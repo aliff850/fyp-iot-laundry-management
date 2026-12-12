@@ -17,7 +17,11 @@ import type {
   CustomerReportStatus,
 } from "@/lib/auth/business";
 import { formatMytShortDateTime } from "@/lib/formatDate";
-import { Button } from "@/components/ui";
+import {
+  buildCustomerReportFollowUpMessage,
+  buildWhatsAppChatUrl,
+} from "@/lib/whatsapp";
+import { Button, buttonClasses } from "@/components/ui";
 import { resolveReporterContactKind } from "@/components/workspace/reports/CustomerReportTriageModal";
 
 export interface CustomerReportCardProps {
@@ -81,6 +85,14 @@ export function CustomerReportCard({
   className = "",
 }: CustomerReportCardProps) {
   const badge = getStatusBadge(report.status);
+  const contactKind = resolveReporterContactKind(report);
+  const whatsAppUrl =
+    contactKind === "phone"
+      ? buildWhatsAppChatUrl(
+          report.reporter_contact,
+          buildCustomerReportFollowUpMessage(report),
+        )
+      : null;
 
   return (
     <article
@@ -177,13 +189,13 @@ export function CustomerReportCard({
                 {report.reporter_name?.trim() || "Anonymous"}
               </span>
             </div>
-            {resolveReporterContactKind(report) === "email" ? (
+            {contactKind === "email" ? (
               <div className="flex items-center gap-1.5">
                 <Mail className="size-3 text-faint" aria-hidden="true" />
                 <span>Email:</span>
                 <span className="font-medium text-ink">{report.reporter_contact}</span>
               </div>
-            ) : resolveReporterContactKind(report) === "phone" ? (
+            ) : contactKind === "phone" ? (
               <div className="flex items-center gap-1.5">
                 <Phone className="size-3 text-faint" aria-hidden="true" />
                 <span>Phone:</span>
@@ -194,7 +206,23 @@ export function CustomerReportCard({
             ) : null}
           </div>
 
-          <div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            {whatsAppUrl ? (
+              <a
+                href={whatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonClasses({
+                  variant: "positive-subtle",
+                  size: "sm",
+                  fullWidthOnMobile: true,
+                  asLink: true,
+                })}
+              >
+                <MessageSquare className="size-3.5" aria-hidden="true" />
+                <span>WhatsApp</span>
+              </a>
+            ) : null}
             {actionSlot ?? (
               onSelectReport && (
                 <Button variant="secondary" size="sm" fullWidthOnMobile

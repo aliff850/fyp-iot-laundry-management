@@ -3,9 +3,10 @@
 import hashlib
 import json
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -17,6 +18,7 @@ from onboarding import _database
 router = APIRouter(prefix="/edge", tags=["edge"])
 logger = logging.getLogger(__name__)
 _MACHINE_DEVICE_TYPES = frozenset({"washer", "dryer", "washer_dryer"})
+_SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _LAST_TELEMETRY_PRUNE_AT: datetime | None = None
 
 
@@ -134,6 +136,19 @@ class EdgeLpgPresenceItem(BaseModel):
 class EdgeLpgPresenceBatch(BaseModel):
     gateway_id: UUID
     nodes: List[EdgeLpgPresenceItem] = Field(default_factory=list, max_length=25)
+
+
+class EdgeCommissionedDevice(BaseModel):
+    source_id: str = Field(min_length=1, max_length=100)
+    device_type: Literal["washer", "dryer", "washer_dryer", "lpg_edge_node"]
+    source_kind: Literal["physical", "simulated", "vendor"] = "physical"
+    label: str = Field(min_length=1, max_length=120)
+    capacity_kg: Optional[float] = Field(default=None, ge=0.1, le=500.0)
+    capabilities: Dict[str, Any] = Field(default_factory=dict)
+
+
+class EdgeDevicesSyncRequest(BaseModel):
+    devices: List[EdgeCommissionedDevice] = Field(default_factory=list, max_length=50)
 
 
 def _limit_claim_attempts(request: Request) -> None:
@@ -305,7 +320,7 @@ def get_gateway_configuration(gw=Depends(_gateway)):
         rows = conn.execute(
             """select id, source_id, device_type, source_kind, label, status, capacity_kg, capabilities
                from public.devices
-               where gateway_id=%s and status='active'
+               where gateway_id=%s and status in ('active', 'maintenance')
                order by label, id""",
             (gw["id"],),
         ).fetchall()
@@ -327,6 +342,191 @@ def get_gateway_configuration(gw=Depends(_gateway)):
             }
             for r in rows
         ],
+    }
+
+
+def _resolve_gateway_approver(conn, gw: dict) -> Any:
+    claim_row = conn.execute(
+        """select confirmed_by
+           from public.gateway_claims
+           where gateway_id=%s
+             and status='confirmed'
+             and confirmed_by is not null
+           order by updated_at desc
+           limit 1""",
+        (gw["id"],),
+    ).fetchone()
+    if claim_row and claim_row.get("confirmed_by"):
+        return claim_row["confirmed_by"]
+    owner_row = conn.execute(
+        """select user_id
+           from public.memberships
+           where organization_id=%s
+             and role='owner'
+             and state='active'
+             and active=true
+           order by created_at asc
+           limit 1""",
+        (gw["organization_id"],),
+    ).fetchone()
+    if owner_row and owner_row.get("user_id"):
+        return owner_row["user_id"]
+    return None
+
+
+@router.post("/devices/sync")
+def sync_local_commissioned_devices(body: EdgeDevicesSyncRequest, gw=Depends(_gateway)):
+    """Idempotently register Pi-locally-commissioned devices onto the active paired branch."""
+    if gw["status"] != "active":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Gateway is not active (current status: {gw['status']})",
+        )
+
+    synced: List[Dict[str, Any]] = []
+    rejected: List[Dict[str, Any]] = []
+    seen_sources: set[str] = set()
+    config_revision = int(gw.get("config_revision") or 1)
+
+    with _database() as conn:
+        conn.execute(
+            """update public.gateways
+               set last_contact_at=now()
+               where id=%s
+                 and (last_contact_at is null or last_contact_at < now() - interval '15 seconds')""",
+            (gw["id"],),
+        )
+        if not body.devices:
+            return {"devices": [], "rejected": [], "config_revision": config_revision}
+
+        approved_by = _resolve_gateway_approver(conn, gw)
+        if not approved_by:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Unable to resolve an active branch owner to attribute commissioned devices",
+            )
+
+        conn.execute(
+            "select pg_advisory_xact_lock(hashtextextended(%s, 1))",
+            (str(gw["branch_id"]),),
+        )
+
+        mutated = False
+        for item in body.devices:
+            src = item.source_id.strip()
+            if not _SOURCE_ID_PATTERN.fullmatch(src):
+                rejected.append({"source_id": src, "reason": "Invalid source identity", "retryable": False})
+                continue
+            if src in seen_sources:
+                continue
+            seen_sources.add(src)
+
+            cleaned_label = " ".join(item.label.strip().split())
+            if not cleaned_label:
+                rejected.append({"source_id": src, "reason": "Device label cannot be blank", "retryable": False})
+                continue
+            cleaned_label = cleaned_label[:120]
+
+            existing = conn.execute(
+                """select d.id, d.gateway_id, d.source_id, d.device_type, d.source_kind,
+                          d.label, d.status, d.capacity_kg, d.capabilities,
+                          g.status as gateway_status
+                   from public.devices d
+                   join public.gateways g on g.id = d.gateway_id
+                   where d.branch_id=%s
+                     and d.source_id=%s
+                     and d.status in ('active', 'maintenance')
+                   for update of d""",
+                (gw["branch_id"], src),
+            ).fetchone()
+
+            if existing:
+                if str(existing["gateway_id"]) == str(gw["id"]):
+                    # Already registered on this gateway: return cloud-authoritative record untouched.
+                    synced.append({
+                        "cloud_device_id": str(existing["id"]),
+                        "source_id": existing["source_id"],
+                        "device_type": existing["device_type"],
+                        "source_kind": existing["source_kind"],
+                        "label": existing["label"],
+                        "status": existing["status"],
+                        "capacity_kg": float(existing["capacity_kg"]) if existing["capacity_kg"] is not None else None,
+                        "capabilities": existing.get("capabilities") or {},
+                    })
+                    continue
+
+                if existing.get("gateway_status") not in ("replaced", "revoked"):
+                    rejected.append({
+                        "source_id": src,
+                        "reason": "Device source identity is already active on another active gateway",
+                        "retryable": False,
+                    })
+                    continue
+
+                # Gateway replacement: retire old gateway's device row first to preserve 12 composite FKs.
+                conn.execute(
+                    """update public.devices
+                       set status='retired', updated_at=now()
+                       where id=%s""",
+                    (existing["id"],),
+                )
+                mutated = True
+
+            dev_row = conn.execute(
+                """insert into public.devices
+                   (organization_id, branch_id, gateway_id, source_id, device_type, source_kind,
+                    label, status, capacity_kg, capabilities, approved_by, approved_at)
+                   values (%s, %s, %s, %s, %s, %s, %s, 'active', %s, %s, %s, now())
+                   returning id, source_id, device_type, source_kind, label, status, capacity_kg, capabilities""",
+                (
+                    gw["organization_id"],
+                    gw["branch_id"],
+                    gw["id"],
+                    src,
+                    item.device_type,
+                    item.source_kind,
+                    cleaned_label,
+                    item.capacity_kg,
+                    Jsonb(item.capabilities or {}),
+                    approved_by,
+                ),
+            ).fetchone()
+            mutated = True
+
+            conn.execute(
+                """update public.device_discoveries
+                   set decision='approved', decided_by=%s, decided_at=now(),
+                       device_id=%s, updated_at=now()
+                   where gateway_id=%s and source_id=%s and decision='pending'""",
+                (approved_by, dev_row["id"], gw["id"], src),
+            )
+
+            synced.append({
+                "cloud_device_id": str(dev_row["id"]),
+                "source_id": dev_row["source_id"],
+                "device_type": dev_row["device_type"],
+                "source_kind": dev_row["source_kind"],
+                "label": dev_row["label"],
+                "status": dev_row["status"],
+                "capacity_kg": float(dev_row["capacity_kg"]) if dev_row["capacity_kg"] is not None else None,
+                "capabilities": dev_row.get("capabilities") or {},
+            })
+
+        if mutated:
+            rev_row = conn.execute(
+                """update public.gateways
+                   set config_revision = config_revision + 1, updated_at=now()
+                   where id=%s
+                   returning config_revision""",
+                (gw["id"],),
+            ).fetchone()
+            if rev_row and rev_row.get("config_revision") is not None:
+                config_revision = int(rev_row["config_revision"])
+
+    return {
+        "devices": synced,
+        "rejected": rejected,
+        "config_revision": config_revision,
     }
 
 
@@ -419,8 +619,25 @@ def _upsert_lpg_latest_and_dispatch(
             ),
         )
     try:
-        from lpg_operations import _gas_interpretation_from_observation, _project_safety_observation
+        from lpg_operations import (
+            _gas_interpretation_from_observation,
+            _project_safety_observation,
+            _serialize_branch_alert_settings,
+        )
         from push_notifications import evaluate_and_dispatch_lpg_observation
+
+        branch_cfg: Dict[str, Any] | None = None
+        try:
+            branch_row = conn.execute(
+                """select lpg_alert_settings
+                   from public.branches
+                   where id = %s and organization_id = %s""",
+                (gw["branch_id"], gw["organization_id"]),
+            ).fetchone()
+            if isinstance(branch_row, dict) and isinstance(branch_row.get("lpg_alert_settings"), dict):
+                branch_cfg = _serialize_branch_alert_settings(branch_row["lpg_alert_settings"])
+        except Exception:
+            branch_cfg = None
 
         eval_now = datetime.now(timezone.utc)
         for _ts, _rec_key, dev, rec in latest_lpg_by_device.values():
@@ -446,6 +663,7 @@ def _upsert_lpg_latest_and_dispatch(
                         "source_id": dev["source_id"],
                         "label": dev.get("label") or dev["source_id"],
                         "status": dev.get("status") or "active",
+                        **({"lpg_config": branch_cfg} if branch_cfg is not None else {}),
                     },
                     observation=obs,
                     gas_info=gas_info,

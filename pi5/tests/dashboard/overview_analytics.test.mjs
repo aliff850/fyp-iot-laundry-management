@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const html = readFileSync(new URL('../../dashboard/index.html', import.meta.url), 'utf8');
 const jsSource = readFileSync(new URL('../../dashboard/static/dashboard.js', import.meta.url), 'utf8');
 
-function createOverviewTestEnv(fetchImpl) {
+function createOverviewTestEnv(fetchImpl, { page = 'overview' } = {}) {
   const storeData = { localStorage: {}, sessionStorage: {} };
   const makeStorage = kind => ({
     getItem(k) { return Object.hasOwn(storeData[kind], k) ? storeData[kind][k] : null; },
@@ -94,15 +94,14 @@ function createOverviewTestEnv(fetchImpl) {
   };
 
   for (const id of [
-    'overviewContent', 'gatewayGate', 'checkedAt', 'checkedAtDot', 'gatewayState', 'branchState', 'branchIdentity',
+    'overviewContent', 'machinesContent', 'safetyContent', 'gatewayGate', 'checkedAt', 'checkedAtDot', 'gatewayState', 'branchState', 'branchIdentity',
     'pageNotice', 'refreshButton', 'menuToggle', 'sideNav', 'pauseButton',
     'machineCount', 'safetyCount', 'deviceFreshness', 'pendingCount', 'syncedCount', 'quarantinedCount',
     'discoveriesSection', 'discoveriesList', 'historyContent', 'historyCount', 'historyNotice', 'historyRows',
     'historyPeriod', 'historyPageLabel', 'historyPrevPage', 'historyNextPage',
     'overviewAnalyticsSection', 'analyticsTotalCycles', 'analyticsTotalMinutes', 'analyticsTotalRevenue',
-    'analyticsAvgGas', 'overviewMachineChartLabel', 'overviewMachineChartWrap', 'overviewMachineChart',
+    'overviewMachineChartLabel', 'overviewMachineChartWrap', 'overviewMachineChart',
     'overviewMachineTableBody', 'overviewRevenueChartHeading', 'overviewRevenueWindow', 'overviewRevenueChartWrap', 'overviewRevenueChart',
-    'overviewGasMode', 'overviewGasChartWrap', 'overviewGasChart',
     'overviewLpgTankSection', 'overviewLpgTankHeading', 'overviewLpgTankStatus',
     'overviewLpgTankChartWrap', 'overviewLpgTankChart', 'overviewLpgTankDetails',
     'overviewComplaintsMode', 'overviewComplaintsStatus', 'overviewComplaintsChartWrap',
@@ -113,7 +112,7 @@ function createOverviewTestEnv(fetchImpl) {
     ensureId(id);
   }
   for (const hiddenId of [
-    'analyticsNotice', 'overviewMachineEmpty', 'overviewRevenueEmpty', 'overviewGasEmpty', 'overviewLpgTankEmpty',
+    'analyticsNotice', 'overviewMachineEmpty', 'overviewRevenueEmpty', 'overviewLpgTankEmpty',
     'pageNotice', 'discoveriesSection', 'historyNotice', 'notificationsBadge', 'notificationsDropdown',
   ]) {
     ensureId(hiddenId, 'div', 'hidden');
@@ -150,7 +149,7 @@ function createOverviewTestEnv(fetchImpl) {
   ensureId('historyPeriod', 'select').value = 'all';
 
   const body = makeEl('body');
-  body.dataset = { page: 'overview', staffCsrf: 'csrf-1' };
+  body.dataset = { page, staffCsrf: 'csrf-1' };
 
   const chartInstances = [];
   const createdCharts = [];
@@ -236,14 +235,15 @@ test('Overview HTML removes Safety freshness card and meets mobile/DESIGN full-w
   assert.match(html, /data-machine-metric="revenue"/);
   assert.match(html, /id="overviewMachineChart"/);
   assert.match(html, /id="overviewRevenueChart"/);
-  assert.match(html, /id="overviewGasChart"/);
+  assert.doesNotMatch(html, /id="overviewGasChart"/);
+  assert.doesNotMatch(html, /id="analyticsAvgGas"/);
   assert.match(html, /id="overviewComplaintsChart"/);
-  assert.match(html, /overflow-x-auto rounded-md border border-rule/);
+  assert.match(html, /overflow-x-auto rounded-xl border border-rule/);
   assert.match(html, /Customer complaint intake is not implemented yet\./);
   assert.doesNotMatch(html, /·/);
 });
 
-test('Overview analytics renders stacked program cycles, toggleable machine bar charts, multi-node gas mode, and period switching', async () => {
+test('Overview analytics renders stacked program cycles, toggleable machine bar charts, and period switching', async () => {
   const analyticsCalls = [];
   const samplePayload = period => ({
     period,
@@ -253,9 +253,6 @@ test('Overview analytics renders stacked program cycles, toggleable machine bar 
       completed_cycles: period === 'week' ? 14 : 3,
       running_minutes: period === 'week' ? 420.5 : 95.0,
       estimated_revenue_myr: period === 'week' ? '92.00' : '19.50',
-      avg_gas_ppm: period === 'week' ? 18.4 : 15.2,
-      gas_node_count: period === 'week' ? 2 : 1,
-      gas_aggregation_mode: period === 'week' ? 'multi_node_average' : 'single_node',
     },
     programs: [
       { program_id: 'quick', label: 'Quick' },
@@ -285,15 +282,6 @@ test('Overview analytics renders stacked program cycles, toggleable machine bar 
       { bucket: '2026-11-15T09:00', label: '09:00', period_revenue_myr: '13.00', cumulative_revenue_myr: '13.00' },
       { bucket: '2026-11-15T10:00', label: '10:00', period_revenue_myr: '6.50', cumulative_revenue_myr: '19.50' },
     ],
-    gas_series: {
-      aggregation_mode: period === 'week' ? 'multi_node_average' : 'single_node',
-      node_count: period === 'week' ? 2 : 1,
-      nodes: [{ source_id: 'lpg-node-01', label: 'Main LPG Sensor', calibrated: true, period_avg_ppm: 15.2, sample_count: 10 }],
-      series: [
-        { bucket: '2026-11-15T09:00', label: '09:00', avg_ppm: null, contributing_nodes: 0 },
-        { bucket: '2026-11-15T10:00', label: '10:00', avg_ppm: 15.2, contributing_nodes: 1 },
-      ],
-    },
     complaints: { implemented: false, source: 'deferred_customer_app', total: null, series: [] },
   });
 
@@ -331,9 +319,8 @@ test('Overview analytics renders stacked program cycles, toggleable machine bar 
   assert.deepEqual(analyticsCalls, ['day']);
   assert.equal(env.ids.get('analyticsTotalCycles').textContent, '3');
   assert.equal(env.ids.get('analyticsTotalRevenue').textContent, 'RM 19.50');
-  assert.equal(env.ids.get('overviewGasMode').textContent, 'Main LPG Sensor');
   assert.equal(env.ids.get('overviewMachineTableBody').children.length, 2);
-  assert.equal(env.createdCharts.length, 4);
+  assert.equal(env.createdCharts.length, 3);
 
   const machineChart = env.createdCharts.find(c => c.canvas.id === 'overviewMachineChart');
   assert.equal(machineChart.config.type, 'bar');
@@ -367,16 +354,11 @@ test('Overview analytics renders stacked program cycles, toggleable machine bar 
   assert.equal(dayRevenueTrendChart.config.data.datasets[0].label, 'Hourly revenue (RM)');
   assert.deepEqual([...dayRevenueTrendChart.config.data.datasets[0].data], [13, 6.5]);
 
-  const gasChart = env.createdCharts.find(c => c.canvas.id === 'overviewGasChart');
-  assert.equal(gasChart.config.type, 'line');
-  assert.equal(gasChart.config.data.datasets[0].spanGaps, false);
-  assert.deepEqual([...gasChart.config.data.datasets[0].data], [null, 15.2]);
-
   const complaintsChart = env.createdCharts.find(c => c.canvas.id === 'overviewComplaintsChart');
   assert.equal(complaintsChart.config.type, 'bar');
   assert.deepEqual([...complaintsChart.config.data.datasets[0].data], [null, null]);
 
-  // Switch period to 7 days ('week') and verify prior charts destroyed + daily revenue + multi-node label shown
+  // Switch period to 7 days ('week') and verify prior charts destroyed + daily revenue updated
   env.periodButtons[1].dispatchEvent({ type: 'click' });
   await new Promise(resolve => setTimeout(resolve, 20));
 
@@ -384,13 +366,12 @@ test('Overview analytics renders stacked program cycles, toggleable machine bar 
   assert.equal(env.periodButtons[0].getAttribute('aria-pressed'), 'false');
   assert.equal(env.periodButtons[1].getAttribute('aria-pressed'), 'true');
   assert.equal(env.ids.get('analyticsTotalCycles').textContent, '14');
-  assert.equal(env.ids.get('overviewGasMode').textContent, '2 nodes averaged');
   assert.equal(env.ids.get('overviewRevenueChartHeading').textContent, 'Daily estimated revenue');
   const weekRevenueTrendChart = env.createdCharts.filter(c => c.canvas.id === 'overviewRevenueChart').at(-1);
   assert.equal(weekRevenueTrendChart.config.data.datasets[0].label, 'Daily revenue (RM)');
   assert.deepEqual([...weekRevenueTrendChart.config.data.datasets[0].data], [13, 6.5]);
-  assert.ok(env.createdCharts.slice(0, 6).every(c => c.destroyed === true));
-  assert.equal(env.createdCharts.length, 10);
+  assert.ok(env.createdCharts.slice(0, 5).every(c => c.destroyed === true));
+  assert.equal(env.createdCharts.length, 8);
 });
 
 test('Overview analytics fetch error shows notice and preserves existing KPIs without zeroing', async () => {
@@ -404,10 +385,9 @@ test('Overview analytics fetch error shows notice and preserves existing KPIs wi
         json: async () => ({
           period: 'day',
           granularity: 'hour',
-          summary: { completed_cycles: 5, running_minutes: 120.0, estimated_revenue_myr: '35.00', avg_gas_ppm: 14.0, gas_node_count: 1, gas_aggregation_mode: 'single_node' },
+          summary: { completed_cycles: 5, running_minutes: 120.0, estimated_revenue_myr: '35.00' },
           machines: [],
           revenue_series: [{ bucket: '2026-11-15T10:00', label: '10:00', period_revenue_myr: '35.00', cumulative_revenue_myr: '35.00' }],
-          gas_series: { aggregation_mode: 'single_node', node_count: 1, nodes: [], series: [] },
           complaints: { implemented: false, source: 'deferred_customer_app', total: null, series: [] },
         }),
       };
@@ -514,10 +494,9 @@ test('Recent local records switches LPG\/Machine categories with independent pag
         json: async () => ({
           period: 'day',
           granularity: 'hour',
-          summary: { completed_cycles: 0, running_minutes: 0, estimated_revenue_myr: '0.00', avg_gas_ppm: null, gas_node_count: 0, gas_aggregation_mode: 'uncalibrated' },
+          summary: { completed_cycles: 0, running_minutes: 0, estimated_revenue_myr: '0.00' },
           machines: [],
           revenue_series: [],
-          gas_series: { aggregation_mode: 'uncalibrated', node_count: 0, nodes: [], series: [] },
           complaints: { implemented: false, source: 'deferred_customer_app', total: null, series: [] },
         }),
       };
@@ -596,10 +575,9 @@ test('overview renders real-time LPG gas tank level bar chart with honest offlin
         json: async () => ({
           period: 'day',
           granularity: 'hour',
-          summary: { completed_cycles: 0, running_minutes: 0, estimated_revenue_myr: '0.00', avg_gas_ppm: null, gas_node_count: 0, gas_aggregation_mode: 'uncalibrated' },
+          summary: { completed_cycles: 0, running_minutes: 0, estimated_revenue_myr: '0.00' },
           machines: [],
           revenue_series: [],
-          gas_series: { aggregation_mode: 'uncalibrated', node_count: 0, nodes: [], series: [] },
           complaints: { implemented: false, source: 'deferred_customer_app', total: null, series: [] },
         }),
       };
@@ -670,4 +648,295 @@ test('overview renders real-time LPG gas tank level bar chart with honest offlin
   assert.ok(detailText.includes('68.5% (9.59 kg)'));
   assert.ok(detailText.includes('Maintenance'));
   assert.ok(detailText.includes('Offline'));
+});
+
+test('Pi dashboard UI stays strictly read-only for monitoring without local maintenance or machine command controls', () => {
+  for (const legacyFn of [
+    'openStartMaintenanceModal',
+    'openCompleteMaintenanceModal',
+    'openGasBaselineModal',
+    'submitMachine',
+    '/maintenance/start',
+    '/maintenance/complete',
+    '/gas-baseline',
+  ]) {
+    assert.equal(jsSource.includes(legacyFn), false, `Unexpected legacy write symbol: ${legacyFn}`);
+  }
+  assert.match(jsSource, /Controls & maintenance managed in SpinSense web app/);
+  assert.match(jsSource, /Calibration, swaps & incidents managed in SpinSense web app/);
+});
+
+test('/machines renders live washers and dryers without ReferenceError or refresh notice failure', async () => {
+  const nowIso = new Date().toISOString();
+  const env = createOverviewTestEnv(async url => {
+    if (url === '/api/dashboard/notifications') return { ok: true, status: 200, json: async () => ({ devices: [], events: [] }) };
+    if (url === '/api/dashboard/machines') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          gateway: { status: 'active', branch_id: 'dbf2290f-9cc3-4c9b-85fc-b9496f0840f6' },
+          checked_at: nowIso,
+          local_controls_enabled: false,
+          devices: [
+            {
+              source_id: 'washer-sim-01',
+              label: 'Washer 1',
+              type: 'washer',
+              source_kind: 'simulated',
+              capacity_kg: 10.0,
+              status: 'active',
+              observation: {
+                freshness: 'fresh',
+                sample_at: nowIso,
+                state: 'RUNNING',
+                remaining_seconds: 120,
+                programs: {
+                  quick: { name: 'Quick', price_myr: '5.00', duration_seconds: 300 },
+                },
+                values: { state: 'RUNNING', remaining_seconds: 120 },
+                settings: { program_id: 'quick', price_myr: '5.00', duration_seconds: 300 },
+                quality: {},
+              },
+            },
+            {
+              source_id: 'dryer-sim-01',
+              label: 'Dryer 1',
+              type: 'dryer',
+              source_kind: 'simulated',
+              capacity_kg: 12.0,
+              status: 'active',
+              active_incidents_count: 1,
+              recent_commands: [
+                {
+                  command_id: 'cmd-1',
+                  action: 'start',
+                  status: 'acknowledged',
+                  reason: null,
+                  issued_at: nowIso,
+                },
+              ],
+              observation: {
+                freshness: 'fresh',
+                sample_at: nowIso,
+                state: 'ERROR',
+                fault_code: 'OVERHEAT',
+                values: { state: 'ERROR' },
+                settings: {},
+                quality: {},
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }, { page: 'machines' });
+
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  assert.equal(env.ids.get('pageNotice').classList.contains('hidden'), true);
+  assert.equal(env.ids.get('pageNotice').textContent, '');
+  const machinesText = env.ids.get('machinesContent').textContent;
+  assert.ok(machinesText.includes('washer-sim-01'));
+  assert.ok(machinesText.includes('Washer 1'));
+  assert.ok(machinesText.includes('dryer-sim-01'));
+  assert.ok(machinesText.includes('02:00 (120 s)'));
+  assert.equal(machinesText.includes('0 s (0 min)'), false);
+  assert.ok(machinesText.includes('Attention!'));
+  assert.ok(machinesText.includes('Machine has 1 active incident.'));
+  assert.ok(machinesText.includes('Machine Capacity'));
+  assert.ok(machinesText.includes('Machine Testing'));
+  assert.ok(machinesText.includes('Maintenance & Service'));
+  assert.ok(machinesText.includes('Recent commands'));
+  assert.ok(machinesText.includes('acknowledged'));
+  assert.ok(machinesText.includes('Machine Hardware Parameters'));
+  assert.ok(machinesText.includes('Review the fault and manage service in the SpinSense web app.'));
+  assert.equal(machinesText.includes('Source Provenance'), false);
+  assert.equal(machinesText.includes('Freshness & Sample'), false);
+  assert.equal(machinesText.includes('Last sample'), false);
+});
+
+test('/lpg-safety renders live LPG nodes read-only without refresh errors', async () => {
+  const nowIso = new Date().toISOString();
+  const env = createOverviewTestEnv(async url => {
+    if (url === '/api/dashboard/notifications') return { ok: true, status: 200, json: async () => ({ devices: [], events: [] }) };
+    if (url === '/api/dashboard/lpg-safety') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          gateway: { status: 'active', branch_id: 'b-1' },
+          checked_at: nowIso,
+          local_controls_enabled: false,
+          devices: [
+            {
+              source_id: 'lpg-node-01',
+              label: 'Main Tank',
+              type: 'lpg_edge_node',
+              source_kind: 'physical',
+              capacity_kg: 14.0,
+              status: 'active',
+              maintenance_mode: false,
+              gas_interpretation: { ppm_calibrated: true, gas_condition: 'normal', estimated_ppm: 12.5 },
+              observation: {
+                freshness: 'fresh',
+                sample_at: nowIso,
+                values: { lpg_percent: 72.0, lpg_weight_kg: 10.08, gross_weight_kg: 26.58, temperature: 27.4, humidity: 65.0, estimated_ppm: 12.5 },
+                quality: { weight_valid: true, gas_valid: true, temperature_valid: true, humidity_valid: true },
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }, { page: 'safety' });
+
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  assert.equal(env.ids.get('pageNotice').classList.contains('hidden'), true);
+  const safetyText = env.ids.get('safetyContent').textContent;
+  assert.ok(safetyText.includes('lpg-node-01'));
+  assert.ok(safetyText.includes('Main Tank'));
+  assert.ok(safetyText.includes('72.0%'));
+  assert.ok(safetyText.includes('Calibration, swaps & incidents managed in SpinSense web app'));
+});
+
+test('/machines live-updates open MachineDetailModal and underlying cards on refresh without losing active tab or modal open state', async () => {
+  const nowIso = new Date().toISOString();
+  let machineState = 'IDLE';
+  let remainingSeconds = 0;
+  let activeIncidentsCount = 0;
+  let recentCommands = [];
+
+  const env = createOverviewTestEnv(async url => {
+    if (url === '/api/dashboard/notifications') return { ok: true, status: 200, json: async () => ({ devices: [], events: [] }) };
+    if (url === '/api/dashboard/machines') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          gateway: { status: 'active', branch_id: 'b-1' },
+          checked_at: new Date().toISOString(),
+          local_controls_enabled: false,
+          devices: [
+            {
+              source_id: 'washer-live-01',
+              label: 'Washer Live',
+              type: 'washer',
+              source_kind: 'physical',
+              capacity_kg: 10.0,
+              status: 'active',
+              maintenance_mode: false,
+              active_incidents_count: activeIncidentsCount,
+              recent_commands: recentCommands,
+              observation: {
+                freshness: 'fresh',
+                state: machineState,
+                sample_at: nowIso,
+                values: {
+                  remaining_seconds: remainingSeconds,
+                  duration_seconds: 180,
+                },
+                settings: { program_id: 'quick', duration_seconds: 180, price_myr: '5.00' },
+                programs: { quick: { name: 'Quick', duration_seconds: 180, price_myr: '5.00' } },
+                quality: {},
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }, { page: 'machines' });
+
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  const findNodes = (root, predicate, acc = []) => {
+    if (!root) return acc;
+    if (predicate(root)) acc.push(root);
+    for (const child of root.children || []) findNodes(child, predicate, acc);
+    return acc;
+  };
+
+  const machinesRoot = env.ids.get('machinesContent');
+  assert.equal(machinesRoot.textContent.includes('0 s (0 min)'), false, 'IDLE machine card must display — instead of 0 s (0 min)');
+  assert.equal(machinesRoot.textContent.includes('00:00 (0 s)'), false, 'IDLE machine card must display — instead of 00:00 (0 s)');
+  const openBtn = findNodes(machinesRoot, el => el.id === 'parameters-open-washer-live-01')[0];
+  assert.ok(openBtn, 'Expected Details & parameters button on machine card');
+
+  openBtn.dispatchEvent({ type: 'click' });
+  const openDialog = env.context.document.body.children.find(el => el.tagName === 'DIALOG');
+  assert.ok(openDialog, 'Opened modal should hoist onto document.body');
+  assert.equal(openDialog.open, true);
+
+  // Switch to Parameters tab and Wash sub-tab to verify active UI state survives live polling
+  const paramsTabBtn = findNodes(openDialog, el => el.tagName === 'BUTTON' && el.textContent === 'Parameters')[0];
+  assert.ok(paramsTabBtn);
+  paramsTabBtn.dispatchEvent({ type: 'click' });
+  assert.equal(paramsTabBtn.getAttribute('aria-selected'), 'true');
+
+  const washSubBtn = findNodes(openDialog, el => el.tagName === 'BUTTON' && el.textContent === 'Wash')[0];
+  assert.ok(washSubBtn);
+  washSubBtn.dispatchEvent({ type: 'click' });
+  assert.equal(washSubBtn.getAttribute('aria-selected'), 'true');
+
+  // Simulate wash cycle start in MariaDB while modal stays open, with lagging polled remaining_seconds
+  machineState = 'RUNNING';
+  remainingSeconds = 176;
+  activeIncidentsCount = 1;
+  recentCommands = [{ command_id: 'cmd-live-1', action: 'start', status: 'succeeded', issued_at: nowIso }];
+
+  await env.context.refresh();
+
+  assert.equal(openDialog.open, true, 'Open modal must stay open across live refreshes');
+  assert.equal(paramsTabBtn.getAttribute('aria-selected'), 'true', 'Active modal tab must remain selected');
+  assert.equal(washSubBtn.getAttribute('aria-selected'), 'true', 'Active parameter sub-tab must remain selected');
+
+  const updatedCardText = machinesRoot.textContent;
+  assert.ok(updatedCardText.includes('Running'), 'Background card must update to Running while modal stays open');
+  assert.ok(updatedCardText.includes('02:56 (176 s)'), 'IDLE->RUNNING transition must seed countdown from authoritative remaining_seconds');
+
+  const openModalText = openDialog.textContent;
+  assert.ok(openModalText.includes('Running'), 'Open modal must update Machine status to Running');
+  assert.ok(openModalText.includes('02:56 (176 s)'), 'Open modal must seed Remaining estimate from authoritative remaining_seconds');
+  assert.ok(openModalText.includes('Machine has 1 active incident.'), 'Open modal must surface updated active incident count');
+  assert.ok(openModalText.includes('succeeded'), 'Open modal Recent commands list must refresh live');
+
+  // Verify Tab 1 section ordering: Hardware Identity/Capacity -> Machine status/Remaining estimate -> Sensor Grid -> Machine Testing
+  const hwIdx = openModalText.indexOf('Hardware Identity');
+  const statusIdx = openModalText.indexOf('Machine status');
+  const sensorIdx = openModalText.indexOf('Water level');
+  const testingIdx = openModalText.indexOf('Machine Testing');
+  assert.ok(hwIdx >= 0 && statusIdx > hwIdx && sensorIdx > statusIdx && testingIdx > sensorIdx, 'Machine status & Remaining estimate must sit directly beneath Hardware Identity and above sensor tiles and Machine Testing');
+
+  // Verify 1-second local countdown ticker counts down smoothly and subsequent small lagging polls do not jump it backwards
+  vm.runInContext("machineRuntimeTimers.get('washer-live-01').endsAtMs -= 2000; tickMachineCountdowns();", env.context);
+  assert.ok(openDialog.textContent.includes('02:54 (174 s)'), '1s countdown ticker should advance open modal estimate');
+  assert.ok(machinesRoot.textContent.includes('02:54 (174 s)'), '1s countdown ticker should advance machine card estimate');
+
+  remainingSeconds = 176;
+  await env.context.refresh();
+  assert.ok(openDialog.textContent.includes('02:54 (174 s)'), 'Subsequent small lagging polls (<= 3s) must not overwrite running wall-clock countdown');
+  assert.ok(machinesRoot.textContent.includes('02:54 (174 s)'), 'Machine card countdown must remain smooth across small lagging polls');
+
+  // Verify large authoritative remaining_seconds jump (> 3s, e.g. sub-60s ECODEMO cycle despite stale settings.duration_seconds) resyncs without sticking at 1 min
+  remainingSeconds = 20;
+  await env.context.refresh();
+  assert.ok(openDialog.textContent.includes('00:20 (20 s)'), 'Open modal must resync on > 3s server remaining_seconds change and render MM:SS (N s)');
+  assert.ok(machinesRoot.textContent.includes('00:20 (20 s)'), 'Machine card must resync on > 3s server remaining_seconds change and render MM:SS (N s)');
+  assert.equal(openDialog.textContent.includes('1 min'), false, 'Sub-60s cycle must never show 1 min rounding');
+
+  // Verify returning to IDLE with remaining_seconds = 0 resets both card and modal back to —
+  machineState = 'IDLE';
+  remainingSeconds = 0;
+  await env.context.refresh();
+  assert.equal(machinesRoot.textContent.includes('00:00 (0 s)'), false, 'IDLE machine card must clear countdown to —');
+  assert.equal(openDialog.textContent.includes('00:00 (0 s)'), false, 'IDLE open modal must clear countdown to —');
+
+  // Close modal and verify cleanup from document.body
+  openDialog.close();
+  openDialog.dispatchEvent({ type: 'close' });
+  assert.equal(env.context.document.body.children.includes(openDialog), false);
 });

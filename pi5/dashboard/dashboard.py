@@ -10,12 +10,12 @@ import re
 import secrets
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 import uuid
 from functools import wraps
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 from werkzeug.exceptions import NotFound
@@ -71,6 +71,7 @@ CLOUD_API_BASE = os.getenv("SPINSENSE_CLOUD_BASE", "").rstrip("/")
 _INITIAL_CREDS = local_auth.effective_credentials(
     env_staff_user=os.getenv("SPINSENSE_STAFF_USERNAME", ""),
     env_staff_hash=os.getenv("SPINSENSE_STAFF_PASSWORD_HASH", ""),
+    env_installer_code_hash=os.getenv("SPINSENSE_INSTALLER_CODE_HASH", ""),
     env_setup_user=os.getenv("SPINSENSE_SETUP_USERNAME", ""),
     env_setup_hash=os.getenv("SPINSENSE_SETUP_PASSWORD_HASH", ""),
     env_setup_csrf=os.getenv("SPINSENSE_SETUP_CSRF_SECRET", ""),
@@ -80,63 +81,78 @@ if _INITIAL_CREDS["session_secret"] and not app.secret_key:
     app.secret_key = _INITIAL_CREDS["session_secret"]
 
 SETUP_USERNAME = _INITIAL_CREDS["setup_username"]
-SETUP_PASSWORD_HASH = _INITIAL_CREDS["setup_password_hash"]
+INSTALLER_CODE_HASH = _INITIAL_CREDS["installer_code_hash"]
 SETUP_CSRF_SECRET = _INITIAL_CREDS["setup_csrf_secret"]
 STAFF_USERNAME = _INITIAL_CREDS["staff_username"]
 STAFF_PASSWORD_HASH = _INITIAL_CREDS["staff_password_hash"]
-LOCAL_CONTROLS_ENABLED = os.getenv("SPINSENSE_LOCAL_CONTROLS_ENABLED", "").lower() == "true"
+LOCAL_CONTROLS_ENABLED = False
+_AUTH_FILE_STATE: Optional[tuple[str, Optional[tuple[int, int]]]] = (
+    str(local_auth.resolve_auth_file_path()),
+    local_auth.get_auth_file_stamp(),
+)
+
+
+def _active_installer_code_hash() -> str:
+    return INSTALLER_CODE_HASH
 
 
 def _current_creds() -> dict[str, str]:
     return {
         "staff_username": STAFF_USERNAME,
         "staff_password_hash": STAFF_PASSWORD_HASH,
+        "installer_code_hash": INSTALLER_CODE_HASH,
         "setup_username": SETUP_USERNAME,
-        "setup_password_hash": SETUP_PASSWORD_HASH,
         "setup_csrf_secret": SETUP_CSRF_SECRET,
         "session_secret": str(app.secret_key or ""),
     }
 
 
 def _apply_credentials(creds: dict[str, str]) -> None:
-    global STAFF_USERNAME, STAFF_PASSWORD_HASH, SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET
+    global STAFF_USERNAME, STAFF_PASSWORD_HASH, SETUP_USERNAME, INSTALLER_CODE_HASH, SETUP_CSRF_SECRET
     STAFF_USERNAME = creds.get("staff_username", STAFF_USERNAME)
     STAFF_PASSWORD_HASH = creds.get("staff_password_hash", STAFF_PASSWORD_HASH)
     SETUP_USERNAME = creds.get("setup_username", SETUP_USERNAME)
-    SETUP_PASSWORD_HASH = creds.get("setup_password_hash", SETUP_PASSWORD_HASH)
+    INSTALLER_CODE_HASH = creds.get("installer_code_hash") or creds.get("setup_password_hash") or INSTALLER_CODE_HASH
     SETUP_CSRF_SECRET = creds.get("setup_csrf_secret", SETUP_CSRF_SECRET)
     if creds.get("session_secret"):
         app.secret_key = creds["session_secret"]
+
+
+def _sync_credentials_from_disk() -> None:
+    """Reload credentials immediately when local_auth.json changes externally on disk (e.g., via SSH CLI)."""
+    global _AUTH_FILE_STATE
+    auth_path = local_auth.resolve_auth_file_path()
+    stamp = local_auth.get_auth_file_stamp(auth_path)
+    state = (str(auth_path), stamp)
+    if state == _AUTH_FILE_STATE:
+        return
+    if stamp is None:
+        _AUTH_FILE_STATE = state
+        return
+    env_defaults = local_auth.read_env_auth_defaults(auth_path.parent / ".env")
+    creds = local_auth.effective_credentials(
+        env_staff_user=os.getenv("SPINSENSE_STAFF_USERNAME", "") or env_defaults.get("staff_username", ""),
+        env_staff_hash=os.getenv("SPINSENSE_STAFF_PASSWORD_HASH", "") or env_defaults.get("staff_password_hash", ""),
+        env_installer_code_hash=os.getenv("SPINSENSE_INSTALLER_CODE_HASH", "") or env_defaults.get("installer_code_hash", ""),
+        env_setup_user=os.getenv("SPINSENSE_SETUP_USERNAME", "") or env_defaults.get("setup_username", ""),
+        env_setup_hash=os.getenv("SPINSENSE_SETUP_PASSWORD_HASH", ""),
+        env_setup_csrf=os.getenv("SPINSENSE_SETUP_CSRF_SECRET", "") or env_defaults.get("setup_csrf_secret", ""),
+        env_session_secret=os.getenv("SPINSENSE_STAFF_SESSION_SECRET", "") or env_defaults.get("session_secret", ""),
+        path=auth_path,
+    )
+    _apply_credentials(creds)
+    _AUTH_FILE_STATE = (str(auth_path), local_auth.get_auth_file_stamp(auth_path))
+    with _LOGIN_LOCK:
+        _FAILED_LOGINS.clear()
+        _STAFF_FAILED_LOGINS.clear()
 _FAILED_LOGINS: Dict[str, list[float]] = {}
 _STAFF_FAILED_LOGINS: Dict[str, list[float]] = {}
 _LOGIN_LOCK = threading.Lock()
 _DEMO_ATTEMPTS: Dict[str, list[float]] = {}
 
 
-def _start_arguments(arguments: dict, state_payload: dict) -> dict:
-    """Pin a local START to one currently saved program revision."""
-    if set(arguments) != {"program_id"} or not isinstance(arguments["program_id"], str):
-        raise ValueError("Select a supported program before starting")
-    programs = state_payload.get("programs")
-    program = programs.get(arguments["program_id"]) if isinstance(programs, dict) else None
-    if not isinstance(program, dict):
-        raise ValueError("Selected program is unavailable")
-    from simulator_core import program_hash
-    return {"program_id": arguments["program_id"], "settings_hash": program_hash(program)}
-
-
-def _command_history_query(period: str, page_value: str, now: datetime) -> tuple[Optional[datetime], int]:
-    if period not in ("today", "week", "month", "all") or not re.fullmatch(r"[1-9][0-9]{0,3}", page_value):
-        raise ValueError("Invalid command history filter")
-    page = int(page_value)
-    if period == "all":
-        return None, page
-    if period == "today":
-        local = now.astimezone(ZoneInfo("Asia/Kuala_Lumpur"))
-        start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    else:
-        start = now - timedelta(days=7 if period == "week" else 30)
-    return start.astimezone(timezone.utc).replace(tzinfo=None), page
+def _retired_local_action(message: str):
+    return jsonify({"error": message}), 410
 
 
 def _telemetry_history_query(
@@ -206,7 +222,9 @@ def _is_installer_session_valid() -> bool:
 def _setup_auth_required(handler):
     @wraps(handler)
     def protected(*args, **kwargs):
-        if not all((SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET)):
+        _sync_credentials_from_disk()
+        installer_hash = _active_installer_code_hash()
+        if not all((installer_hash, SETUP_CSRF_SECRET)):
             return jsonify({"error": "Local setup is not configured"}), 503
         if _is_installer_session_valid():
             return handler(*args, **kwargs)
@@ -218,18 +236,23 @@ def _setup_auth_required(handler):
             _FAILED_LOGINS[address] = recent
             if authorization and len(recent) >= 10:
                 return jsonify({"error": "Too many setup login attempts"}), 429
+        authorized = False
         try:
             scheme, encoded = authorization.split(" ", 1)
-            if scheme.lower() != "basic":
-                raise ValueError("Invalid scheme")
-            username, password = base64.b64decode(encoded, validate=True).decode("utf-8").split(":", 1)
+            scheme_lower = scheme.lower()
+            if scheme_lower == "bearer":
+                authorized = bool(encoded and check_password_hash(installer_hash, encoded.strip()))
+            elif scheme_lower == "basic":
+                username, password = base64.b64decode(encoded, validate=True).decode("utf-8").split(":", 1)
+                user_ok = not SETUP_USERNAME or secrets.compare_digest(username, SETUP_USERNAME) or username == "installer"
+                authorized = bool(user_ok and password and check_password_hash(installer_hash, password))
         except (ValueError, UnicodeDecodeError):
-            username, password = "", ""
-        if not (secrets.compare_digest(username, SETUP_USERNAME) and check_password_hash(SETUP_PASSWORD_HASH, password)):
+            authorized = False
+        if not authorized:
             if authorization:
                 with _LOGIN_LOCK:
                     _FAILED_LOGINS.setdefault(address, []).append(now)
-            response = jsonify({"error": "Local setup login required"})
+            response = jsonify({"error": "Installer authorization required"})
             response.status_code = 401
             accept = request.headers.get("Accept", "")
             if "application/json" not in accept and request.headers.get("X-Requested-With") != "fetch":
@@ -241,7 +264,7 @@ def _setup_auth_required(handler):
 
 def _csrf_token() -> str:
     period = int(time.time() // 300)
-    return hmac.new(SETUP_CSRF_SECRET.encode(), f"{SETUP_USERNAME}:{period}".encode(), hashlib.sha256).hexdigest()
+    return hmac.new(SETUP_CSRF_SECRET.encode(), f"installer:{period}".encode(), hashlib.sha256).hexdigest()
 
 
 def _valid_csrf() -> bool:
@@ -251,7 +274,7 @@ def _valid_csrf() -> bool:
     supplied = request.headers.get("X-Setup-CSRF", "")
     period = int(time.time() // 300)
     for candidate in (period, period - 1):
-        expected = hmac.new(SETUP_CSRF_SECRET.encode(), f"{SETUP_USERNAME}:{candidate}".encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(SETUP_CSRF_SECRET.encode(), f"installer:{candidate}".encode(), hashlib.sha256).hexdigest()
         if hmac.compare_digest(supplied, expected):
             return True
     return False
@@ -285,10 +308,14 @@ def safe_parse_payload(payload_str):
     return {}
 
 
-def _demo_binding(conn):
+def _local_gateway_binding(conn) -> Dict[str, Any]:
     stored = gateway_config.get_stored_gateway_credentials()
-    binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-    if binding.get("status") != "active" or not binding.get("branch_id"):
+    return gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
+
+
+def _demo_binding(conn):
+    binding = _local_gateway_binding(conn)
+    if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced", "expired"):
         raise ValueError("Gateway is not active")
     return binding
 
@@ -308,40 +335,7 @@ def _demo_form_token(token):
 @app.route("/demo/new", methods=["GET", "POST"])
 @_staff_auth_required
 def demo_new():
-    if not LOCAL_CONTROLS_ENABLED:
-        return jsonify({"error": "Local machine controls are unavailable"}), 503
-    source_id = request.values.get("source_id", "washer-sim-01")
-    if source_id != "washer-sim-01":
-        raise NotFound()
-    if request.method == "GET":
-        try:
-            conn = get_db_connection()
-            try:
-                binding = _demo_binding(conn)
-                programs = demo_checkout.available_programs(conn, binding["gateway_id"], source_id)
-            finally:
-                conn.close()
-        except Exception:
-            logger.exception("Could not load demo programs")
-            programs = []
-        return render_template("demo_new.html", source_id=source_id, csrf_token=_staff_csrf(), error=None, programs=programs)
-    if not _valid_staff_csrf():
-        return jsonify({"error": "Invalid request token"}), 403
-    try:
-        conn = get_db_connection()
-        try:
-            binding = _demo_binding(conn)
-            token, _ = demo_checkout.create(conn, binding["gateway_id"], source_id,
-                                            request.form.get("program_id", ""))
-        finally:
-            conn.close()
-    except ValueError as error:
-        return render_template("demo_new.html", source_id=source_id, csrf_token=_staff_csrf(), error=str(error), programs=[]), 409
-    except Exception:
-        logger.exception("Could not create demo checkout")
-        return render_template("demo_new.html", source_id=source_id, csrf_token=_staff_csrf(),
-                               error="Checkout service unavailable", programs=[]), 503
-    return redirect(url_for("demo_checkout_page", token=token), code=303)
+    return _retired_local_action("Local demo creation is retired; use machine QR checkout or the SpinSense web app.")
 
 
 @app.route("/demo/checkout/<token>", methods=["GET", "POST"])
@@ -434,6 +428,8 @@ def safety_page():
 
 @app.route("/setup", methods=["GET", "POST"])
 def first_time_setup():
+    global _AUTH_FILE_STATE
+    _sync_credentials_from_disk()
     if not local_auth.is_first_time_setup_needed(_current_creds()):
         if request.method == "GET":
             return redirect(url_for("staff_login"))
@@ -449,32 +445,31 @@ def first_time_setup():
     payload = request.get_json(silent=True) or {}
     staff_user = str(payload.get("staff_username") or "").strip()
     staff_pass = str(payload.get("staff_password") or "")
-    setup_user = str(payload.get("setup_username") or "").strip()
-    setup_pass = str(payload.get("setup_password") or "")
+    installer_code = str(payload.get("installer_code") or payload.get("setup_password") or "").strip()
 
     if len(staff_user) < 2 or len(staff_user) > 64:
         return jsonify({"error": "Staff username must be 2–64 characters."}), 422
-    if len(setup_user) < 2 or len(setup_user) > 64:
-        return jsonify({"error": "Installer username must be 2–64 characters."}), 422
     if len(staff_pass) < 8:
         return jsonify({"error": "Staff password must be at least 8 characters."}), 422
-    if len(setup_pass) < 8:
-        return jsonify({"error": "Installer password must be at least 8 characters."}), 422
+    if len(installer_code) < 8:
+        return jsonify({"error": "Installer code must be at least 8 characters."}), 422
 
     creds = local_auth.initialize_local_auth(
         staff_username=staff_user,
         staff_password=staff_pass,
-        setup_username=setup_user,
-        setup_password=setup_pass,
+        installer_code=installer_code,
         existing_session_secret=str(app.secret_key or ""),
         existing_csrf_secret=SETUP_CSRF_SECRET,
     )
     _apply_credentials(creds)
-    return jsonify({"configured": True, "message": "Local staff and installer accounts created."}), 201
+    auth_path = local_auth.resolve_auth_file_path()
+    _AUTH_FILE_STATE = (str(auth_path), local_auth.get_auth_file_stamp(auth_path))
+    return jsonify({"configured": True, "message": "Local staff credentials and installer code saved."}), 201
 
 
 @app.route("/login", methods=["GET", "POST"])
 def staff_login():
+    _sync_credentials_from_disk()
     if not _staff_configured():
         if request.method == "GET" and local_auth.is_first_time_setup_needed(_current_creds()):
             return redirect(url_for("first_time_setup"))
@@ -513,6 +508,93 @@ def staff_login():
     return redirect(destination)
 
 
+@app.route("/login/reset-staff", methods=["POST"])
+def staff_password_reset_with_installer_code():
+    global _AUTH_FILE_STATE
+    _sync_credentials_from_disk()
+    installer_hash = _active_installer_code_hash()
+    if not (_staff_configured() and installer_hash):
+        return jsonify({"error": "Local staff access is not configured"}), 503
+    destination = request.form.get("next", "/")
+    if destination not in ("/", "/machines", "/lpg-safety"):
+        destination = "/"
+    if not _valid_staff_csrf():
+        return jsonify({"error": "Invalid password reset request"}), 403
+
+    address = request.remote_addr or "unknown"
+    now = time.monotonic()
+    with _LOGIN_LOCK:
+        recent = [stamp for stamp in _FAILED_LOGINS.get(address, []) if now - stamp < 900]
+        _FAILED_LOGINS[address] = recent
+        if len(recent) >= 10:
+            return render_template(
+                "login.html",
+                csrf_token=_staff_csrf(),
+                destination=destination,
+                reset_open=True,
+                reset_error="Too many recovery attempts. Try again later.",
+            ), 429
+
+    installer_code = str(request.form.get("installer_code") or "").strip()
+    new_password = str(request.form.get("new_password") or "")
+    new_username = str(request.form.get("new_username") or "").strip()
+
+    if not (installer_code and check_password_hash(installer_hash, installer_code)):
+        with _LOGIN_LOCK:
+            _FAILED_LOGINS.setdefault(address, []).append(now)
+        return render_template(
+            "login.html",
+            csrf_token=_staff_csrf(),
+            destination=destination,
+            reset_open=True,
+            reset_error="Incorrect installer code.",
+        ), 401
+
+    if new_username and (len(new_username) < 2 or len(new_username) > 64):
+        return render_template(
+            "login.html",
+            csrf_token=_staff_csrf(),
+            destination=destination,
+            reset_open=True,
+            reset_error="Username must be 2–64 characters.",
+        ), 422
+    if len(new_password) < 8:
+        return render_template(
+            "login.html",
+            csrf_token=_staff_csrf(),
+            destination=destination,
+            reset_open=True,
+            reset_error="New password must be at least 8 characters.",
+        ), 422
+
+    from werkzeug.security import generate_password_hash
+
+    updated_creds = _current_creds()
+    if new_username:
+        updated_creds["staff_username"] = new_username
+    updated_creds["staff_password_hash"] = generate_password_hash(new_password)
+    if not updated_creds.get("session_secret"):
+        updated_creds["session_secret"] = secrets.token_hex(32)
+    if not updated_creds.get("setup_csrf_secret"):
+        updated_creds["setup_csrf_secret"] = secrets.token_hex(32)
+
+    local_auth.save_local_auth_file(updated_creds)
+    _apply_credentials(updated_creds)
+    auth_path = local_auth.resolve_auth_file_path()
+    _AUTH_FILE_STATE = (str(auth_path), local_auth.get_auth_file_stamp(auth_path))
+    with _LOGIN_LOCK:
+        _FAILED_LOGINS.pop(address, None)
+        _STAFF_FAILED_LOGINS.pop(address, None)
+    session.pop("staff", None)
+    session.pop("staff_expires_at", None)
+    return render_template(
+        "login.html",
+        csrf_token=_staff_csrf(),
+        destination=destination,
+        reset_success=f"Local staff password updated for {STAFF_USERNAME}. Sign in below.",
+    ), 200
+
+
 @app.route("/logout", methods=["POST"])
 @_staff_auth_required
 def staff_logout():
@@ -523,11 +605,14 @@ def staff_logout():
 
 
 @app.route("/api/setup/login", methods=["GET", "POST"])
+@app.route("/api/setup/unlock", methods=["GET", "POST"])
 def setup_login():
+    _sync_credentials_from_disk()
     if request.method == "GET":
         return redirect("/?setup=1")
 
-    if not all((SETUP_USERNAME, SETUP_PASSWORD_HASH, SETUP_CSRF_SECRET)):
+    installer_hash = _active_installer_code_hash()
+    if not all((installer_hash, SETUP_CSRF_SECRET)):
         return jsonify({"error": "Local setup is not configured"}), 503
 
     origin = request.headers.get("Origin", "")
@@ -540,20 +625,14 @@ def setup_login():
         recent = [stamp for stamp in _FAILED_LOGINS.get(address, []) if now - stamp < 900]
         _FAILED_LOGINS[address] = recent
         if len(recent) >= 10:
-            return jsonify({"error": "Too many installer login attempts. Try again later."}), 429
+            return jsonify({"error": "Too many unlock attempts. Try again later."}), 429
 
     payload = request.get_json(silent=True) or {}
-    username = str(payload.get("username") or "").strip()
-    password = str(payload.get("password") or "")
-    if not (
-        username
-        and password
-        and secrets.compare_digest(username, SETUP_USERNAME)
-        and check_password_hash(SETUP_PASSWORD_HASH, password)
-    ):
+    code = str(payload.get("code") or payload.get("password") or "").strip()
+    if not (code and check_password_hash(installer_hash, code)):
         with _LOGIN_LOCK:
             _FAILED_LOGINS.setdefault(address, []).append(now)
-        return jsonify({"error": "Incorrect installer username or password."}), 401
+        return jsonify({"error": "Incorrect installer code."}), 401
 
     with _LOGIN_LOCK:
         _FAILED_LOGINS.pop(address, None)
@@ -576,37 +655,42 @@ def setup_logout():
 @app.route("/api/setup/reset-passwords", methods=["POST"])
 @_setup_auth_required
 def reset_local_passwords():
+    global _AUTH_FILE_STATE
     if not _valid_csrf():
-        return jsonify({"error": "Invalid or expired setup token. Please sign in as installer again."}), 403
+        return jsonify({"error": "Invalid or expired setup token. Please unlock gateway setup again."}), 403
 
     payload = request.get_json(silent=True) or {}
     target = str(payload.get("target") or "").strip().lower()
-    new_password = str(payload.get("new_password") or "")
+    new_secret = str(payload.get("new_password") or payload.get("new_code") or "")
     new_username = str(payload.get("new_username") or "").strip()
-    current_password = str(payload.get("current_password") or "")
+    current_code = str(payload.get("current_code") or payload.get("current_password") or "").strip()
 
     if target not in ("staff", "installer"):
-        return jsonify({"error": "Select either 'staff' or 'installer' account."}), 422
-    if len(new_password) < 8:
-        return jsonify({"error": "New password must be at least 8 characters."}), 422
-    if new_username and (len(new_username) < 2 or len(new_username) > 64):
-        return jsonify({"error": "Username must be 2–64 characters."}), 422
+        return jsonify({"error": "Select either 'staff' credentials or 'installer' code."}), 422
+    if target == "installer":
+        new_secret = new_secret.strip()
+    if len(new_secret) < 8:
+        label = "New installer code" if target == "installer" else "New staff password"
+        return jsonify({"error": f"{label} must be at least 8 characters."}), 422
+    if target == "staff" and new_username and (len(new_username) < 2 or len(new_username) > 64):
+        return jsonify({"error": "Staff username must be 2–64 characters."}), 422
 
     from werkzeug.security import generate_password_hash
 
     updated_creds = _current_creds()
+    installer_hash = _active_installer_code_hash()
     if target == "installer":
-        if not (current_password and check_password_hash(SETUP_PASSWORD_HASH, current_password)):
-            return jsonify({"error": "Current installer password is incorrect."}), 401
-        if new_username:
-            updated_creds["setup_username"] = new_username
-        updated_creds["setup_password_hash"] = generate_password_hash(new_password)
-        message = "Installer password updated."
+        if not (current_code and check_password_hash(installer_hash, current_code)):
+            return jsonify({"error": "Current installer code is incorrect."}), 401
+        updated_creds["installer_code_hash"] = generate_password_hash(new_secret)
+        updated_creds.pop("setup_username", None)
+        updated_creds.pop("setup_password_hash", None)
+        message = "Installer code updated."
     else:
         if new_username:
             updated_creds["staff_username"] = new_username
-        updated_creds["staff_password_hash"] = generate_password_hash(new_password)
-        message = "Staff password updated."
+        updated_creds["staff_password_hash"] = generate_password_hash(new_secret)
+        message = f"Staff credentials updated for {updated_creds['staff_username']}."
 
     if not updated_creds.get("session_secret"):
         updated_creds["session_secret"] = secrets.token_hex(32)
@@ -615,7 +699,18 @@ def reset_local_passwords():
 
     local_auth.save_local_auth_file(updated_creds)
     _apply_credentials(updated_creds)
-    return jsonify({"updated": True, "target": target, "message": message, "csrf_token": _csrf_token()}), 200
+    auth_path = local_auth.resolve_auth_file_path()
+    _AUTH_FILE_STATE = (str(auth_path), local_auth.get_auth_file_stamp(auth_path))
+    with _LOGIN_LOCK:
+        _FAILED_LOGINS.clear()
+        _STAFF_FAILED_LOGINS.clear()
+    return jsonify({
+        "updated": True,
+        "target": target,
+        "staff_username": STAFF_USERNAME,
+        "message": message,
+        "csrf_token": _csrf_token(),
+    }), 200
 
 
 @app.route("/api/setup/gateway", methods=["GET"])
@@ -716,7 +811,10 @@ def pair_gateway():
             return jsonify({"error": "Could not reach SpinSense Cloud"}), 502
 
         if resp.status_code != 200:
-            err_msg = resp.json().get("detail", f"Cloud rejected claim (HTTP {resp.status_code})")
+            try:
+                err_msg = resp.json().get("detail", f"Cloud rejected claim (HTTP {resp.status_code})")
+            except ValueError:
+                err_msg = f"Cloud rejected claim (HTTP {resp.status_code})"
             return jsonify({"error": err_msg}), resp.status_code
 
         cloud_res = resp.json()
@@ -739,6 +837,438 @@ def pair_gateway():
             "branch_id": cloud_res.get("branch_id"),
             "confirmation_expires_at": cloud_res.get("confirmation_expires_at"),
             "message": "Code redeemed. Verify fingerprint with the branch owner.",
+        })
+    finally:
+        conn.close()
+
+
+_VALID_LOCAL_DEVICE_TYPES = frozenset({"washer", "dryer", "washer_dryer", "lpg_edge_node"})
+_VALID_LOCAL_SOURCE_KINDS = frozenset({"physical", "simulated", "vendor"})
+_SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def _validate_commissioning_payload(data: Dict[str, Any], default_label: str) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    device_type = str(data.get("device_type") or "").strip().lower()
+    if device_type not in _VALID_LOCAL_DEVICE_TYPES:
+        return None, "Select a valid device type (washer, dryer, washer_dryer, or lpg_edge_node)."
+    source_kind = str(data.get("source_kind") or ("physical" if device_type == "lpg_edge_node" else "simulated")).strip().lower()
+    if source_kind not in _VALID_LOCAL_SOURCE_KINDS:
+        return None, "Select a valid source kind (physical, simulated, or vendor)."
+    raw_label = str(data.get("label") if data.get("label") is not None else default_label)
+    cleaned_label = " ".join(raw_label.strip().split())
+    if not cleaned_label or len(cleaned_label) > 120:
+        return None, "Device label must be 1 to 120 characters."
+    raw_cap = data.get("capacity_kg")
+    capacity_kg: Optional[float] = None
+    if raw_cap not in (None, ""):
+        cap_val = _finite_number(raw_cap)
+        if cap_val is None or not 0.1 <= cap_val <= 500.0:
+            return None, "Capacity must be between 0.1 and 500 kg."
+        capacity_kg = round(cap_val, 2)
+    return {
+        "device_type": device_type,
+        "source_kind": source_kind,
+        "label": cleaned_label,
+        "capacity_kg": capacity_kg,
+    }, None
+
+
+@app.route("/api/setup/devices", methods=["GET"])
+@_setup_auth_required
+def list_setup_devices():
+    """Return locally commissioned devices, pending discoveries, and retired/dismissed items."""
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state.get("gateway_id")
+        devices: List[Dict[str, Any]] = []
+        retired_or_dismissed: List[Dict[str, Any]] = []
+        discoveries: List[Dict[str, Any]] = []
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, cloud_device_id, device_type, source_kind, label,
+                          status, capacity_kg, approval_origin, cloud_sync_state, updated_at
+                   FROM device_registry
+                   WHERE gateway_id=%s
+                   ORDER BY CASE WHEN status='active' THEN 0 WHEN status='maintenance' THEN 1 ELSE 2 END,
+                            device_type, label, source_id""",
+                (gw_id,),
+            )
+            for row in cursor.fetchall():
+                item = {
+                    "source_id": row["source_id"],
+                    "cloud_device_id": row.get("cloud_device_id"),
+                    "device_type": row["device_type"],
+                    "source_kind": row.get("source_kind") or "physical",
+                    "label": row["label"],
+                    "status": str(row.get("status") or "active").lower(),
+                    "capacity_kg": _finite_number(row.get("capacity_kg")),
+                    "approval_origin": row.get("approval_origin") or "local_pi",
+                    "cloud_sync_state": row.get("cloud_sync_state") or ("synced" if row.get("cloud_device_id") else "pending_sync"),
+                    "updated_at": _utc_iso(row.get("updated_at")),
+                }
+                if item["status"] == "retired":
+                    retired_or_dismissed.append({**item, "kind": "retired"})
+                else:
+                    devices.append(item)
+
+            cursor.execute(
+                """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                          d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason,
+                          d.decision
+                   FROM device_discoveries d
+                   LEFT JOIN device_registry r
+                     ON r.gateway_id=d.gateway_id AND r.source_id=d.source_id
+                    AND r.status IN ('active', 'maintenance')
+                   WHERE d.gateway_id=%s AND r.source_id IS NULL
+                   ORDER BY d.last_seen_at DESC, d.source_id""",
+                (gw_id,),
+            )
+            seen_retired_sources = {item["source_id"] for item in retired_or_dismissed}
+            for row in cursor.fetchall():
+                decision = str(row.get("decision") or "pending").lower()
+                evidence = safe_parse_payload(row.get("evidence_quality"))
+                if not isinstance(evidence, dict):
+                    evidence = {}
+                if decision == "dismissed":
+                    if row["source_id"] not in seen_retired_sources:
+                        retired_or_dismissed.append({
+                            "kind": "dismissed",
+                            "candidate_id": row["candidate_id"],
+                            "source_id": row["source_id"],
+                            "device_type": row.get("proposed_type") or "washer",
+                            "source_kind": evidence.get("source_kind_hint") or ("physical" if row.get("proposed_type") == "lpg_edge_node" else "simulated"),
+                            "label": row["source_id"],
+                            "status": "dismissed",
+                            "last_seen_at": _utc_iso(row.get("last_seen_at")),
+                        })
+                elif decision == "pending" and row["source_id"] not in seen_retired_sources:
+                    discoveries.append({
+                        "candidate_id": row["candidate_id"],
+                        "source_id": row["source_id"],
+                        "suggested_type": row.get("proposed_type"),
+                        "evidence_quality": evidence,
+                        "first_seen_at": _utc_iso(row.get("first_seen_at")),
+                        "last_seen_at": _utc_iso(row.get("last_seen_at")),
+                    })
+        return jsonify({
+            "gateway_status": state.get("status", "unpaired"),
+            "branch_id": state.get("branch_id"),
+            "devices": devices,
+            "discoveries": discoveries,
+            "retired_or_dismissed": retired_or_dismissed,
+            "csrf_token": _csrf_token(),
+        })
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/discoveries/<candidate_id>/approve", methods=["POST"])
+@_setup_auth_required
+def approve_local_discovery(candidate_id: str):
+    """Commission an uncommissioned local MQTT device directly on the Pi 5."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT candidate_id, source_id, proposed_type, evidence_quality
+                   FROM device_discoveries
+                   WHERE gateway_id=%s AND candidate_id=%s""",
+                (gw_id, candidate_id),
+            )
+            cand = cursor.fetchone()
+            if not cand:
+                return jsonify({"error": "Discovery candidate not found"}), 404
+            source_id = cand["source_id"]
+            if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+                return jsonify({"error": "Invalid discovered device identity"}), 400
+            parsed, err = _validate_commissioning_payload(data, default_label=source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """SELECT status, cloud_sync_state FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            existing = cursor.fetchone()
+            if existing and str(existing.get("status") or "").lower() in ("active", "maintenance"):
+                return jsonify({"error": "Device is already commissioned on this gateway"}), 409
+
+            cursor.execute(
+                """INSERT INTO device_registry
+                   (source_id, gateway_id, cloud_device_id, device_type, source_kind, label,
+                    status, capacity_kg, capabilities, config_revision,
+                    approval_origin, cloud_sync_state, local_approved_at, local_approved_by)
+                   VALUES (%s, %s, NULL, %s, %s, %s, 'active', %s, '{}', %s,
+                           'local_pi', 'pending_sync', UTC_TIMESTAMP(), 'installer')
+                   ON DUPLICATE KEY UPDATE
+                       gateway_id = VALUES(gateway_id),
+                       cloud_device_id = NULL,
+                       device_type = VALUES(device_type),
+                       source_kind = VALUES(source_kind),
+                       label = VALUES(label),
+                       status = 'active',
+                       capacity_kg = VALUES(capacity_kg),
+                       approval_origin = 'local_pi',
+                       cloud_sync_state = 'pending_sync',
+                       local_approved_at = UTC_TIMESTAMP(),
+                       local_approved_by = 'installer',
+                       updated_at = CURRENT_TIMESTAMP""",
+                (
+                    source_id,
+                    gw_id,
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    int(state.get("config_revision") or 1),
+                ),
+            )
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='approved'
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({
+            "message": f"{parsed['label']} commissioned locally.",
+            "device": {
+                "source_id": source_id,
+                **parsed,
+                "status": "active",
+                "cloud_sync_state": "pending_sync",
+            },
+        }), 201
+    except Exception:
+        conn.rollback()
+        logger.exception("Local device approval failed")
+        return jsonify({"error": "Could not commission device"}), 500
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/discoveries/<candidate_id>/dismiss", methods=["POST"])
+@_setup_auth_required
+def dismiss_local_discovery(candidate_id: str):
+    """Suppress an unwanted local discovery candidate so it does not spam the dashboard."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='dismissed'
+                   WHERE gateway_id=%s AND candidate_id=%s""",
+                (gw_id, candidate_id),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return jsonify({"error": "Discovery candidate not found"}), 404
+        conn.commit()
+        return jsonify({"message": "Discovery candidate dismissed."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>", methods=["PATCH"])
+@_setup_auth_required
+def update_local_device(source_id: str):
+    """Edit a locally commissioned device BEFORE cloud sync (blocked once synced to cloud)."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, status, cloud_sync_state, label
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"error": "Device not found"}), 404
+            if str(row.get("cloud_sync_state") or "").lower() == "synced":
+                return jsonify({
+                    "error": "Device is synced to SpinSense Cloud; edit or retire it in the SpinSense web app.",
+                }), 409
+            parsed, err = _validate_commissioning_payload(data, default_label=row.get("label") or source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """UPDATE device_registry
+                   SET device_type=%s, source_kind=%s, label=%s, capacity_kg=%s,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    gw_id,
+                    source_id,
+                ),
+            )
+        conn.commit()
+        return jsonify({"message": f"Updated {parsed['label']}.", "device": {"source_id": source_id, **parsed}})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>/retire", methods=["POST"])
+@_setup_auth_required
+def retire_local_device(source_id: str):
+    """Retire a pre-sync local device on Pi (once synced to cloud, retire in Web App)."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, status, cloud_sync_state
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"error": "Device not found"}), 404
+            if str(row.get("cloud_sync_state") or "").lower() == "synced":
+                return jsonify({
+                    "error": "Device is synced to SpinSense Cloud; retire it from the SpinSense web app.",
+                }), 409
+            cursor.execute(
+                """UPDATE device_registry
+                   SET status='retired', updated_at=CURRENT_TIMESTAMP
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({"message": f"Retired {source_id} locally."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/devices/<source_id>/recommission", methods=["POST"])
+@_setup_auth_required
+def recommission_local_device(source_id: str):
+    """Explicitly re-commission a retired device or dismissed discovery candidate on Pi."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    if not _SOURCE_ID_RE.fullmatch(source_id or ""):
+        return jsonify({"error": "Invalid device identity"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception:
+        return jsonify({"error": "Local database unavailable"}), 503
+    try:
+        state = gateway_config.ensure_local_gateway_binding(conn)
+        gw_id = state["gateway_id"]
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, device_type, source_kind, label, capacity_kg, status
+                   FROM device_registry
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            reg = cursor.fetchone()
+            if reg and str(reg.get("status") or "").lower() in ("active", "maintenance"):
+                return jsonify({"error": "Device is already active on this gateway"}), 409
+            cursor.execute(
+                """SELECT source_id, proposed_type, evidence_quality
+                   FROM device_discoveries
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+            disc = cursor.fetchone()
+            if not reg and not disc:
+                return jsonify({"error": "Retired or dismissed device not found"}), 404
+            evidence = safe_parse_payload(disc.get("evidence_quality")) if disc else {}
+            if not isinstance(evidence, dict):
+                evidence = {}
+            merged = {
+                "device_type": data.get("device_type") or (reg.get("device_type") if reg else None) or (disc.get("proposed_type") if disc else None) or "washer",
+                "source_kind": data.get("source_kind") or (reg.get("source_kind") if reg else None) or evidence.get("source_kind_hint") or "simulated",
+                "label": data.get("label") or (reg.get("label") if reg else None) or source_id,
+                "capacity_kg": data.get("capacity_kg") if "capacity_kg" in data else (reg.get("capacity_kg") if reg else None),
+            }
+            parsed, err = _validate_commissioning_payload(merged, default_label=source_id)
+            if err or not parsed:
+                return jsonify({"error": err or "Invalid device settings"}), 400
+            cursor.execute(
+                """INSERT INTO device_registry
+                   (source_id, gateway_id, cloud_device_id, device_type, source_kind, label,
+                    status, capacity_kg, capabilities, config_revision,
+                    approval_origin, cloud_sync_state, local_approved_at, local_approved_by)
+                   VALUES (%s, %s, NULL, %s, %s, %s, 'active', %s, '{}', %s,
+                           'local_pi', 'pending_sync', UTC_TIMESTAMP(), 'installer')
+                   ON DUPLICATE KEY UPDATE
+                       gateway_id = VALUES(gateway_id),
+                       cloud_device_id = NULL,
+                       device_type = VALUES(device_type),
+                       source_kind = VALUES(source_kind),
+                       label = VALUES(label),
+                       status = 'active',
+                       capacity_kg = VALUES(capacity_kg),
+                       approval_origin = 'local_pi',
+                       cloud_sync_state = 'pending_sync',
+                       local_approved_at = UTC_TIMESTAMP(),
+                       local_approved_by = 'installer',
+                       updated_at = CURRENT_TIMESTAMP""",
+                (
+                    source_id,
+                    gw_id,
+                    parsed["device_type"],
+                    parsed["source_kind"],
+                    parsed["label"],
+                    parsed["capacity_kg"],
+                    int(state.get("config_revision") or 1),
+                ),
+            )
+            cursor.execute(
+                """UPDATE device_discoveries
+                   SET decision='approved'
+                   WHERE gateway_id=%s AND source_id=%s""",
+                (gw_id, source_id),
+            )
+        conn.commit()
+        return jsonify({
+            "message": f"Re-commissioned {parsed['label']}.",
+            "device": {"source_id": source_id, **parsed, "status": "active", "cloud_sync_state": "pending_sync"},
         })
     finally:
         conn.close()
@@ -799,7 +1329,8 @@ def _observation(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "source_time_quality": row.get("source_time_quality") or "unknown",
         "freshness": freshness,
         "source_kind": row.get("source_kind") or "unknown",
-        "sync_state": "quarantined" if row.get("quarantine_reason") or row.get("is_synced") == -1
+        "sync_state": "local_only" if row.get("quarantine_reason") == "pre_pairing_local" or row.get("is_synced") == -2
+                      else "quarantined" if row.get("quarantine_reason") or row.get("is_synced") == -1
                       else "synced" if row.get("is_synced") == 1 else "pending",
         "quarantine_reason": row.get("quarantine_reason"),
         "quality": quality,
@@ -829,6 +1360,23 @@ def _machine_presence_observation(row: Optional[Dict[str, Any]]) -> Optional[Dic
     if result["freshness"] != "fresh":
         result["state"] = "UNKNOWN"
     return result
+
+
+def _load_gateway_alert_settings(conn, gateway_id: str) -> Dict[str, Any]:
+    """Load branch/gateway-wide LPG alert thresholds from gateway_configuration."""
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT lpg_gas_warn_ppm, lpg_gas_crit_ppm, lpg_low_warn_kg, lpg_low_crit_kg
+                   FROM gateway_configuration WHERE gateway_id=%s""",
+                (gateway_id,),
+            )
+            row = cursor.fetchone()
+            if isinstance(row, dict) and "lpg_gas_warn_ppm" in row:
+                return lpg_interpreter.normalize_alert_settings(row)
+    except Exception as error:
+        logger.debug("Optional gateway alert settings lookup skipped (%s)", type(error).__name__)
+    return lpg_interpreter.normalize_alert_settings(None)
 
 
 def _load_lpg_node_extras(conn, gateway_id: str) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
@@ -873,27 +1421,81 @@ def _serialize_maintenance_session(row: Optional[Dict[str, Any]]) -> Optional[Di
     }
 
 
+def _load_machine_extras(conn, gateway_id: str) -> tuple[Dict[str, int], Dict[str, List[Dict[str, Any]]]]:
+    """Load per-machine active local incident counts and recent command history read-only."""
+    incidents: Dict[str, int] = {}
+    commands: Dict[str, List[Dict[str, Any]]] = {}
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """SELECT source_id, active_episode_id
+                   FROM edge_condition_states
+                   WHERE gateway_id=%s AND active_episode_id IS NOT NULL""",
+                (gateway_id,),
+            )
+            for row in cursor.fetchall():
+                if isinstance(row, dict) and row.get("active_episode_id") and "source_id" in row:
+                    src = row["source_id"]
+                    incidents[src] = incidents.get(src, 0) + 1
+            cursor.execute(
+                """SELECT command_id, source_id, action, status, reason, issued_at
+                   FROM machine_commands
+                   WHERE gateway_id=%s
+                   ORDER BY issued_at DESC, command_id DESC
+                   LIMIT 250""",
+                (gateway_id,),
+            )
+            for row in cursor.fetchall():
+                if isinstance(row, dict) and "command_id" in row and "source_id" in row:
+                    src = row["source_id"]
+                    bucket = commands.setdefault(src, [])
+                    if len(bucket) < 50:
+                        bucket.append({
+                            "command_id": row["command_id"],
+                            "action": row.get("action") or "",
+                            "status": row.get("status") or "unknown",
+                            "reason": row.get("reason"),
+                            "issued_at": _utc_iso(row.get("issued_at")),
+                        })
+    except Exception as error:
+        logger.debug("Optional machine extras lookup skipped (%s)", type(error).__name__)
+    return incidents, commands
+
+
 def _dashboard_snapshot() -> Dict[str, Any]:
     conn = get_db_connection()
     try:
-        stored = gateway_config.get_stored_gateway_credentials()
-        gateway = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
+        gateway = _local_gateway_binding(conn)
         result: Dict[str, Any] = {
             "gateway": {"status": gateway["status"], "branch_id": gateway.get("branch_id")},
             "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "devices": [], "discoveries": [], "sync": None,
         }
-        if gateway.get("status") != "active" or not gateway.get("branch_id"):
+        if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
             return result
         gateway_id = gateway["gateway_id"]
+        gateway_alert_settings = _load_gateway_alert_settings(conn, gateway_id)
+        result["alert_settings"] = gateway_alert_settings
         lpg_configs, lpg_maint_sessions = _load_lpg_node_extras(conn, gateway_id)
+        machine_incidents, machine_commands = _load_machine_extras(conn, gateway_id)
         with conn.cursor() as cursor:
-            cursor.execute(
-                """SELECT source_id, device_type, source_kind, label, capacity_kg, status
-                   FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
-                   ORDER BY device_type, label, source_id""",
-                (gateway_id,),
-            )
+            try:
+                cursor.execute(
+                    """SELECT source_id, device_type, source_kind, label, capacity_kg, status,
+                              cloud_device_id, approval_origin, cloud_sync_state
+                       FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
+                       ORDER BY device_type, label, source_id""",
+                    (gateway_id,),
+                )
+            except Exception as err:
+                if getattr(err, "args", [None])[0] != 1054:
+                    raise
+                cursor.execute(
+                    """SELECT source_id, device_type, source_kind, label, capacity_kg, status
+                       FROM device_registry WHERE gateway_id=%s AND status IN ('active', 'maintenance')
+                       ORDER BY device_type, label, source_id""",
+                    (gateway_id,),
+                )
             devices = cursor.fetchall()
             for device in devices:
                 if device["device_type"] in ("washer", "dryer", "washer_dryer"):
@@ -936,9 +1538,10 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                 else:
                     cursor.execute(
                         """SELECT record_id, recorded_at, gateway_receipt_at, source_time_quality,
-                                  source_kind, quality_metadata, data_payload, is_synced
+                                  source_kind, quality_metadata, data_payload, is_synced, quarantine_reason
                            FROM sensor_telemetry
-                           WHERE gateway_id=%s AND source_id=%s AND quarantine_reason IS NULL
+                           WHERE gateway_id=%s AND source_id=%s
+                             AND (quarantine_reason IS NULL OR quarantine_reason='pre_pairing_local')
                            ORDER BY CASE
                                WHEN source_time_quality IN ('device_reported', 'assumed_utc')
                                     AND recorded_at <= gateway_receipt_at + INTERVAL 60 SECOND
@@ -953,7 +1556,10 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                     or str(device.get("status") or "active").strip().lower() == "maintenance"
                     or bool(observation and observation.get("freshness") in ("fresh", "stale") and observation.get("maintenance_mode"))
                 )
-                node_cfg = lpg_interpreter.normalize_node_config(lpg_configs.get(device["source_id"]))
+                node_cfg = lpg_interpreter.normalize_node_config(
+                    lpg_configs.get(device["source_id"]),
+                    alert_settings=gateway_alert_settings,
+                )
                 gas_interpretation = None
                 lpg_cfg_summary = None
                 if device["device_type"] == "lpg_edge_node":
@@ -985,6 +1591,8 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                         "mq6_vcc_v": node_cfg.get("mq6_vcc_v"),
                         "gas_warn_ppm": node_cfg.get("gas_warn_ppm"),
                         "gas_crit_ppm": node_cfg.get("gas_crit_ppm"),
+                        "low_lpg_warn_kg": node_cfg.get("low_lpg_warn_kg"),
+                        "low_lpg_crit_kg": node_cfg.get("low_lpg_crit_kg"),
                         "cylinder_tare_kg": node_cfg.get("cylinder_tare_kg"),
                         "rated_capacity_kg": node_cfg.get("rated_capacity_kg") or _finite_number(device.get("capacity_kg")),
                         "stability_tolerance_kg": node_cfg.get("stability_tolerance_kg"),
@@ -996,36 +1604,61 @@ def _dashboard_snapshot() -> Dict[str, Any]:
                     "label": device["label"],
                     "capacity_kg": _finite_number(device.get("capacity_kg")),
                     "status": str(device.get("status") or "active").strip().lower(),
+                    "cloud_sync_state": device.get("cloud_sync_state") or ("synced" if device.get("cloud_device_id") else "pending_sync"),
                     "maintenance_mode": is_maint,
                     "weight_evaluation_paused": device["device_type"] == "lpg_edge_node" and is_maint,
                     "maintenance_session": _serialize_maintenance_session(active_session),
                     "gas_interpretation": gas_interpretation,
                     "lpg_config": lpg_cfg_summary,
+                    "active_incidents_count": machine_incidents.get(device["source_id"], 0),
+                    "recent_commands": machine_commands.get(device["source_id"], []),
                     "observation": observation,
                 })
-            cursor.execute(
-                """SELECT d.source_id, d.proposed_type, d.first_seen_at,
-                          d.last_seen_at, d.is_synced, d.rejection_reason
-                   FROM device_discoveries d
-                   LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
-                     AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance')
-                   WHERE d.gateway_id=%s AND r.source_id IS NULL
-                   ORDER BY d.last_seen_at DESC, d.source_id""",
-                (gateway_id,),
-            )
+            try:
+                cursor.execute(
+                    """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                              d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason
+                       FROM device_discoveries d
+                       LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
+                         AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance', 'retired')
+                       WHERE d.gateway_id=%s AND r.source_id IS NULL
+                         AND (d.decision IS NULL OR d.decision='pending')
+                       ORDER BY d.last_seen_at DESC, d.source_id""",
+                    (gateway_id,),
+                )
+            except Exception as err:
+                if getattr(err, "args", [None])[0] != 1054:
+                    raise
+                cursor.execute(
+                    """SELECT d.candidate_id, d.source_id, d.proposed_type, d.evidence_quality,
+                              d.first_seen_at, d.last_seen_at, d.is_synced, d.rejection_reason
+                       FROM device_discoveries d
+                       LEFT JOIN device_registry r ON r.gateway_id=d.gateway_id
+                         AND r.source_id=d.source_id AND r.status IN ('active', 'maintenance')
+                       WHERE d.gateway_id=%s AND r.source_id IS NULL
+                       ORDER BY d.last_seen_at DESC, d.source_id""",
+                    (gateway_id,),
+                )
             result["discoveries"] = [
-                {"source_id": row["source_id"], "suggested_type": row["proposed_type"],
-                 "first_seen_at": _utc_iso(row["first_seen_at"]),
-                 "last_seen_at": _utc_iso(row["last_seen_at"]),
-                 "cloud_delivery": "rejected" if row["rejection_reason"] else
-                                   "received" if row["is_synced"] == 1 else "pending"}
+                {
+                    "candidate_id": row.get("candidate_id"),
+                    "source_id": row["source_id"],
+                    "suggested_type": row["proposed_type"],
+                    "evidence_quality": safe_parse_payload(row.get("evidence_quality"))
+                    if isinstance(safe_parse_payload(row.get("evidence_quality")), dict)
+                    else {},
+                    "first_seen_at": _utc_iso(row["first_seen_at"]),
+                    "last_seen_at": _utc_iso(row["last_seen_at"]),
+                    "cloud_delivery": "rejected" if row.get("rejection_reason") else
+                                      "received" if row.get("is_synced") == 1 else "pending",
+                }
                 for row in cursor.fetchall()
             ]
             cursor.execute(
                 """SELECT
                     SUM(CASE WHEN is_synced=1 AND quarantine_reason IS NULL THEN 1 ELSE 0 END) AS synced,
                     SUM(CASE WHEN is_synced=0 AND quarantine_reason IS NULL THEN 1 ELSE 0 END) AS pending,
-                    SUM(CASE WHEN is_synced=-1 OR quarantine_reason IS NOT NULL THEN 1 ELSE 0 END) AS quarantined
+                    SUM(CASE WHEN is_synced=-1 OR (quarantine_reason IS NOT NULL AND quarantine_reason <> 'pre_pairing_local') THEN 1 ELSE 0 END) AS quarantined
                    FROM sensor_telemetry WHERE gateway_id=%s""",
                 (gateway_id,),
             )
@@ -1128,16 +1761,12 @@ def _resolve_program_labels(machines: list[Dict[str, Any]], program_ids: set[str
 def _aggregate_overview_analytics(
     period: str,
     machines: list[Dict[str, Any]],
-    lpg_nodes: list[Dict[str, Any]],
-    lpg_configs: Dict[str, Dict[str, Any]],
     cycle_rows: list[Dict[str, Any]],
     daily_runtime_rows: list[Dict[str, Any]],
-    telemetry_rows: list[Dict[str, Any]],
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Pure aggregation for cumulative machine KPIs, revenue curve, multi-node gas PPM, and deferred complaints."""
+    """Pure aggregation for cumulative machine KPIs, revenue curve, and deferred complaints."""
     granularity, _cutoff, buckets, zone = _analytics_time_buckets(period, now_utc=now_utc)
-    bucket_keys = {entry["bucket"] for entry in buckets}
     first_day_str = buckets[0]["bucket"][:10] if buckets else ""
 
     machine_stats: Dict[str, Dict[str, Any]] = {
@@ -1195,79 +1824,6 @@ def _aggregate_overview_analytics(
             "cumulative_revenue_myr": str(running_total.quantize(Decimal("0.01"))),
         })
 
-    normalized_lpg_cfgs = {
-        node["source_id"]: lpg_interpreter.normalize_node_config(lpg_configs.get(node["source_id"]))
-        for node in lpg_nodes
-    }
-    lpg_labels = {node["source_id"]: node.get("label") or node["source_id"] for node in lpg_nodes}
-    bucket_node_sums: Dict[str, Dict[str, list[float]]] = {entry["bucket"]: {} for entry in buckets}
-    node_totals: Dict[str, list[float]] = {node["source_id"]: [0.0, 0] for node in lpg_nodes}
-
-    for row in telemetry_rows:
-        source_id = row.get("source_id")
-        cfg = normalized_lpg_cfgs.get(source_id)
-        if not cfg or cfg.get("mq6_ro_kohm") is None:
-            continue
-        bucket_key = _bucket_key_for_utc(row.get("recorded_at"), granularity, zone)
-        if bucket_key not in bucket_keys:
-            continue
-        voltage = row.get("voltage")
-        if voltage is None and "data_payload" in row:
-            voltage = safe_parse_payload(row.get("data_payload")).get("voltage")
-        gas = lpg_interpreter.estimate_mq6_telemetry(voltage, cfg)
-        if not gas.get("ppm_calibrated") or gas.get("estimated_ppm") is None:
-            continue
-        ppm = float(gas["estimated_ppm"])
-        node_acc = bucket_node_sums[bucket_key].setdefault(source_id, [0.0, 0])
-        node_acc[0] += ppm
-        node_acc[1] += 1
-        node_totals[source_id][0] += ppm
-        node_totals[source_id][1] += 1
-
-    calibrated_node_ids = [
-        node["source_id"] for node in lpg_nodes
-        if normalized_lpg_cfgs[node["source_id"]].get("mq6_ro_kohm") is not None
-    ]
-    nodes_summary = []
-    contributing_period_avgs = []
-    for node in lpg_nodes:
-        sid = node["source_id"]
-        is_cal = normalized_lpg_cfgs[sid].get("mq6_ro_kohm") is not None
-        total_sum, total_cnt = node_totals[sid]
-        node_avg = round(total_sum / total_cnt, 1) if (is_cal and total_cnt > 0) else None
-        if node_avg is not None:
-            contributing_period_avgs.append(node_avg)
-        nodes_summary.append({
-            "source_id": sid,
-            "label": lpg_labels[sid],
-            "calibrated": is_cal,
-            "period_avg_ppm": node_avg,
-            "sample_count": total_cnt,
-        })
-
-    gas_bucket_series = []
-    for entry in buckets:
-        per_node = bucket_node_sums[entry["bucket"]]
-        node_means = [acc[0] / acc[1] for acc in per_node.values() if acc[1] > 0]
-        gas_bucket_series.append({
-            "bucket": entry["bucket"],
-            "label": entry["label"],
-            "avg_ppm": round(sum(node_means) / len(node_means), 1) if node_means else None,
-            "contributing_nodes": len(node_means),
-        })
-
-    if not calibrated_node_ids:
-        gas_mode = "uncalibrated"
-    elif len(calibrated_node_ids) == 1:
-        gas_mode = "single_node"
-    else:
-        gas_mode = "multi_node_average"
-
-    overall_gas_avg = (
-        round(sum(contributing_period_avgs) / len(contributing_period_avgs), 1)
-        if contributing_period_avgs else None
-    )
-
     programs_catalog = _resolve_program_labels(machines, observed_program_ids)
 
     machine_list = [
@@ -1294,19 +1850,10 @@ def _aggregate_overview_analytics(
             "completed_cycles": total_cycles,
             "running_minutes": total_running_min,
             "estimated_revenue_myr": str(total_revenue.quantize(Decimal("0.01"))),
-            "avg_gas_ppm": overall_gas_avg,
-            "gas_node_count": len(calibrated_node_ids),
-            "gas_aggregation_mode": gas_mode,
         },
         "programs": programs_catalog,
         "machines": machine_list,
         "revenue_series": revenue_series,
-        "gas_series": {
-            "aggregation_mode": gas_mode,
-            "node_count": len(calibrated_node_ids),
-            "nodes": nodes_summary,
-            "series": gas_bucket_series,
-        },
         "complaints": {
             "implemented": False,
             "source": "deferred_customer_app",
@@ -1327,12 +1874,10 @@ def dashboard_overview_analytics():
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if binding.get("status") != "active":
+            binding = _local_gateway_binding(conn)
+            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
                 return jsonify({"error": "Gateway is not active"}), 409
             gateway_id = binding["gateway_id"]
-            lpg_configs, _ = _load_lpg_node_extras(conn, gateway_id)
             with conn.cursor() as cursor:
                 cursor.execute(
                     """SELECT r.source_id, r.device_type, r.source_kind, r.label, p.state_payload
@@ -1345,7 +1890,6 @@ def dashboard_overview_analytics():
                 )
                 devices = cursor.fetchall()
                 machines = [d for d in devices if d.get("device_type") in ("washer", "dryer", "washer_dryer")]
-                lpg_nodes = [d for d in devices if d.get("device_type") == "lpg_edge_node"]
 
                 cycle_rows = []
                 daily_rows = []
@@ -1369,32 +1913,11 @@ def dashboard_overview_analytics():
                     )
                     daily_rows = cursor.fetchall()
 
-                telemetry_rows = []
-                calibrated_lpg_ids = [
-                    n["source_id"] for n in lpg_nodes
-                    if lpg_interpreter.normalize_node_config(lpg_configs.get(n["source_id"])).get("mq6_ro_kohm") is not None
-                ]
-                if calibrated_lpg_ids:
-                    placeholders = ", ".join(["%s"] * len(calibrated_lpg_ids))
-                    cursor.execute(
-                        f"""SELECT source_id, recorded_at,
-                                   CAST(JSON_UNQUOTE(JSON_EXTRACT(data_payload, '$.voltage')) AS DOUBLE) AS voltage
-                            FROM sensor_telemetry
-                            WHERE gateway_id=%s AND source_id IN ({placeholders})
-                              AND quarantine_reason IS NULL AND recorded_at>=%s
-                            ORDER BY recorded_at ASC""",
-                        (gateway_id, *calibrated_lpg_ids, cutoff_utc),
-                    )
-                    telemetry_rows = cursor.fetchall()
-
             payload = _aggregate_overview_analytics(
                 period=period,
                 machines=machines,
-                lpg_nodes=lpg_nodes,
-                lpg_configs=lpg_configs,
                 cycle_rows=cycle_rows,
                 daily_runtime_rows=daily_rows,
-                telemetry_rows=telemetry_rows,
                 now_utc=now_utc,
             )
             payload["gateway"] = {"status": binding["status"], "branch_id": binding.get("branch_id")}
@@ -1419,24 +1942,27 @@ def machine_statistics(source_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
         return jsonify({"error": "Invalid machine identity"}), 400
     period = request.args.get("period", "day")
-    if period not in ("day", "week", "month"):
+    if period not in ("day", "week", "month", "all"):
         return jsonify({"error": "Invalid period"}), 400
     if "dataset" in request.args:
         return jsonify({"error": "Dataset selection is no longer supported"}), 400
     zone = ZoneInfo("Asia/Kuala_Lumpur")
     today = datetime.now(zone).date()
-    first_day = today - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
-    cutoff = datetime.combine(first_day, datetime.min.time(), zone).astimezone(timezone.utc).replace(tzinfo=None)
+    if period == "all":
+        first_day = date(1970, 1, 1)
+        cutoff = datetime(1970, 1, 1)
+    else:
+        first_day = today - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        cutoff = datetime.combine(first_day, datetime.min.time(), zone).astimezone(timezone.utc).replace(tzinfo=None)
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if binding.get("status") != "active":
+            binding = _local_gateway_binding(conn)
+            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
                 return jsonify({"error": "Gateway is not active"}), 409
             with conn.cursor() as cursor:
                 cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s
-                    AND status='active' AND source_kind='simulated'
+                    AND status IN ('active', 'maintenance') AND source_kind='simulated'
                     AND device_type IN ('washer','dryer','washer_dryer')""",
                     (binding["gateway_id"], source_id))
                 if not cursor.fetchone():
@@ -1499,131 +2025,7 @@ def machine_statistics(source_id):
 @app.route("/api/dashboard/machines/<source_id>/commands", methods=["GET", "POST"])
 @_staff_auth_required
 def local_machine_commands(source_id):
-    if not LOCAL_CONTROLS_ENABLED:
-        return jsonify({"error": "Machine controls are not enabled"}), 503
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
-        return jsonify({"error": "Invalid machine identity"}), 400
-    if request.method == "POST" and not _valid_staff_csrf():
-        return jsonify({"error": "Invalid request token"}), 403
-    try:
-        conn = get_db_connection()
-        try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if binding.get("status") != "active":
-                return jsonify({"error": "Gateway is not active"}), 409
-            with conn.cursor() as cursor:
-                cursor.execute("""SELECT device_type FROM device_registry WHERE gateway_id=%s
-                    AND source_id=%s AND status='active' AND source_kind='simulated'
-                    AND device_type IN ('washer','dryer','washer_dryer')""",
-                    (binding["gateway_id"], source_id))
-                device = cursor.fetchone()
-                if not device:
-                    return jsonify({"error": "Machine not found"}), 404
-                if request.method == "GET":
-                    try:
-                        since, page = _command_history_query(
-                            request.args.get("period", "week"), request.args.get("page", "1"),
-                            datetime.now(timezone.utc))
-                    except ValueError as error:
-                        return jsonify({"error": str(error)}), 422
-                    clause = " AND issued_at >= %s" if since is not None else ""
-                    params = (binding["gateway_id"], source_id) + ((since,) if since is not None else ())
-                    cursor.execute("""SELECT COUNT(*) AS total FROM machine_commands
-                        WHERE gateway_id=%s AND source_id=%s""" + clause, params)
-                    total = cursor.fetchone()["total"]
-                    page_size = 5
-                    total_pages = max(1, math.ceil(total / page_size))
-                    page = min(page, total_pages)
-                    cursor.execute("""SELECT command_id, action, status, reason, actor, issued_at,
-                        expires_at, result_at FROM machine_commands WHERE gateway_id=%s AND source_id=%s
-                        """ + clause + " ORDER BY issued_at DESC, command_id DESC LIMIT %s OFFSET %s",
-                        params + (page_size, (page - 1) * page_size))
-                    return jsonify({"commands": [{**row, **{key: _utc_iso(row[key]) for key in
-                        ("issued_at", "expires_at", "result_at")}} for row in cursor.fetchall()],
-                        "page": page, "page_size": page_size, "total": total, "total_pages": total_pages})
-                cursor.execute("""SELECT state_payload,last_seen_at FROM machine_presence
-                    WHERE gateway_id=%s AND source_id=%s
-                    AND last_seen_at >= UTC_TIMESTAMP(6)-INTERVAL 45 SECOND""",
-                    (binding["gateway_id"], source_id))
-                latest = cursor.fetchone()
-                state_payload = safe_parse_payload(latest["state_payload"]) if latest else None
-                if not isinstance(state_payload, dict):
-                    return jsonify({"error": "Machine has no fresh valid state"}), 409
-                cursor.execute("""SELECT command_id FROM machine_commands WHERE gateway_id=%s AND source_id=%s
-                    AND status IN ('queued','published') AND expires_at>UTC_TIMESTAMP(6) LIMIT 1""",
-                    (binding["gateway_id"], source_id))
-                if cursor.fetchone():
-                    return jsonify({"error": "A machine command is still pending"}), 409
-                body = request.get_json(silent=True)
-                if not isinstance(body, dict):
-                    return jsonify({"error": "JSON object required"}), 400
-                action = body.get("action")
-                arguments = body.get("arguments") or {}
-                if action not in ("start", "pause", "resume", "stop", "set_settings", "delete_program", "clear_fault"):
-                    return jsonify({"error": "Unsupported action"}), 422
-                if not isinstance(arguments, dict):
-                    return jsonify({"error": "Invalid arguments"}), 422
-                if action == "start":
-                    if str(state_payload.get("state", "")).upper() != "IDLE":
-                        return jsonify({"error": "Machine must be idle before starting"}), 409
-                    try:
-                        arguments = _start_arguments(arguments, state_payload)
-                    except ValueError as error:
-                        return jsonify({"error": str(error)}), 422
-                elif action == "set_settings":
-                    from simulator_core import validate_settings
-                    try:
-                        is_create = arguments.get("create") is True
-                        arguments = validate_settings(device["device_type"],
-                            {key: value for key, value in arguments.items() if key != "create"})
-                    except ValueError as error:
-                        return jsonify({"error": str(error)}), 422
-                    if str(state_payload.get("state", "")).upper() != "IDLE":
-                        return jsonify({"error": "Machine must be idle before editing programs"}), 409
-                    programs = state_payload.get("programs")
-                    if not isinstance(programs, dict) or (arguments["program_id"] not in programs and len(programs) >= 6):
-                        return jsonify({"error": "Program catalog unavailable or full"}), 409
-                    if is_create and arguments["program_id"] in programs:
-                        return jsonify({"error": "Program ID already exists"}), 409
-                    if not is_create and arguments["program_id"] not in programs:
-                        return jsonify({"error": "Program not found"}), 409
-                    cursor.execute("""SELECT checkout_id FROM demo_checkouts WHERE gateway_id=%s
-                        AND source_id=%s AND confirmed_at IS NULL
-                        AND expires_at>UTC_TIMESTAMP(6) LIMIT 1""", (binding["gateway_id"], source_id))
-                    if cursor.fetchone():
-                        return jsonify({"error": "Cancel the active checkout before editing programs"}), 409
-                    if is_create:
-                        arguments["create"] = True
-                elif action == "delete_program":
-                    program_id = arguments.get("program_id")
-                    if set(arguments) != {"program_id"} or not isinstance(program_id, str) or not re.fullmatch(r"p_[a-f0-9]{12}", program_id):
-                        return jsonify({"error": "Only created custom programs can be deleted"}), 422
-                    if str(state_payload.get("state", "")).upper() != "IDLE":
-                        return jsonify({"error": "Machine must be idle before deleting programs"}), 409
-                    programs = state_payload.get("programs")
-                    if not isinstance(programs, dict) or program_id not in programs:
-                        return jsonify({"error": "Program not found"}), 409
-                    cursor.execute("""SELECT checkout_id FROM demo_checkouts WHERE gateway_id=%s
-                        AND source_id=%s AND confirmed_at IS NULL
-                        AND expires_at>UTC_TIMESTAMP(6) LIMIT 1""", (binding["gateway_id"], source_id))
-                    if cursor.fetchone():
-                        return jsonify({"error": "Cancel the active checkout before deleting programs"}), 409
-                    arguments = {"program_id": program_id}
-                elif arguments:
-                    return jsonify({"error": "Arguments not supported"}), 422
-                command_id = str(uuid.uuid4())
-                cursor.execute("""INSERT INTO machine_commands
-                    (command_id,gateway_id,source_id,action,arguments_json,issued_at,expires_at)
-                    VALUES (%s,%s,%s,%s,%s,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 30 SECOND)""",
-                    (command_id, binding["gateway_id"], source_id, action, json.dumps(arguments)))
-                conn.commit()
-                return jsonify({"command_id": command_id, "status": "queued"}), 202
-        finally:
-            conn.close()
-    except Exception as error:
-        logger.warning("Machine command store unavailable (%s)", type(error).__name__)
-        return jsonify({"error": "Machine command store unavailable"}), 503
+    return _retired_local_action("Machine controls, program edits, and fault clearing are managed exclusively in the SpinSense web app.")
 
 
 @app.route("/api/dashboard/lpg-safety")
@@ -1632,401 +2034,28 @@ def dashboard_safety():
     return _dashboard_response("safety")
 
 
-def _recent_lpg_samples(conn, gateway_id: str, source_id: str, limit: int = 10) -> list[Dict[str, Any]]:
-    with conn.cursor() as cursor:
-        try:
-            cursor.execute(
-                """SELECT recent_samples_json
-                   FROM lpg_presence
-                   WHERE gateway_id=%s AND source_id=%s""",
-                (gateway_id, source_id),
-            )
-            pres_row = cursor.fetchone()
-            if isinstance(pres_row, dict) and pres_row.get("recent_samples_json"):
-                parsed = lpg_interpreter.parse_recent_lpg_samples(pres_row.get("recent_samples_json"), limit=limit)
-                if parsed:
-                    return parsed
-        except Exception:
-            pass
-        cursor.execute(
-            """SELECT record_id, recorded_at, gateway_receipt_at, source_time_quality,
-                      quality_metadata, data_payload
-               FROM sensor_telemetry
-               WHERE gateway_id=%s AND source_id=%s AND is_synced >= 0
-               ORDER BY gateway_receipt_at DESC, record_id DESC
-               LIMIT %s""",
-            (gateway_id, source_id, limit),
-        )
-        rows = cursor.fetchall()
-    samples: list[Dict[str, Any]] = []
-    for row in rows:
-        payload = safe_parse_payload(row.get("data_payload"))
-        quality = safe_parse_payload(row.get("quality_metadata"))
-        if not isinstance(payload, dict) or not isinstance(quality, dict):
-            payload, quality = {}, {}
-        receipt = row.get("gateway_receipt_at")
-        source = row.get("recorded_at")
-        trusted_source_time = row.get("source_time_quality") in ("device_reported", "assumed_utc")
-        sample_time = (
-            min(source, receipt)
-            if trusted_source_time and source and receipt and source <= receipt + timedelta(seconds=60)
-            else receipt or source
-        )
-        if isinstance(sample_time, datetime) and sample_time.tzinfo is None:
-            sample_time = sample_time.replace(tzinfo=timezone.utc)
-        samples.append({
-            "record_id": row.get("record_id"),
-            "sample_at": sample_time,
-            "recorded_at": sample_time,
-            "gross_weight_kg": _finite_number(payload.get("gross_weight_kg")),
-            "weight_valid": quality.get("weight_valid") is not False,
-            "voltage": _finite_number(payload.get("voltage")),
-        })
-    return samples
-
-
-def _lpg_device_context(conn, source_id: str):
-    stored = gateway_config.get_stored_gateway_credentials()
-    binding = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-    if binding.get("status") != "active" or not binding.get("branch_id"):
-        return None, (jsonify({"error": "Gateway is not active"}), 409)
-    gateway_id = binding["gateway_id"]
-    with conn.cursor() as cursor:
-        cursor.execute(
-            """SELECT source_id, device_type, source_kind, label, capacity_kg, status
-               FROM device_registry
-               WHERE gateway_id=%s AND source_id=%s AND status IN ('active', 'maintenance')
-                 AND device_type='lpg_edge_node'""",
-            (gateway_id, source_id),
-        )
-        device = cursor.fetchone()
-    if not device:
-        return None, (jsonify({"error": "LPG edge node not found"}), 404)
-    lpg_configs, lpg_maint_sessions = _load_lpg_node_extras(conn, gateway_id)
-    node_cfg = lpg_interpreter.normalize_node_config(lpg_configs.get(source_id))
-    if node_cfg.get("rated_capacity_kg") is None and device.get("capacity_kg") is not None:
-        node_cfg["rated_capacity_kg"] = _finite_number(device.get("capacity_kg"))
-    return {
-        "gateway_id": gateway_id,
-        "device": device,
-        "config": node_cfg,
-        "active_session": lpg_maint_sessions.get(source_id),
-    }, None
-
-
-def _clean_text(value: Any, max_len: int, default: str = "") -> str:
-    if not isinstance(value, str):
-        return default
-    cleaned = " ".join(value.strip().split())
-    return cleaned[:max_len] if cleaned else default
-
-
-def _optional_float(body: Dict[str, Any], key: str, low: float, high: float, label: str) -> Optional[float]:
-    raw = body.get(key)
-    if raw is None or raw == "":
-        return None
-    if isinstance(raw, bool):
-        raise ValueError(f"{label} must be numeric")
-    try:
-        num = float(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{label} must be numeric")
-    if not math.isfinite(num) or num < low or num > high:
-        raise ValueError(f"{label} must be between {low} and {high}")
-    return round(num, 3)
-
-
 @app.route("/api/dashboard/lpg/<source_id>/maintenance-status", methods=["GET"])
 @_staff_auth_required
 def lpg_maintenance_status(source_id):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
-        return jsonify({"error": "Invalid LPG node identity"}), 400
-    try:
-        conn = get_db_connection()
-        try:
-            ctx, err = _lpg_device_context(conn, source_id)
-            if err:
-                return err
-            samples = _recent_lpg_samples(conn, ctx["gateway_id"], source_id, limit=10)
-            stability = lpg_interpreter.evaluate_swap_stability(
-                samples,
-                tolerance_kg=ctx["config"]["stability_tolerance_kg"],
-            )
-            return jsonify({
-                "source_id": source_id,
-                "maintenance_mode": bool(ctx["active_session"]) or ctx["device"].get("status") == "maintenance",
-                "session": _serialize_maintenance_session(ctx["active_session"]),
-                "stability": stability,
-                "lpg_config": ctx["config"],
-            })
-        finally:
-            conn.close()
-    except Exception as error:
-        logger.warning("LPG maintenance status unavailable (%s)", type(error).__name__)
-        return jsonify({"error": "LPG maintenance data unavailable"}), 503
+    return _retired_local_action("LPG maintenance, tare weight, and tank swaps are managed exclusively in the SpinSense web app.")
 
 
 @app.route("/api/dashboard/lpg/<source_id>/maintenance/start", methods=["POST"])
 @_staff_auth_required
 def lpg_maintenance_start(source_id):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
-        return jsonify({"error": "Invalid LPG node identity"}), 400
-    if not _valid_staff_csrf():
-        return jsonify({"error": "Invalid request token"}), 403
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"error": "JSON object required"}), 400
-    started_by = _clean_text(body.get("started_by"), 80, "Local staff")
-    service_note = _clean_text(body.get("service_note"), 240, "")
-    try:
-        conn = get_db_connection()
-        try:
-            ctx, err = _lpg_device_context(conn, source_id)
-            if err:
-                return err
-            if ctx["active_session"] is not None:
-                return jsonify({"error": "Maintenance mode is already active for this cylinder"}), 409
-            session_id = str(uuid.uuid4())
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO lpg_maintenance_sessions
-                       (session_id, gateway_id, source_id, status, started_by, service_note, started_at)
-                       VALUES (%s, %s, %s, 'active', %s, %s, UTC_TIMESTAMP(6))""",
-                    (session_id, ctx["gateway_id"], source_id, started_by, service_note or None),
-                )
-                cursor.execute(
-                    """UPDATE device_registry SET status='maintenance'
-                       WHERE gateway_id=%s AND source_id=%s AND device_type='lpg_edge_node'""",
-                    (ctx["gateway_id"], source_id),
-                )
-            conn.commit()
-            return jsonify({
-                "status": "active",
-                "session_id": session_id,
-                "source_id": source_id,
-                "started_by": started_by,
-                "service_note": service_note,
-            }), 201
-        finally:
-            conn.close()
-    except Exception as error:
-        logger.warning("Failed to start LPG maintenance (%s)", type(error).__name__)
-        return jsonify({"error": "Failed to start tank swap maintenance"}), 503
+    return _retired_local_action("LPG maintenance, tare weight, and tank swaps are managed exclusively in the SpinSense web app.")
 
 
 @app.route("/api/dashboard/lpg/<source_id>/maintenance/complete", methods=["POST"])
 @_staff_auth_required
 def lpg_maintenance_complete(source_id):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
-        return jsonify({"error": "Invalid LPG node identity"}), 400
-    if not _valid_staff_csrf():
-        return jsonify({"error": "Invalid request token"}), 403
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"error": "JSON object required"}), 400
-    try:
-        new_tare_kg = _optional_float(body, "tare_kg", 0.5, 200.0, "Cylinder tare weight")
-        new_capacity_kg = _optional_float(body, "rated_capacity_kg", 1.0, 500.0, "Rated LPG capacity")
-    except ValueError as error:
-        return jsonify({"error": str(error)}), 422
-    completed_by = _clean_text(body.get("completed_by"), 80, "Local staff")
-    try:
-        conn = get_db_connection()
-        try:
-            ctx, err = _lpg_device_context(conn, source_id)
-            if err:
-                return err
-            session = ctx["active_session"]
-            if session is None:
-                return jsonify({"error": "Maintenance mode is not active for this cylinder"}), 409
-            samples = _recent_lpg_samples(conn, ctx["gateway_id"], source_id, limit=10)
-            stability = lpg_interpreter.evaluate_swap_stability(
-                samples,
-                tolerance_kg=ctx["config"]["stability_tolerance_kg"],
-            )
-            if not stability["stable"]:
-                return jsonify({
-                    "error": stability["reason"],
-                    "stability": stability,
-                }), 409
-            effective_tare = new_tare_kg if new_tare_kg is not None else ctx["config"].get("cylinder_tare_kg")
-            effective_cap = new_capacity_kg if new_capacity_kg is not None else ctx["config"].get("rated_capacity_kg")
-            with conn.cursor() as cursor:
-                if new_tare_kg is not None or new_capacity_kg is not None:
-                    cursor.execute(
-                        """INSERT INTO lpg_node_config
-                           (gateway_id, source_id, cylinder_tare_kg, rated_capacity_kg, updated_by)
-                           VALUES (%s, %s, %s, %s, %s)
-                           ON DUPLICATE KEY UPDATE
-                             cylinder_tare_kg=COALESCE(VALUES(cylinder_tare_kg), cylinder_tare_kg),
-                             rated_capacity_kg=COALESCE(VALUES(rated_capacity_kg), rated_capacity_kg),
-                             updated_by=VALUES(updated_by)""",
-                        (ctx["gateway_id"], source_id, effective_tare, effective_cap, completed_by),
-                    )
-                if effective_cap is not None:
-                    cursor.execute(
-                        """UPDATE device_registry SET status='active', capacity_kg=%s
-                           WHERE gateway_id=%s AND source_id=%s AND device_type='lpg_edge_node'""",
-                        (effective_cap, ctx["gateway_id"], source_id),
-                    )
-                else:
-                    cursor.execute(
-                        """UPDATE device_registry SET status='active'
-                           WHERE gateway_id=%s AND source_id=%s AND device_type='lpg_edge_node'""",
-                        (ctx["gateway_id"], source_id),
-                    )
-                cursor.execute(
-                    """UPDATE lpg_maintenance_sessions
-                       SET status='completed',
-                           completed_at=UTC_TIMESTAMP(6),
-                           completed_by=%s,
-                           new_tare_kg=%s,
-                           new_capacity_kg=%s,
-                           verified_samples_json=%s
-                       WHERE session_id=%s AND status='active'""",
-                    (
-                        completed_by,
-                        effective_tare,
-                        effective_cap,
-                        json.dumps(stability.get("samples") or []),
-                        session["session_id"],
-                    ),
-                )
-            conn.commit()
-            return jsonify({
-                "status": "completed",
-                "session_id": session["session_id"],
-                "source_id": source_id,
-                "tare_kg": effective_tare,
-                "rated_capacity_kg": effective_cap,
-                "stability": stability,
-            })
-        finally:
-            conn.close()
-    except Exception as error:
-        logger.warning("Failed to complete LPG maintenance (%s)", type(error).__name__)
-        return jsonify({"error": "Failed to complete tank swap"}), 503
+    return _retired_local_action("LPG maintenance, tare weight, and tank swaps are managed exclusively in the SpinSense web app.")
 
 
 @app.route("/api/dashboard/lpg/<source_id>/gas-baseline", methods=["POST"])
 @_staff_auth_required
 def lpg_gas_baseline(source_id):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", source_id):
-        return jsonify({"error": "Invalid LPG node identity"}), 400
-    if not _valid_staff_csrf():
-        return jsonify({"error": "Invalid request token"}), 403
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"error": "JSON object required"}), 400
-    reset = body.get("reset") is True
-    save_settings_only = body.get("save_settings_only") is True and not reset
-    updated_by = _clean_text(body.get("updated_by"), 80, "Local staff")
-    try:
-        conn = get_db_connection()
-        try:
-            ctx, err = _lpg_device_context(conn, source_id)
-            if err:
-                return err
-            cfg = ctx["config"]
-            try:
-                rl_kohm = _optional_float(body, "rl_kohm", 0.1, 200.0, "Load resistor (kOhm)") or cfg["mq6_rl_kohm"]
-                divider_ratio = _optional_float(body, "divider_ratio", 0.1, 10.0, "Voltage divider ratio") or cfg["mq6_divider_ratio"]
-                vcc_v = _optional_float(body, "vcc_v", 2.5, 12.0, "Supply voltage") or cfg["mq6_vcc_v"]
-                warn_ppm = _optional_float(body, "gas_warn_ppm", 10.0, 10000.0, "Warning threshold ppm") or cfg["gas_warn_ppm"]
-                crit_ppm = _optional_float(body, "gas_crit_ppm", 20.0, 20000.0, "Critical threshold ppm") or cfg["gas_crit_ppm"]
-            except ValueError as error:
-                return jsonify({"error": str(error)}), 422
-            if crit_ppm <= warn_ppm:
-                return jsonify({"error": "Critical ppm threshold must exceed warning threshold"}), 422
-
-            if reset:
-                ro_kohm = None
-                baseline_v = None
-            elif save_settings_only:
-                baseline_v = cfg.get("mq6_baseline_v")
-                if baseline_v is not None:
-                    ro_kohm = lpg_interpreter.derive_ro_from_clean_air(
-                        baseline_v,
-                        vcc_v=vcc_v,
-                        rl_kohm=rl_kohm,
-                        divider_ratio=divider_ratio,
-                    )
-                    if ro_kohm is None:
-                        return jsonify({"error": "Saved baseline voltage is out of valid sensor range for updated circuit settings"}), 409
-                else:
-                    ro_kohm = cfg.get("mq6_ro_kohm")
-                if ro_kohm is None:
-                    return jsonify({"error": "Capture a clean-air baseline before saving alert limits"}), 409
-            else:
-                samples = _recent_lpg_samples(conn, ctx["gateway_id"], source_id, limit=5)
-                latest_fresh = None
-                now_utc = datetime.now(timezone.utc)
-                for sample in samples:
-                    recorded = sample.get("recorded_at")
-                    if (
-                        isinstance(recorded, datetime)
-                        and (now_utc - recorded).total_seconds() <= 60
-                        and sample.get("voltage") is not None
-                    ):
-                        latest_fresh = sample
-                        break
-                if latest_fresh is None:
-                    return jsonify({"error": "Fresh valid MQ-6 voltage reading is required to capture clean-air baseline"}), 409
-                ro_kohm = lpg_interpreter.derive_ro_from_clean_air(
-                    latest_fresh["voltage"],
-                    vcc_v=vcc_v,
-                    rl_kohm=rl_kohm,
-                    divider_ratio=divider_ratio,
-                )
-                if ro_kohm is None:
-                    return jsonify({"error": "MQ-6 voltage reading is out of valid sensor range"}), 409
-                baseline_v = round(float(latest_fresh["voltage"]), 4)
-
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO lpg_node_config
-                       (gateway_id, source_id, mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio,
-                        mq6_ro_kohm, mq6_baseline_v, gas_warn_ppm, gas_crit_ppm, updated_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                       ON DUPLICATE KEY UPDATE
-                         mq6_vcc_v=VALUES(mq6_vcc_v),
-                         mq6_rl_kohm=VALUES(mq6_rl_kohm),
-                         mq6_divider_ratio=VALUES(mq6_divider_ratio),
-                         mq6_ro_kohm=VALUES(mq6_ro_kohm),
-                         mq6_baseline_v=VALUES(mq6_baseline_v),
-                         gas_warn_ppm=VALUES(gas_warn_ppm),
-                         gas_crit_ppm=VALUES(gas_crit_ppm),
-                         updated_by=VALUES(updated_by)""",
-                    (
-                        ctx["gateway_id"],
-                        source_id,
-                        vcc_v,
-                        rl_kohm,
-                        divider_ratio,
-                        ro_kohm,
-                        baseline_v,
-                        warn_ppm,
-                        crit_ppm,
-                        updated_by,
-                    ),
-                )
-            conn.commit()
-            return jsonify({
-                "status": "cleared" if reset else ("updated" if save_settings_only else "calibrated"),
-                "source_id": source_id,
-                "mq6_ro_kohm": ro_kohm,
-                "mq6_baseline_v": baseline_v,
-                "mq6_rl_kohm": rl_kohm,
-                "mq6_divider_ratio": divider_ratio,
-                "mq6_vcc_v": vcc_v,
-                "gas_warn_ppm": warn_ppm,
-                "gas_crit_ppm": crit_ppm,
-            })
-        finally:
-            conn.close()
-    except Exception as error:
-        logger.warning("Failed to update MQ-6 baseline (%s)", type(error).__name__)
-        return jsonify({"error": "Failed to save MQ-6 clean-air baseline"}), 503
+    return _retired_local_action("MQ-6 clean-air baseline calibration is managed exclusively in the SpinSense web app.")
 
 
 def _format_program_label(program_id: Any) -> Optional[str]:
@@ -2076,6 +2105,8 @@ def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
         "fault_code": obs.get("fault_code") if fresh else None,
         "program_id": settings.get("program_id") if fresh and isinstance(settings, dict) else None,
         "lpg_percent": values.get("lpg_percent") if fresh else None,
+        "lpg_weight_kg": values.get("lpg_weight_kg") if fresh else None,
+        "lpg_config": device.get("lpg_config"),
         "ppm_calibrated": ppm_calibrated,
         "gas_condition": gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None,
         "estimated_ppm": gas_info.get("estimated_ppm") if (fresh and ppm_calibrated) else None,
@@ -2144,29 +2175,43 @@ def _build_notification_events(snapshot: Dict[str, Any], cycles: list[Dict[str, 
                     "active": True,
                 })
             if fresh and not device.get("maintenance_mode"):
-                pct = (obs.get("values") or {}).get("lpg_percent")
-                if isinstance(pct, (int, float)) and math.isfinite(pct):
-                    if pct < 5:
+                values = obs.get("values") or {}
+                pct = values.get("lpg_percent")
+                weight_kg = values.get("lpg_weight_kg")
+                lpg_cfg = device.get("lpg_config")
+                low_band = lpg_interpreter.resolve_low_lpg_band(pct, weight_kg, lpg_cfg)
+                if low_band in ("critical", "low"):
+                    using_weight_cfg = isinstance(lpg_cfg, dict) and (
+                        lpg_cfg.get("low_lpg_warn_kg") is not None or lpg_cfg.get("low_lpg_crit_kg") is not None
+                    )
+                    has_weight = isinstance(weight_kg, (int, float)) and math.isfinite(weight_kg)
+                    has_pct = isinstance(pct, (int, float)) and math.isfinite(pct)
+                    detail_val = (
+                        f"{label} at {weight_kg:.2f} kg remaining"
+                        if (using_weight_cfg and has_weight)
+                        else (f"{label} at {pct:.1f}% remaining" if has_pct else f"{label} below configured LPG threshold")
+                    )
+                    if low_band == "critical":
                         events.append({
                             "id": f"live:lpg:{source_id}:critical",
                             "category": "lpg",
                             "kind": "lpg_critical",
                             "severity": "negative",
                             "title": "LPG gas critically low",
-                            "detail": f"{label} at {pct:.1f}% remaining",
+                            "detail": detail_val,
                             "source_id": source_id,
                             "device_label": label,
                             "occurred_at": sample_at,
                             "active": True,
                         })
-                    elif pct < 15:
+                    else:
                         events.append({
                             "id": f"live:lpg:{source_id}:low",
                             "category": "lpg",
                             "kind": "lpg_low",
                             "severity": "warning",
                             "title": "LPG gas level low",
-                            "detail": f"{label} at {pct:.1f}% remaining",
+                            "detail": detail_val,
                             "source_id": source_id,
                             "device_label": label,
                             "occurred_at": sample_at,
@@ -2258,7 +2303,7 @@ def dashboard_notifications():
     try:
         snapshot = _dashboard_snapshot()
         gateway = snapshot.get("gateway") or {}
-        if gateway.get("status") != "active" or not gateway.get("branch_id"):
+        if gateway.get("status") in ("revoked", "replaced"):
             return jsonify({
                 "gateway": gateway,
                 "checked_at": snapshot.get("checked_at"),
@@ -2267,6 +2312,13 @@ def dashboard_notifications():
             })
         stored = gateway_config.get_stored_gateway_credentials()
         gateway_id = stored[0] if stored else None
+        if not gateway_id:
+            return jsonify({
+                "gateway": gateway,
+                "checked_at": snapshot.get("checked_at"),
+                "devices": [],
+                "events": [],
+            })
         cycles = _recent_machine_cycles(gateway_id, limit=100) if gateway_id else []
     except Exception as error:
         logger.warning("Local notifications unavailable (%s)", type(error).__name__)
@@ -2303,9 +2355,8 @@ def dashboard_history():
     try:
         conn = get_db_connection()
         try:
-            stored = gateway_config.get_stored_gateway_credentials()
-            gateway = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
-            if gateway.get("status") != "active":
+            gateway = _local_gateway_binding(conn)
+            if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
                 return jsonify({
                     "category": category,
                     "period": period,
@@ -2404,8 +2455,9 @@ def get_history():
     """Legacy local route scoped to approved devices on the current gateway."""
     try:
         snapshot = _dashboard_snapshot()
-        gateway_id = gateway_config.get_stored_gateway_credentials()[0]
-        if snapshot["gateway"]["status"] != "active":
+        stored = gateway_config.get_stored_gateway_credentials()
+        gateway_id = stored[0] if stored else None
+        if not gateway_id or snapshot["gateway"]["status"] in ("revoked", "replaced"):
             return jsonify([])
         conn = get_db_connection()
         try:
@@ -2413,9 +2465,11 @@ def get_history():
                 cursor.execute(
                     """SELECT t.record_id, t.source_id, t.recorded_at, t.gateway_receipt_at,
                               t.source_time_quality, t.source_kind, t.quality_metadata,
-                              t.data_payload, t.is_synced
+                              t.data_payload, t.is_synced, t.quarantine_reason
                        FROM sensor_telemetry t JOIN device_registry d ON d.source_id=t.source_id
-                       WHERE t.gateway_id=%s AND t.quarantine_reason IS NULL AND d.status='active'
+                       WHERE t.gateway_id=%s
+                         AND (t.quarantine_reason IS NULL OR t.quarantine_reason='pre_pairing_local')
+                         AND d.status IN ('active', 'maintenance')
                        ORDER BY t.id DESC LIMIT 20""", (gateway_id,),
                 )
                 return jsonify([_observation(row) for row in cursor.fetchall()])

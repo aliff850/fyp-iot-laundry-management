@@ -537,3 +537,48 @@ test('refreshNotifications renders warning and sticky role=alert critical gas le
   assert.equal(criticalToast.getAttribute('role'), 'alert');
   assert.match(criticalToast.textContent, /1320 ppm/);
 });
+
+test('custom low_lpg_warn_kg and low_lpg_crit_kg thresholds trigger kg-based transition events', () => {
+  const env = createDomEnvironment(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+  const seeded = env.context.detectNotificationTransitions(null, [
+    {
+      source_id: 'lpg-1',
+      label: 'Main Tank',
+      type: 'lpg_edge_node',
+      maintenance_mode: false,
+      lpg_percent: 32,
+      lpg_weight_kg: 4.5,
+      lpg_config: { low_lpg_warn_kg: 3.5, low_lpg_crit_kg: 1.2 },
+    },
+  ], '2026-11-15T11:00:00Z');
+
+  const warnRes = env.context.detectNotificationTransitions(seeded.nextMap, [
+    {
+      source_id: 'lpg-1',
+      label: 'Main Tank',
+      type: 'lpg_edge_node',
+      maintenance_mode: false,
+      lpg_percent: 24,
+      lpg_weight_kg: 3.3,
+      lpg_config: { low_lpg_warn_kg: 3.5, low_lpg_crit_kg: 1.2 },
+    },
+  ], '2026-11-15T11:00:05Z');
+  assert.equal(warnRes.triggeredEvents.length, 1);
+  assert.equal(warnRes.triggeredEvents[0].kind, 'lpg_low');
+  assert.match(warnRes.triggeredEvents[0].detail, /3\.30 kg remaining/);
+
+  const critRes = env.context.detectNotificationTransitions(warnRes.nextMap, [
+    {
+      source_id: 'lpg-1',
+      label: 'Main Tank',
+      type: 'lpg_edge_node',
+      maintenance_mode: false,
+      lpg_percent: 8,
+      lpg_weight_kg: 1.1,
+      lpg_config: { low_lpg_warn_kg: 3.5, low_lpg_crit_kg: 1.2 },
+    },
+  ], '2026-11-15T11:00:10Z');
+  assert.equal(critRes.triggeredEvents.length, 1);
+  assert.equal(critRes.triggeredEvents[0].kind, 'lpg_critical');
+  assert.match(critRes.triggeredEvents[0].detail, /1\.10 kg remaining/);
+});

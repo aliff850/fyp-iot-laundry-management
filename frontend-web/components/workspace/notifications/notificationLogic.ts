@@ -19,6 +19,7 @@ export function notificationStorageKeys(scope: string) {
   return {
     feed: `${STORAGE_PREFIX}feed.${safeScope}`,
     lastRead: `${STORAGE_PREFIX}lastRead.${safeScope}`,
+    readMarkers: `${STORAGE_PREFIX}readMarkers.${safeScope}`,
     prevState: `${STORAGE_PREFIX}prevState.${safeScope}`,
   };
 }
@@ -108,6 +109,8 @@ export function notificationVisuals(item: Pick<WorkspaceNotificationEvent, "seve
             ? "Stopped"
             : item.kind === "machine_maintenance_due"
               ? "Maintenance Due"
+            : item.kind === "customer_report"
+              ? "Customer Report"
             : item.kind === "lpg_maintenance" || item.kind === "machine_maintenance"
               ? "Maintenance"
               : item.kind === "machine_maintenance_logged" || item.kind === "lpg_maintenance_completed"
@@ -145,10 +148,13 @@ export function formatNotificationTimestamp(iso: string | null | undefined): str
 }
 
 export function notificationHref(
-  item: Pick<WorkspaceNotificationEvent, "branch_id" | "category" | "incident_id"> & {
+  item: Pick<WorkspaceNotificationEvent, "branch_id" | "category" | "incident_id" | "report_id"> & {
     kind?: string;
   },
 ): string {
+  if (item.kind === "customer_report" || item.report_id) {
+    return `/branches/${item.branch_id}/customer-reports`;
+  }
   if (item.kind === "machine_maintenance_logged") {
     return `/branches/${item.branch_id}/maintenance`;
   }
@@ -204,6 +210,7 @@ export function detectNotificationTransitions(
     if (isMachine) {
       if (stateUpper === "RUNNING" && prev?.state !== "RUNNING") {
         const prog = formatNotificationProgram(dev.program_id);
+        const isTestRun = Boolean(dev.is_test_run);
         triggeredEvents.push({
           id: `tx:${dev.branch_id}:machine:${dev.source_id}:running:${occurredAt}`,
           branch_id: dev.branch_id,
@@ -211,8 +218,10 @@ export function detectNotificationTransitions(
           category: "machine",
           kind: "machine_running",
           severity: "info",
-          title: "Machine running",
-          detail: `${label} started ${prog || "cycle"}`,
+          title: isTestRun ? "Test run started" : "Machine running",
+          detail: isTestRun
+            ? `Test run with ${label} started ${prog || "cycle"}`
+            : `${label} started ${prog || "cycle"}`,
           source_id: dev.source_id,
           device_label: label,
           occurred_at: occurredAt,
@@ -466,13 +475,88 @@ function isNewerThan(occurredAt: string | null | undefined, lastReadAt: string):
   return String(occurredAt) > String(lastReadAt);
 }
 
+export function pickNewerNotificationTimestamp(a: string, b: string): string {
+  if (!a) return b || "";
+  if (!b) return a || "";
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    return aMs >= bMs ? a : b;
+  }
+  return String(a) >= String(b) ? a : b;
+}
+
+export function buildActiveReadMarkers(
+  events: WorkspaceNotificationEvent[],
+): Record<string, string> {
+  const markers: Record<string, string> = {};
+  for (const item of events || []) {
+    if (!item?.id || !item.active) continue;
+    markers[item.id] = item.severity || "active";
+    if (Object.keys(markers).length >= 200) break;
+  }
+  return markers;
+}
+
+export function isNotificationUnread(
+  item: WorkspaceNotificationEvent,
+  lastReadAt: string,
+  readEventMarkers: Record<string, string> = {},
+): boolean {
+  if (
+    item.active &&
+    item.id &&
+    readEventMarkers &&
+    readEventMarkers[item.id] === (item.severity || "active")
+  ) {
+    return false;
+  }
+  return isNewerThan(item.occurred_at, lastReadAt);
+}
+
 export function computeUnreadNotifications(
   events: WorkspaceNotificationEvent[],
   lastReadAt: string,
+  readEventMarkers: Record<string, string> = {},
 ) {
-  const unread = (events || []).filter((item) => isNewerThan(item.occurred_at, lastReadAt));
+  const unread = (events || []).filter((item) =>
+    isNotificationUnread(item, lastReadAt, readEventMarkers),
+  );
   return {
     unreadCount: unread.length,
     hasCriticalUnread: unread.some((item) => item.severity === "negative"),
   };
+}
+
+export function selectDropdownPreviewItems(
+  events: WorkspaceNotificationEvent[],
+  limit = 5,
+  lastReadAt = "",
+  readEventMarkers: Record<string, string> = {},
+): WorkspaceNotificationEvent[] {
+  if (!Array.isArray(events) || events.length === 0 || limit <= 0) return [];
+  const activeAlerts = events.filter(
+    (item) =>
+      item?.active &&
+      (item.severity === "negative" || item.severity === "warning"),
+  );
+  const unreadActiveAlerts = activeAlerts.filter((item) =>
+    isNotificationUnread(item, lastReadAt, readEventMarkers),
+  );
+  const prioritized = [...unreadActiveAlerts, ...activeAlerts];
+  const selected: WorkspaceNotificationEvent[] = [];
+  const seen = new Set<string>();
+  for (const item of prioritized) {
+    if (selected.length >= limit) break;
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    selected.push(item);
+  }
+  for (const item of events) {
+    if (selected.length >= limit) break;
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    selected.push(item);
+  }
+  return selected;
 }

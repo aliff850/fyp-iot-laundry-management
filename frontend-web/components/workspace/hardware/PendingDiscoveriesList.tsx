@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle, Clock, Radio } from "lucide-react";
+import { CheckCircle, Clock, Radio, X } from "lucide-react";
+import { dismissDeviceDiscoveryAction } from "@/app/branches/[branchId]/hardware-setup/actions";
 import { DeviceApprovalModal } from "@/components/workspace/hardware/DeviceApprovalModal";
+import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { DeviceDiscoveryItem } from "@/lib/auth/business";
 import { formatMytTime } from "@/lib/formatDate";
 import { Button } from "@/components/ui";
@@ -20,7 +22,48 @@ export function PendingDiscoveriesList({
   isOwner,
   onRefresh,
 }: PendingDiscoveriesListProps) {
+  const { notify } = useActionToast();
   const [selectedCandidate, setSelectedCandidate] = useState<DeviceDiscoveryItem | null>(null);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+
+  const handleDismiss = async (candidate: DeviceDiscoveryItem) => {
+    const toastId = `hardware-dismiss-${branchId}-${candidate.candidate_id}`;
+    setDismissingId(candidate.candidate_id);
+    notify({
+      id: toastId,
+      kind: "info",
+      title: "Dismissing discovery",
+      message: `Dismissing ${candidate.source_id}…`,
+    });
+    try {
+      const res = await dismissDeviceDiscoveryAction(branchId, candidate.candidate_id);
+      if (res.success) {
+        notify({
+          id: toastId,
+          kind: "success",
+          title: "Discovery dismissed",
+          message: res.message || `${candidate.source_id} dismissed.`,
+        });
+        onRefresh?.();
+      } else {
+        notify({
+          id: toastId,
+          kind: "error",
+          title: "Dismiss failed",
+          message: res.message || "Could not dismiss discovery.",
+        });
+      }
+    } catch {
+      notify({
+        id: toastId,
+        kind: "error",
+        title: "Dismiss failed",
+        message: "Network error while dismissing discovery.",
+      });
+    } finally {
+      setDismissingId(null);
+    }
+  };
 
   if (!discoveries || discoveries.length === 0) {
     return (
@@ -77,12 +120,22 @@ export function PendingDiscoveriesList({
                 </td>
                 {isOwner && (
                   <td className="px-4 py-3 text-right">
-                    <Button variant="secondary" size="sm"
-                      onClick={() => setSelectedCandidate(d)}
-                    >
-                      <CheckCircle className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
-                      <span>Approve</span>
-                    </Button>
+                    <div className="inline-flex items-center gap-2">
+                      <Button variant="secondary" size="sm"
+                        onClick={() => setSelectedCandidate(d)}
+                        disabled={dismissingId === d.candidate_id}
+                      >
+                        <CheckCircle className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
+                        <span>Approve</span>
+                      </Button>
+                      <Button variant="subtle" size="sm"
+                        onClick={() => handleDismiss(d)}
+                        disabled={dismissingId === d.candidate_id}
+                      >
+                        <X className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
+                        <span>Dismiss</span>
+                      </Button>
+                    </div>
                   </td>
                 )}
               </tr>
@@ -106,12 +159,22 @@ export function PendingDiscoveriesList({
               <span>Last seen {formatMytTime(d.last_seen_at)}</span>
             </div>
             {isOwner && (
-              <Button variant="secondary" size="sm" className="w-full"
-                onClick={() => setSelectedCandidate(d)}
-              >
-                <CheckCircle className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
-                <span>Approve Device</span>
-              </Button>
+              <div className="flex flex-col gap-2">
+                <Button variant="secondary" size="sm" className="w-full"
+                  onClick={() => setSelectedCandidate(d)}
+                  disabled={dismissingId === d.candidate_id}
+                >
+                  <CheckCircle className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
+                  <span>Approve Device</span>
+                </Button>
+                <Button variant="subtle" size="sm" className="w-full"
+                  onClick={() => handleDismiss(d)}
+                  disabled={dismissingId === d.candidate_id}
+                >
+                  <X className="h-3.5 w-3.5 stroke-current fill-none" aria-hidden="true" />
+                  <span>Dismiss</span>
+                </Button>
+              </div>
             )}
           </div>
         ))}

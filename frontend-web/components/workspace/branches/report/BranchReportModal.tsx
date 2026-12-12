@@ -3,28 +3,38 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Check,
+  ChevronDown,
+  Mail,
   Moon,
   Printer,
   RefreshCw,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Sun,
   X,
 } from "lucide-react";
-import { generateBranchesReportAction } from "@/app/branches/actions";
+import {
+  fetchReportEmailScheduleAction,
+  generateBranchesReportAction,
+  saveReportEmailScheduleAction,
+  sendReportEmailNowAction,
+} from "@/app/branches/actions";
 import type {
   BranchReportPayload,
   OverviewAnalyticsPeriod,
+  ReportEmailSchedule,
+  ReportEmailScheduleInterval,
   ReportPeriod,
   WorkspaceBranch,
 } from "@/lib/auth/business";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
-import { Button, Heading, Select } from "@/components/ui";
-import { HealthScoreMeter } from "@/components/workspace/branches/report/HealthScoreMeter";
+import { Button, ConfirmDialog, Heading, Select } from "@/components/ui";
+import { BranchReportSheet } from "@/components/workspace/branches/report/BranchReportSheet";
 import {
   DEFAULT_ENABLED_MODULES,
   getVisibleModuleDefinitions,
-  ReportModuleGrid,
   type ReportModuleKey,
 } from "@/components/workspace/branches/report/ReportModuleGrid";
 import {
@@ -47,9 +57,17 @@ const REPORT_TIMEFRAME_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "week", label: "7 days" },
+  { value: "biweek", label: "14 days" },
   { value: "month", label: "30 days" },
   { value: "all", label: "All-Time" },
 ];
+
+const EMAIL_SCHEDULE_INTERVALS: readonly ReportEmailScheduleInterval[] = [7, 14, 30];
+
+type EmailPdfConfirmAction =
+  | { kind: "schedule"; intervalDays: ReportEmailScheduleInterval }
+  | { kind: "disable" }
+  | { kind: "send_now"; intervalDays: ReportEmailScheduleInterval };
 
 export function resolveInitialReportPeriod(
   period: OverviewAnalyticsPeriod
@@ -58,20 +76,6 @@ export function resolveInitialReportPeriod(
     return period;
   }
   return "week";
-}
-
-function formatGeneratedTimestamp(isoValue: string): string {
-  const parsed = new Date(isoValue);
-  if (Number.isNaN(parsed.getTime())) return isoValue;
-  try {
-    return new Intl.DateTimeFormat("en-MY", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: "Asia/Kuala_Lumpur",
-    }).format(parsed);
-  } catch {
-    return parsed.toISOString();
-  }
 }
 
 export function BranchReportModal(props: BranchReportModalProps) {
@@ -110,6 +114,7 @@ function BranchReportModalContent({
   initialReport = null,
 }: BranchReportModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const emailMenuRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const requestSeqRef = useRef(0);
   const onCloseRef = useRef(onClose);
@@ -131,6 +136,11 @@ function BranchReportModalContent({
   );
   const [loading, setLoading] = useState<boolean>(() => initialReport === null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [emailSchedule, setEmailSchedule] = useState<ReportEmailSchedule | null>(null);
+  const [emailMenuOpen, setEmailMenuOpen] = useState(false);
+  const [emailConfirmAction, setEmailConfirmAction] =
+    useState<EmailPdfConfirmAction | null>(null);
+  const [emailSubmitting, setEmailSubmitting] = useState(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -203,18 +213,42 @@ function BranchReportModalContent({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (emailConfirmAction) {
+          return;
+        }
         event.preventDefault();
+        if (emailMenuOpen) {
+          setEmailMenuOpen(false);
+          return;
+        }
         onCloseRef.current();
       }
     };
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        emailMenuOpen &&
+        emailMenuRef.current &&
+        event.target instanceof Node &&
+        !emailMenuRef.current.contains(event.target)
+      ) {
+        setEmailMenuOpen(false);
+      }
+    };
     window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handlePointerDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handlePointerDown);
     };
-  }, []);
+  }, [emailConfirmAction, emailMenuOpen]);
 
   useEffect(() => {
     let cancelled = false;
+    void fetchReportEmailScheduleAction().then((res) => {
+      if (!cancelled && res.ok) {
+        setEmailSchedule(res.data);
+      }
+    });
     if (!initialReport) {
       const targetScope = initialBranchId || "all";
       const targetPeriod = resolveInitialReportPeriod(initialPeriod);
@@ -281,6 +315,92 @@ function BranchReportModalContent({
   const handlePrint = () => {
     window.dispatchEvent(new CustomEvent("spinsense:prepare-print"));
     window.print();
+  };
+
+  const activeSendNowInterval: ReportEmailScheduleInterval =
+    period === "biweek"
+      ? 14
+      : period === "month"
+        ? 30
+        : period === "week"
+          ? 7
+          : emailSchedule?.interval_days ?? 7;
+
+  const handleConfirmEmailAction = async () => {
+    if (!emailConfirmAction || emailSubmitting) return;
+    setEmailSubmitting(true);
+    try {
+      if (emailConfirmAction.kind === "schedule") {
+        const res = await saveReportEmailScheduleAction({
+          enabled: true,
+          intervalDays: emailConfirmAction.intervalDays,
+          reportTheme,
+        });
+        if (!res.ok) {
+          notify({
+            id: "report-email-schedule",
+            kind: "error",
+            title: "Could not save email schedule",
+            message: res.message,
+          });
+          return;
+        }
+        setEmailSchedule(res.data);
+        setEmailConfirmAction(null);
+        notify({
+          id: "report-email-schedule",
+          kind: "success",
+          title: "Automated report emails enabled",
+          message: `All Branches PDF reports will be emailed every ${res.data.interval_days} days to ${res.data.recipient_email || "your owner email"}.`,
+        });
+      } else if (emailConfirmAction.kind === "disable") {
+        const res = await saveReportEmailScheduleAction({
+          enabled: false,
+          intervalDays: emailSchedule?.interval_days ?? 7,
+          reportTheme,
+        });
+        if (!res.ok) {
+          notify({
+            id: "report-email-schedule",
+            kind: "error",
+            title: "Could not disable email schedule",
+            message: res.message,
+          });
+          return;
+        }
+        setEmailSchedule(res.data);
+        setEmailConfirmAction(null);
+        notify({
+          id: "report-email-schedule",
+          kind: "success",
+          title: "Automated report emails turned off",
+          message: "Recurring PDF report emails have been disabled.",
+        });
+      } else {
+        const res = await sendReportEmailNowAction({
+          intervalDays: emailConfirmAction.intervalDays,
+          reportTheme,
+        });
+        if (!res.ok) {
+          notify({
+            id: "report-email-send-now",
+            kind: "error",
+            title: "Could not queue PDF report email",
+            message: res.message,
+          });
+          return;
+        }
+        setEmailConfirmAction(null);
+        notify({
+          id: "report-email-send-now",
+          kind: "success",
+          title: "PDF report email queued",
+          message: `Generating past ${res.data.interval_days}-day All Branches PDF for ${res.data.recipient_email}.`,
+        });
+      }
+    } finally {
+      setEmailSubmitting(false);
+    }
   };
 
   const modalNode = (
@@ -437,6 +557,98 @@ function BranchReportModalContent({
                 Regenerate
               </Button>
 
+              <div ref={emailMenuRef} className="relative">
+                <Button
+                  variant={emailSchedule?.enabled ? "accent-subtle" : "secondary"}
+                  size="sm"
+                  aria-haspopup="menu"
+                  aria-expanded={emailMenuOpen}
+                  disabled={emailSubmitting}
+                  onClick={() => setEmailMenuOpen((prev) => !prev)}
+                >
+                  <Mail className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {emailSchedule?.enabled
+                      ? `Email PDF (${emailSchedule.interval_days}d)`
+                      : "Email PDF"}
+                  </span>
+                  <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+                </Button>
+
+                {emailMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Email PDF report options"
+                    className="fixed inset-x-4 top-auto z-30 mt-2 w-auto rounded-xl border border-line bg-surface p-1.5 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:w-72"
+                  >
+                    <div className="px-3 py-1.5 text-xs font-semibold text-muted">
+                      Automated All-Branches PDF
+                    </div>
+
+                    {EMAIL_SCHEDULE_INTERVALS.map((days) => {
+                      const active =
+                        Boolean(emailSchedule?.enabled) &&
+                        emailSchedule?.interval_days === days;
+                      return (
+                        <button
+                          key={days}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEmailMenuOpen(false);
+                            setEmailConfirmAction({ kind: "schedule", intervalDays: days });
+                          }}
+                          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        >
+                          <span>Every {days} days (Past {days} days)</span>
+                          {active && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-positive/40 bg-positive/12 px-2 py-0.5 text-xs font-medium text-positive">
+                              <Check className="size-3" aria-hidden="true" />
+                              Active
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    <div className="my-1 border-t border-rule" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setEmailMenuOpen(false);
+                        setEmailConfirmAction({
+                          kind: "send_now",
+                          intervalDays: activeSendNowInterval,
+                        });
+                      }}
+                      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      <Send className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                      <span>Send past {activeSendNowInterval}d PDF now</span>
+                    </button>
+
+                    {emailSchedule?.enabled && (
+                      <>
+                        <div className="my-1 border-t border-rule" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEmailMenuOpen(false);
+                            setEmailConfirmAction({ kind: "disable" });
+                          }}
+                          className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-warning transition-colors hover:bg-warning/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        >
+                          <span>Turn off automated emails</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <Button
                 variant="primary"
                 size="sm"
@@ -487,68 +699,6 @@ function BranchReportModalContent({
           aria-busy={loading}
           className={`report-a4-sheet mx-auto w-full max-w-6xl space-y-5 rounded-xl border p-4 shadow-xl transition-colors sm:p-6 print:w-full print:max-w-none print:space-y-4 print:rounded-none print:border-0 print:bg-transparent print:p-0 print:shadow-none ${palette.sheet}`}
         >
-          {/* Sheet Document Header */}
-          <div
-            className={`report-card-avoid-break border-b pb-4 ${palette.headerDivider} print:rounded-xl print:border print:p-4 ${
-              reportTheme === "dark"
-                ? "print:border-line print:bg-surface"
-                : "print:border-slate-300 print:bg-white"
-            }`}
-          >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between print:flex-row print:items-end print:justify-between">
-              <h1
-                className={`text-xl font-bold tracking-tight sm:text-2xl ${palette.ink}`}
-              >
-                {report?.organization_name || organizationName}
-              </h1>
-              <span className={`text-xs font-semibold ${palette.accentText}`}>
-                Operational Performance Report
-              </span>
-            </div>
-
-            <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 print:grid-cols-4">
-              <div className="min-w-0">
-                <dt className={`text-xs font-medium ${palette.faint}`}>Scope</dt>
-                <dd className={`mt-0.5 text-sm font-semibold ${palette.ink}`}>
-                  {report?.scope_label ??
-                    (scope === "all"
-                      ? "All Branches"
-                      : branches.find((b) => b.id === scope)?.name ?? "Branch")}
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className={`text-xs font-medium ${palette.faint}`}>
-                  Timeframe
-                </dt>
-                <dd className={`mt-0.5 text-sm font-semibold ${palette.ink}`}>
-                  {report?.period_label ??
-                    REPORT_TIMEFRAME_OPTIONS.find((o) => o.value === period)
-                      ?.label}
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className={`text-xs font-medium ${palette.faint}`}>
-                  Generated (MYT)
-                </dt>
-                <dd
-                  className={`mt-0.5 text-sm font-semibold tabular-nums ${palette.ink}`}
-                >
-                  {report?.generated_at
-                    ? formatGeneratedTimestamp(report.generated_at)
-                    : "—"}
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className={`text-xs font-medium ${palette.faint}`}>
-                  Data basis
-                </dt>
-                <dd className={`mt-0.5 text-sm font-semibold ${palette.ink}`}>
-                  Estimated from recorded cycles
-                </dd>
-              </div>
-            </dl>
-          </div>
-
           {errorMessage && (
             <div
               role="alert"
@@ -603,69 +753,86 @@ function BranchReportModalContent({
               </div>
             </div>
           ) : report ? (
-            <>
-              {/* Executive Band: Left Health Meter + Right Single-Paragraph Inference */}
-              <div className="report-card-avoid-break grid grid-cols-1 gap-4 md:grid-cols-12 print:grid-cols-12 print:gap-4">
-                <div className="md:col-span-4 print:col-span-4">
-                  <HealthScoreMeter
-                    health={report.health}
-                    theme={reportTheme}
-                  />
-                </div>
-
-                <section
-                  aria-label="Executive health inference"
-                  className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-8 print:col-span-8 ${palette.card}`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                        Executive Breakdown
-                      </h3>
-                      {report.narrative.source === "llm" && (
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgePositive}`}
-                        >
-                          {report.narrative.model || "Open-source LLM"}
-                        </span>
-                      )}
-                    </div>
-
-                    <p
-                      className={`mt-3 text-sm leading-relaxed transition-opacity duration-150 sm:text-base ${
-                        loading ? "opacity-60" : ""
-                      } ${palette.ink}`}
-                    >
-                      {report.narrative.summary}
-                    </p>
-                  </div>
-
-                  <dl
-                    className={`mt-4 border-t pt-3 ${palette.borderRule}`}
-                  >
-                    <div className="min-w-0">
-                      <dt className={`text-xs font-medium ${palette.faint}`}>
-                        Scoring model
-                      </dt>
-                      <dd className={`mt-0.5 text-xs ${palette.muted}`}>
-                        {report.health.formula_summary}
-                      </dd>
-                    </div>
-                  </dl>
-                </section>
-              </div>
-
-              {/* Neatly Arranged Toggleable Statistics Grid */}
-              <ReportModuleGrid
-                analytics={report.analytics}
-                viewingAllBranches={viewingAllBranches}
-                enabledModules={enabledModules}
-                theme={reportTheme}
-              />
-            </>
+            <BranchReportSheet
+              report={report}
+              theme={reportTheme}
+              organizationNameFallback={organizationName}
+              enabledModules={enabledModules}
+              loading={loading}
+            />
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={emailConfirmAction !== null}
+        title={
+          emailConfirmAction?.kind === "disable"
+            ? "Turn Off Automated Report Emails"
+            : emailConfirmAction?.kind === "send_now"
+              ? "Send Report PDF Now"
+              : emailSchedule?.enabled
+                ? "Update Report Email Schedule"
+                : `Enable ${emailConfirmAction?.intervalDays ?? 7}-Day Report Emails`
+        }
+        description={
+          emailConfirmAction?.kind === "disable"
+            ? "SpinSense will stop sending scheduled All Branches PDF performance reports by email. You can re-enable automated emails here anytime."
+            : emailConfirmAction?.kind === "send_now"
+              ? `SpinSense will generate an All Branches Landscape PDF report for the past ${emailConfirmAction.intervalDays} days and email it to your owner account (~20-35 seconds).`
+              : `SpinSense will generate an All Branches Landscape PDF report covering the past ${emailConfirmAction?.intervalDays ?? 7} days and email it automatically every ${emailConfirmAction?.intervalDays ?? 7} days.`
+        }
+        tone={emailConfirmAction?.kind === "disable" ? "warning" : "accent"}
+        confirmLabel={
+          emailConfirmAction?.kind === "disable"
+            ? "Turn off"
+            : emailConfirmAction?.kind === "send_now"
+              ? "Send PDF now"
+              : "Confirm schedule"
+        }
+        loadingLabel={emailConfirmAction?.kind === "send_now" ? "Queuing…" : "Saving…"}
+        loading={emailSubmitting}
+        details={
+          emailConfirmAction?.kind === "disable"
+            ? [
+                {
+                  label: "Recipient",
+                  value: emailSchedule?.recipient_email || "Confirmed owner email",
+                },
+              ]
+            : emailConfirmAction
+              ? [
+                  { label: "Scope", value: "All Branches" },
+                  {
+                    label: "Report window",
+                    value: `Last ${emailConfirmAction.intervalDays} Days`,
+                  },
+                  {
+                    label: "First delivery",
+                    value:
+                      emailConfirmAction.kind === "send_now"
+                        ? "Queued immediately"
+                        : `In ${emailConfirmAction.intervalDays} days`,
+                  },
+                  { label: "Summary mode", value: "Standard" },
+                  {
+                    label: "PDF theme",
+                    value: reportTheme === "light" ? "Light sheet" : "Dark sheet",
+                  },
+                  {
+                    label: "Recipient",
+                    value: emailSchedule?.recipient_email || "Confirmed owner email",
+                  },
+                ]
+              : undefined
+        }
+        onConfirm={() => void handleConfirmEmailAction()}
+        onCancel={() => {
+          if (!emailSubmitting) {
+            setEmailConfirmAction(null);
+          }
+        }}
+      />
     </div>
   );
 

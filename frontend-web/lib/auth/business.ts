@@ -848,6 +848,8 @@ export interface SafetyNodeLpgConfig {
   mq6_baseline_v: number | null;
   gas_warn_ppm: number;
   gas_crit_ppm: number;
+  low_lpg_warn_kg?: number | null;
+  low_lpg_crit_kg?: number | null;
   cylinder_tare_kg: number | null;
   rated_capacity_kg: number | null;
   stability_tolerance_kg: number;
@@ -896,9 +898,19 @@ export interface LpgSafetySummary {
   uninitialized_nodes: number;
 }
 
+export interface LpgAlertSettings {
+  gas_warn_ppm: number;
+  gas_crit_ppm: number;
+  low_lpg_warn_kg: number | null;
+  low_lpg_crit_kg: number | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
 export interface LpgSafetySnapshot {
   branch_id: string;
   checked_at: string;
+  alert_settings?: LpgAlertSettings;
   devices: SafetyNodeDevice[];
   summary: LpgSafetySummary;
 }
@@ -1024,6 +1036,19 @@ export interface LpgTareWeightPayload {
   updated_by?: string;
 }
 
+export interface LpgAlertSettingsPayload {
+  gas_warn_ppm: number;
+  gas_crit_ppm: number;
+  low_lpg_warn_kg: number;
+  low_lpg_crit_kg: number;
+  updated_by?: string;
+}
+
+export interface LpgAlertSettingsResponse {
+  branch_id: string;
+  alert_settings: LpgAlertSettings;
+}
+
 export async function getLpgMaintenanceStatus(
   branchId: string,
   sourceId: string,
@@ -1109,6 +1134,22 @@ export async function setLpgTareWeight(
   );
   if (!result.ok) return result;
   if (!result.value || typeof result.value.command_id !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function updateLpgAlertSettings(
+  branchId: string,
+  payload: LpgAlertSettingsPayload,
+): Promise<Result<LpgAlertSettingsResponse>> {
+  const result = await businessRequest<LpgAlertSettingsResponse>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/alert-settings`,
+    "PUT",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.branch_id !== "string" || !result.value.alert_settings) {
+    return invalid();
+  }
   return { ok: true, value: result.value };
 }
 
@@ -1214,7 +1255,7 @@ export interface CustomerReportItem {
   created_at: string;
   updated_at: string;
   investigation_notes: string | null;
-  assigned_specialist_role: "machine_maintenance" | "lpg_maintenance" | null;
+  assigned_specialist_role: "machine_maintenance" | null;
   resolution_reason: string | null;
   linked_incident_id?: string | null;
   linked_incident?: LinkedIncidentSummary | null;
@@ -1250,7 +1291,7 @@ export async function investigateCustomerReport(
   branchId: string,
   reportId: string,
   notes: string,
-  assignedSpecialistRole?: "machine_maintenance" | "lpg_maintenance" | null,
+  assignedSpecialistRole?: "machine_maintenance" | null,
   options?: {
     linkedIncidentId?: string | null;
   }
@@ -1345,6 +1386,20 @@ export interface DeviceDiscoveryItem {
   gateway_id: string;
 }
 
+export interface BranchDeviceItem {
+  id: string;
+  gateway_id: string;
+  gateway_status: string;
+  source_id: string;
+  device_type: "washer" | "dryer" | "washer_dryer" | "lpg_edge_node" | string;
+  source_kind: "physical" | "simulated" | "vendor" | string;
+  label: string;
+  status: "active" | "maintenance" | "retired" | string;
+  capacity_kg: number | null;
+  approved_at: string;
+  updated_at: string;
+}
+
 export async function getBranchGateways(branchId: string): Promise<Result<GatewayItem[]>> {
   const result = await businessRequest<{ gateways: GatewayItem[] }>(`/branches/${branchId}/gateways`);
   if (!result.ok) return result;
@@ -1361,6 +1416,12 @@ export async function getBranchDeviceDiscoveries(branchId: string): Promise<Resu
   const result = await businessRequest<{ discoveries: DeviceDiscoveryItem[] }>(`/branches/${branchId}/device-discoveries`);
   if (!result.ok) return result;
   return { ok: true, value: result.value?.discoveries ?? [] };
+}
+
+export async function getBranchDevices(branchId: string): Promise<Result<BranchDeviceItem[]>> {
+  const result = await businessRequest<{ devices: BranchDeviceItem[] }>(`/branches/${branchId}/devices`);
+  if (!result.ok) return result;
+  return { ok: true, value: result.value?.devices ?? [] };
 }
 
 
@@ -1593,7 +1654,27 @@ export async function getBranchOverviewAnalytics(
   return { ok: true, value: result.value };
 }
 
-export type ReportPeriod = "week" | "month" | "all";
+export type ReportPeriod = "week" | "biweek" | "month" | "all";
+export type ReportEmailScheduleInterval = 7 | 14 | 30;
+export type ReportThemePreference = "dark" | "light";
+
+export interface ReportEmailSchedule {
+  enabled: boolean;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+  recipient_email: string | null;
+  next_due_at: string | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface ReportEmailSendNowResponse {
+  queued: boolean;
+  recipient_email: string;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}
 export type BranchHealthTier =
   | "healthy"
   | "fair"
@@ -1643,7 +1724,9 @@ export async function generateBranchReport(
   useLlm: boolean = false
 ): Promise<Result<BranchReportPayload>> {
   const safePeriod: ReportPeriod =
-    period === "week" || period === "month" || period === "all" ? period : "month";
+    period === "week" || period === "biweek" || period === "month" || period === "all"
+      ? period
+      : "month";
   const safeBranchId = branchId.trim() || "all";
   const result = await businessRequest<BranchReportPayload>(
     "/organization/reports/generate",
@@ -1666,6 +1749,42 @@ export async function generateBranchReport(
     return invalid();
   }
   return { ok: true, value: payload };
+}
+
+export async function getReportEmailSchedule(): Promise<Result<ReportEmailSchedule>> {
+  const result = await businessRequest<ReportEmailSchedule>("/organization/reports/email-schedule");
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.enabled !== "boolean") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function updateReportEmailSchedule(payload: {
+  enabled: boolean;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}): Promise<Result<ReportEmailSchedule>> {
+  const result = await businessRequest<ReportEmailSchedule>(
+    "/organization/reports/email-schedule",
+    "PUT",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.enabled !== "boolean") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function sendReportEmailNow(payload: {
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}): Promise<Result<ReportEmailSendNowResponse>> {
+  const result = await businessRequest<ReportEmailSendNowResponse>(
+    "/organization/reports/email-schedule/send-now",
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || result.value.queued !== true) return invalid();
+  return { ok: true, value: result.value };
 }
 
 export type BranchRecordsScope = "lpg" | "env" | "machines";
@@ -1778,6 +1897,7 @@ export interface NotificationDeviceSummary {
   type: string;
   status: string;
   maintenance_mode: boolean;
+  is_test_run?: boolean;
   freshness: string;
   state: string;
   fault_code: string | null;
@@ -1802,6 +1922,8 @@ export interface WorkspaceNotificationEvent {
   source_id: string;
   device_label: string;
   incident_id?: string | null;
+  report_id?: string | null;
+  href?: string | null;
   occurred_at: string;
   active: boolean;
 }
@@ -1813,6 +1935,31 @@ export interface WorkspaceNotificationsPayload {
   branches: NotificationBranchOption[];
   devices: NotificationDeviceSummary[];
   events: WorkspaceNotificationEvent[];
+  last_read_at?: string | null;
+  read_event_markers?: Record<string, string>;
+}
+
+export interface NotificationsReadStateResponse {
+  ok: boolean;
+  last_read_at: string | null;
+  read_event_markers: Record<string, string>;
+}
+
+export async function markNotificationsReadOnServer(payload: {
+  last_read_at?: string | null;
+  read_event_markers?: Record<string, string>;
+}): Promise<Result<NotificationsReadStateResponse>> {
+  const result = await businessRequest<NotificationsReadStateResponse>(
+    "/notifications/read",
+    "POST",
+    {
+      ...(payload.last_read_at ? { last_read_at: payload.last_read_at } : {}),
+      read_event_markers: payload.read_event_markers ?? {},
+    },
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.ok !== "boolean") return invalid();
+  return { ok: true, value: result.value };
 }
 
 export async function getNotifications(params?: {
@@ -1965,9 +2112,33 @@ export async function deletePushSubscription(endpoint: string): Promise<Result<{
   return { ok: true, value: result.value };
 }
 
+export type PushAlertPreferenceKey =
+  | "machine_cycle_complete"
+  | "machine_fault"
+  | "customer_reports"
+  | "maintenance_schedule"
+  | "lpg_gas_leak"
+  | "lpg_low_tank"
+  | "maintenance_activity";
+
+export type PushAlertPreferencesMap = Partial<Record<PushAlertPreferenceKey, boolean>>;
+
 export interface PushPreferencesResponse {
   email_fallback_enabled: boolean;
   email: string | null;
+  role?: string;
+  alert_preferences?: PushAlertPreferencesMap;
+}
+
+export interface PushPreferencesUpdatePayload {
+  email_fallback_enabled?: boolean;
+  alert_preferences?: PushAlertPreferencesMap;
+}
+
+export interface PushPreferencesUpdateResponse {
+  email_fallback_enabled: boolean;
+  role?: string;
+  alert_preferences?: PushAlertPreferencesMap;
 }
 
 export async function getPushPreferences(): Promise<Result<PushPreferencesResponse>> {
@@ -1980,12 +2151,14 @@ export async function getPushPreferences(): Promise<Result<PushPreferencesRespon
 }
 
 export async function updatePushPreferences(
-  emailFallbackEnabled: boolean,
-): Promise<Result<{ email_fallback_enabled: boolean }>> {
-  const result = await businessRequest<{ email_fallback_enabled: boolean }>(
+  payload: boolean | PushPreferencesUpdatePayload,
+): Promise<Result<PushPreferencesUpdateResponse>> {
+  const body: PushPreferencesUpdatePayload =
+    typeof payload === "boolean" ? { email_fallback_enabled: payload } : payload;
+  const result = await businessRequest<PushPreferencesUpdateResponse>(
     "/push/preferences",
     "PATCH",
-    { email_fallback_enabled: emailFallbackEnabled },
+    body,
   );
   if (!result.ok) return result;
   if (!result.value || typeof result.value.email_fallback_enabled !== "boolean") {

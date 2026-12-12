@@ -34,6 +34,7 @@ import {
   unsubscribeBrowserPush,
 } from "@/components/workspace/notifications/pushClient";
 import {
+  buildActiveReadMarkers,
   clearWorkspaceNotificationsStorage,
   computeUnreadNotifications,
   detectNotificationTransitions,
@@ -43,7 +44,9 @@ import {
   notificationHref,
   notificationStorageKeys,
   notificationVisuals,
+  pickNewerNotificationTimestamp,
   readNotificationStorageJson,
+  selectDropdownPreviewItems,
   writeNotificationStorageJson,
   type DeviceTransitionSnapshot,
 } from "@/components/workspace/notifications/notificationLogic";
@@ -76,6 +79,15 @@ function NotificationKindIcon({
   }
   if (kind === "machine_fault") {
     return <AlertTriangle className={`${className} text-negative`} aria-hidden="true" />;
+  }
+  if (kind === "customer_report") {
+    const tone =
+      severity === "positive"
+        ? "text-positive"
+        : severity === "neutral"
+          ? "text-muted"
+          : "text-warning";
+    return <AlertTriangle className={`${className} ${tone}`} aria-hidden="true" />;
   }
   if (kind === "machine_completed" || kind === "machine_online" || kind === "lpg_online") {
     return <CheckCircle2 className={`${className} text-positive`} aria-hidden="true" />;
@@ -150,6 +162,7 @@ export function NotificationCenter({
   const [branches, setBranches] = useState<NotificationBranchOption[]>([]);
   const [effectiveRole, setEffectiveRole] = useState<string | null>(userRole ?? null);
   const [lastReadAt, setLastReadAt] = useState("");
+  const [readEventMarkers, setReadEventMarkers] = useState<Record<string, string>>({});
   const [pollError, setPollError] = useState<string | null>(null);
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -165,6 +178,9 @@ export function NotificationCenter({
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const scopeRef = useRef(scopeKey);
   const eventsRef = useRef(events);
+  const lastReadRef = useRef(lastReadAt);
+  const readMarkersRef = useRef(readEventMarkers);
+  const markReadSeqRef = useRef(0);
 
   useEffect(() => {
     scopeRef.current = scopeKey;
@@ -175,15 +191,27 @@ export function NotificationCenter({
   }, [events]);
 
   useEffect(() => {
+    lastReadRef.current = lastReadAt;
+  }, [lastReadAt]);
+
+  useEffect(() => {
+    readMarkersRef.current = readEventMarkers;
+  }, [readEventMarkers]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       const keys = notificationStorageKeys("workspace");
       const cachedFeed = readNotificationStorageJson<WorkspaceNotificationEvent[]>(keys.feed, []);
       const cachedRead = readNotificationStorageJson<string>(keys.lastRead, "");
+      const cachedMarkers = readNotificationStorageJson<Record<string, string>>(keys.readMarkers, {});
       if (Array.isArray(cachedFeed) && cachedFeed.length > 0) {
         setEvents(cachedFeed);
       }
       if (typeof cachedRead === "string" && cachedRead) {
         setLastReadAt(cachedRead);
+      }
+      if (cachedMarkers && typeof cachedMarkers === "object") {
+        setReadEventMarkers(cachedMarkers);
       }
     }, 0);
     return () => window.clearTimeout(timer);
@@ -240,13 +268,55 @@ export function NotificationCenter({
     };
   }, []);
 
-  const markNotificationsRead = useCallback((customEvents?: WorkspaceNotificationEvent[]) => {
+  const markNotificationsRead = useCallback(async (customEvents?: WorkspaceNotificationEvent[]) => {
+    markReadSeqRef.current += 1;
     const currentList = customEvents ?? eventsRef.current;
     const newest =
       currentList.find((item) => item.occurred_at)?.occurred_at || new Date().toISOString();
+    const nextLastRead = pickNewerNotificationTimestamp(newest, lastReadRef.current);
+    const nextMarkers = buildActiveReadMarkers(currentList);
     const keys = notificationStorageKeys(scopeRef.current);
-    writeNotificationStorageJson(keys.lastRead, newest);
-    setLastReadAt(newest);
+    writeNotificationStorageJson(keys.lastRead, nextLastRead);
+    writeNotificationStorageJson(keys.readMarkers, nextMarkers);
+    lastReadRef.current = nextLastRead;
+    readMarkersRef.current = nextMarkers;
+    setLastReadAt(nextLastRead);
+    setReadEventMarkers(nextMarkers);
+
+    try {
+      const response = await fetch("/api/workspace/notifications/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          last_read_at: nextLastRead,
+          read_event_markers: nextMarkers,
+        }),
+      });
+      if (!response.ok) return;
+      const body = (await response.json()) as {
+        ok?: boolean;
+        data?: { last_read_at?: string | null; read_event_markers?: Record<string, string> };
+      };
+      if (!body?.ok || !body.data) return;
+      const persistedRead = pickNewerNotificationTimestamp(
+        body.data.last_read_at || "",
+        lastReadRef.current,
+      );
+      if (persistedRead) {
+        writeNotificationStorageJson(keys.lastRead, persistedRead);
+        lastReadRef.current = persistedRead;
+        setLastReadAt(persistedRead);
+      }
+      if (body.data.read_event_markers && typeof body.data.read_event_markers === "object") {
+        const mergedMarkers = { ...body.data.read_event_markers, ...readMarkersRef.current };
+        writeNotificationStorageJson(keys.readMarkers, mergedMarkers);
+        readMarkersRef.current = mergedMarkers;
+        setReadEventMarkers(mergedMarkers);
+      }
+    } catch {
+      // Optimistic localStorage state remains active if request fails offline.
+    }
   }, []);
 
   useEffect(() => {
@@ -265,6 +335,7 @@ export function NotificationCenter({
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 
       inFlight = true;
+      const readSeqAtPollStart = markReadSeqRef.current;
       const controller = new AbortController();
       activeController = controller;
       let result: FetchWorkspaceNotificationsResult;
@@ -315,8 +386,26 @@ export function NotificationCenter({
         eventsRef.current,
       );
       const prevRead = readNotificationStorageJson<string>(keys.lastRead, "");
-      if (prevRead) {
-        setLastReadAt(prevRead);
+      const prevMarkers = readNotificationStorageJson<Record<string, string>>(keys.readMarkers, {});
+      if (markReadSeqRef.current === readSeqAtPollStart) {
+        const serverRead = typeof data.last_read_at === "string" ? data.last_read_at : "";
+        const mergedRead = pickNewerNotificationTimestamp(
+          serverRead,
+          pickNewerNotificationTimestamp(prevRead, lastReadRef.current),
+        );
+        if (mergedRead) {
+          writeNotificationStorageJson(keys.lastRead, mergedRead);
+          lastReadRef.current = mergedRead;
+          setLastReadAt(mergedRead);
+        }
+        const serverMarkers =
+          data.read_event_markers && typeof data.read_event_markers === "object"
+            ? data.read_event_markers
+            : {};
+        const mergedMarkers = { ...serverMarkers, ...prevMarkers };
+        writeNotificationStorageJson(keys.readMarkers, mergedMarkers);
+        readMarkersRef.current = mergedMarkers;
+        setReadEventMarkers(mergedMarkers);
       }
 
       const prevMap = readNotificationStorageJson<Record<string, DeviceTransitionSnapshot> | null>(
@@ -402,8 +491,8 @@ export function NotificationCenter({
   }, [isModalOpen]);
 
   const { unreadCount, hasCriticalUnread } = useMemo(
-    () => computeUnreadNotifications(events, lastReadAt),
-    [events, lastReadAt],
+    () => computeUnreadNotifications(events, lastReadAt, readEventMarkers),
+    [events, lastReadAt, readEventMarkers],
   );
 
   const availableCategories = useMemo<
@@ -450,11 +539,14 @@ export function NotificationCenter({
     clampedPage * NOTIFICATIONS_PAGE_SIZE,
   );
 
-  const previewItems = events.slice(0, 5);
+  const previewItems = useMemo(
+    () => selectDropdownPreviewItems(events, 5, lastReadAt, readEventMarkers),
+    [events, lastReadAt, readEventMarkers],
+  );
 
   const openModal = () => {
     setIsDropdownOpen(false);
-    markNotificationsRead();
+    void markNotificationsRead();
     setModalPage(1);
     setIsModalOpen(true);
   };
@@ -508,7 +600,7 @@ export function NotificationCenter({
               <span className="text-sm font-semibold text-ink">Notifications</span>
               <Button variant="subtle" size="sm"
                 id="notificationsMarkRead"
-                onClick={() => markNotificationsRead()}
+                onClick={() => void markNotificationsRead()}
               >
                 Mark read
               </Button>
@@ -679,7 +771,10 @@ export function NotificationCenter({
               )}
             </div>
 
-            <PushNotificationToggle variant="inline" />
+            <PushNotificationToggle
+              variant="inline"
+              onOpenSettings={() => setIsModalOpen(false)}
+            />
 
             {pollError && (
               <div className="border-b border-rule bg-negative/10 px-4 py-2.5 text-xs text-negative sm:px-5">

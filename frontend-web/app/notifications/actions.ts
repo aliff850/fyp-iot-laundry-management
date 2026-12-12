@@ -8,6 +8,7 @@ import {
   savePushSubscription,
   triggerTestPush,
   updatePushPreferences,
+  type PushAlertPreferencesMap,
   type PushPreferencesResponse,
   type PushSubscriptionSavePayload,
   type PushTestResponse,
@@ -122,17 +123,37 @@ export async function fetchPushPreferences(): Promise<FetchPushPreferencesResult
 }
 
 export type UpdatePushPreferencesResult =
-  | { ok: true; emailFallbackEnabled: boolean }
+  | { ok: true; emailFallbackEnabled: boolean; alertPreferences?: PushAlertPreferencesMap; role?: string }
   | { ok: false; status: number; message: string };
 
 export async function updateEmailAlertFallback(
   enabled: boolean,
 ): Promise<UpdatePushPreferencesResult> {
-  const result = await updatePushPreferences(Boolean(enabled));
+  const result = await updatePushPreferences({ email_fallback_enabled: Boolean(enabled) });
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }
-  return { ok: true, emailFallbackEnabled: result.value.email_fallback_enabled };
+  return {
+    ok: true,
+    emailFallbackEnabled: result.value.email_fallback_enabled,
+    alertPreferences: result.value.alert_preferences,
+    role: result.value.role,
+  };
+}
+
+export async function updatePushAlertPreferences(
+  alertPreferences: PushAlertPreferencesMap,
+): Promise<UpdatePushPreferencesResult> {
+  const result = await updatePushPreferences({ alert_preferences: alertPreferences });
+  if (!result.ok) {
+    return { ok: false, status: result.status, message: result.message };
+  }
+  return {
+    ok: true,
+    emailFallbackEnabled: result.value.email_fallback_enabled,
+    alertPreferences: result.value.alert_preferences,
+    role: result.value.role,
+  };
 }
 
 export type SendTestPushResult =

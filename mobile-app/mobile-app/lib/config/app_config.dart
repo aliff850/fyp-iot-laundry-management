@@ -12,6 +12,11 @@ class AppConfig {
     defaultValue: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   );
 
+  static const String osmFallbackTileUrlTemplate = String.fromEnvironment(
+    'OSM_FALLBACK_TILE_URL_TEMPLATE',
+    defaultValue: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
+  );
+
   static const String osmTileUserAgentPackageName = String.fromEnvironment(
     'OSM_TILE_USER_AGENT',
     defaultValue: 'com.smartlaundry.mobile_app',

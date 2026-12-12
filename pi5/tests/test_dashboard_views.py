@@ -40,88 +40,29 @@ def test_staff_login_requires_csrf_and_rejects_external_return(monkeypatch):
     assert response.location == "/"
 
 
-def test_local_machine_commands_fail_closed_and_require_staff_csrf(staff_client, monkeypatch):
-    source = "/api/dashboard/machines/washer-sim-01/commands"
-    monkeypatch.setattr(dashboard, "LOCAL_CONTROLS_ENABLED", False)
-    assert staff_client.post(source, json={"action": "start"}).status_code == 503
-    monkeypatch.setattr(dashboard, "LOCAL_CONTROLS_ENABLED", True)
-    assert staff_client.post(source, json={"action": "start"}).status_code == 403
-    assert dashboard.app.test_client().post(source, json={"action": "start"}).status_code == 401
-
-
-def test_local_start_requires_saved_program_and_pins_its_revision():
-    from pi5.simulator_core import default_programs, program_hash
-
-    programs = default_programs("washer")
-    with pytest.raises(ValueError, match="Select a supported program"):
-        dashboard._start_arguments({}, {"programs": programs})
-    with pytest.raises(ValueError, match="unavailable"):
-        dashboard._start_arguments({"program_id": "quick"}, {"programs": {}})
-    with pytest.raises(ValueError, match="Select a supported program"):
-        dashboard._start_arguments({"program_id": "quick", "price_myr": "0"}, {"programs": programs})
-    assert dashboard._start_arguments({"program_id": "quick"}, {"programs": programs}) == {
-        "program_id": "quick", "settings_hash": program_hash(programs["quick"]),
-    }
-
-
-def test_command_history_filters_use_malaysia_today_and_reject_bad_pages():
-    now = datetime(2026, 11, 14, 2, 30, tzinfo=timezone.utc)
-    since, page = dashboard._command_history_query("today", "2", now)
-    assert since == datetime(2026, 11, 13, 16, 0)
-    assert page == 2
-    assert dashboard._command_history_query("week", "1", now)[0] == datetime(2026, 11, 7, 2, 30)
-    assert dashboard._command_history_query("all", "1", now)[0] is None
-    for period, page_value in (("year", "1"), ("week", "0"), ("week", "-1"), ("week", "10000")):
-        with pytest.raises(ValueError, match="Invalid command history filter"):
-            dashboard._command_history_query(period, page_value, now)
-
-
-def test_command_history_is_paged_and_local_fault_injection_is_rejected(staff_client, monkeypatch):
-    class Cursor:
-        def __init__(self):
-            self.query = ""
-            self.params = ()
-            self.calls = []
-
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-        def execute(self, query, params):
-            self.query, self.params = query, params
-            self.calls.append((query, params))
-        def fetchone(self):
-            if "SELECT device_type" in self.query: return {"device_type": "washer"}
-            if "COUNT(*)" in self.query: return {"total": 6}
-            if "SELECT state_payload" in self.query: return {"state_payload": '{"state":"idle"}'}
-            return None
-        def fetchall(self): return []
-
-    class Connection:
-        def __init__(self): self.cursor_instance = Cursor()
-        def cursor(self): return self.cursor_instance
-        def close(self): pass
-
-    connections = []
-    def connect():
-        conn = Connection()
-        connections.append(conn)
-        return conn
-
-    monkeypatch.setattr(dashboard, "LOCAL_CONTROLS_ENABLED", True)
-    monkeypatch.setattr(dashboard, "get_db_connection", connect)
-    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gateway-1", "secret"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda *_: {"status": "active", "gateway_id": "gateway-1"})
-    url = "/api/dashboard/machines/washer-sim-01/commands"
-    response = staff_client.get(url + "?period=all&page=2")
-    assert response.status_code == 200
-    assert (response.json["page"], response.json["total_pages"], response.json["total"]) == (2, 2, 6)
-    assert connections[-1].cursor_instance.calls[-1][1] == ("gateway-1", "washer-sim-01", 5, 5)
-    assert staff_client.get(url + "?period=year&page=1").status_code == 422
-    with staff_client.session_transaction() as signed:
-        csrf = signed["staff_csrf"]
-    rejected = staff_client.post(url, json={"action": "inject_fault", "arguments": {"fault_code": "SIM_WATER"}},
-                                 headers={"Origin": "http://localhost", "X-Staff-CSRF": csrf})
-    assert rejected.status_code == 422
-    assert rejected.json["error"] == "Unsupported action"
+def test_retired_local_command_and_demo_routes_return_410_after_auth(staff_client):
+    retired_gets = (
+        "/demo/new?source_id=washer-sim-01",
+        "/api/dashboard/machines/washer-sim-01/commands",
+        "/api/dashboard/lpg/lpg-node-01/maintenance-status",
+    )
+    retired_posts = (
+        "/demo/new",
+        "/api/dashboard/machines/washer-sim-01/commands",
+        "/api/dashboard/lpg/lpg-node-01/maintenance/start",
+        "/api/dashboard/lpg/lpg-node-01/maintenance/complete",
+        "/api/dashboard/lpg/lpg-node-01/gas-baseline",
+    )
+    unauth = dashboard.app.test_client()
+    for path in retired_gets:
+        assert unauth.get(path).status_code == (401 if path.startswith("/api/") else 302)
+        res = staff_client.get(path)
+        assert res.status_code == 410
+    for path in retired_posts:
+        assert unauth.post(path, json={}).status_code == (401 if path.startswith("/api/") else 302)
+        res = staff_client.post(path, json={})
+        assert res.status_code == 410
+    assert dashboard.LOCAL_CONTROLS_ENABLED is False
 
 
 def test_dashboard_snapshot_only_uses_approved_current_gateway(monkeypatch):
@@ -515,294 +456,6 @@ def test_dashboard_shell_includes_local_notification_and_signout_controls(staff_
     assert "cdn." not in html.lower() and "unpkg" not in html.lower()
 
 
-def test_delete_program_command_validation(staff_client, monkeypatch):
-    state = {"machine_state": "IDLE", "has_checkout": False, "has_program": True}
-    executed = []
-
-    class Cursor:
-        sql = ""
-        def execute(self, sql, params=None):
-            self.sql = sql
-            executed.append((sql, params))
-        def fetchone(self):
-            if "FROM device_registry" in self.sql:
-                return {"device_type": "washer"}
-            if "FROM machine_presence" in self.sql:
-                programs = {"quick": {"program_id": "quick"}, "standard": {"program_id": "standard"}}
-                if state["has_program"]:
-                    programs["p_000000000001"] = {"program_id": "p_000000000001", "name": "Delicate"}
-                return {"state_payload": json.dumps({"state": state["machine_state"], "programs": programs}), "last_seen_at": datetime.now(timezone.utc)}
-            if "FROM machine_commands" in self.sql:
-                return None
-            if "FROM demo_checkouts" in self.sql:
-                return {"checkout_id": "chk-1"} if state["has_checkout"] else None
-            return None
-        def __enter__(self):
-            return self
-        def __exit__(self, *_):
-            return False
-
-    class Connection:
-        def cursor(self):
-            return Cursor()
-        def commit(self):
-            pass
-        def close(self):
-            pass
-
-    monkeypatch.setattr(dashboard, "LOCAL_CONTROLS_ENABLED", True)
-    monkeypatch.setattr(dashboard, "get_db_connection", lambda: Connection())
-    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gateway-1", "secret"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda *_: {"status": "active", "gateway_id": "gateway-1"})
-
-    with staff_client.session_transaction() as signed:
-        csrf = signed["staff_csrf"]
-    headers = {"Origin": "http://localhost", "X-Staff-CSRF": csrf}
-    url = "/api/dashboard/machines/washer-sim-01/commands"
-
-    for bad_id in ("quick", "standard", "bad"):
-        res = staff_client.post(url, json={"action": "delete_program", "arguments": {"program_id": bad_id}}, headers=headers)
-        assert res.status_code == 422
-
-    state["machine_state"] = "RUNNING"
-    assert staff_client.post(url, json={"action": "delete_program", "arguments": {"program_id": "p_000000000001"}}, headers=headers).status_code == 409
-
-    state["machine_state"] = "IDLE"
-    state["has_checkout"] = True
-    assert staff_client.post(url, json={"action": "delete_program", "arguments": {"program_id": "p_000000000001"}}, headers=headers).status_code == 409
-
-    state["has_checkout"] = False
-    state["has_program"] = False
-    assert staff_client.post(url, json={"action": "delete_program", "arguments": {"program_id": "p_000000000001"}}, headers=headers).status_code == 409
-
-    state["has_program"] = True
-    queued = staff_client.post(url, json={"action": "delete_program", "arguments": {"program_id": "p_000000000001"}}, headers=headers)
-    assert queued.status_code == 202
-    assert queued.json["status"] == "queued"
-    assert any("INSERT INTO machine_commands" in sql and params[3] == "delete_program" for sql, params in executed)
-
-
-def test_lpg_maintenance_lifecycle_and_stability_gate(staff_client, monkeypatch):
-    now = datetime.now(timezone.utc)
-    db_state = {
-        "active_session": None,
-        "samples": [],
-        "executed": [],
-    }
-
-    class Cursor:
-        def __init__(self):
-            self.sql = ""
-        def execute(self, sql, params=()):
-            self.sql = sql
-            db_state["executed"].append((sql, params))
-        def fetchone(self):
-            if "FROM device_registry" in self.sql:
-                return {
-                    "source_id": "lpg-node-01",
-                    "device_type": "lpg_edge_node",
-                    "source_kind": "physical",
-                    "label": "Main Dryer Bank LPG",
-                    "capacity_kg": 50.0,
-                    "status": "maintenance" if db_state["active_session"] else "active",
-                }
-            return None
-        def fetchall(self):
-            if "FROM lpg_node_config" in self.sql:
-                return [{
-                    "source_id": "lpg-node-01",
-                    "mq6_vcc_v": 5.0,
-                    "mq6_rl_kohm": 20.0,
-                    "mq6_divider_ratio": 1.0,
-                    "mq6_ro_kohm": None,
-                    "mq6_baseline_v": None,
-                    "gas_warn_ppm": 400.0,
-                    "gas_crit_ppm": 1000.0,
-                    "cylinder_tare_kg": 16.5,
-                    "rated_capacity_kg": 50.0,
-                    "stability_tolerance_kg": 0.25,
-                }]
-            if "FROM lpg_maintenance_sessions" in self.sql:
-                return [db_state["active_session"]] if db_state["active_session"] else []
-            if "FROM sensor_telemetry" in self.sql:
-                return list(db_state["samples"])
-            return []
-        def __enter__(self):
-            return self
-        def __exit__(self, *_):
-            return False
-
-    class Connection:
-        def cursor(self):
-            return Cursor()
-        def commit(self):
-            pass
-        def close(self):
-            pass
-
-    monkeypatch.setattr(dashboard, "get_db_connection", lambda: Connection())
-    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gateway-1", "secret"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda *_: {"status": "active", "gateway_id": "gateway-1", "branch_id": "branch-1"})
-
-    with staff_client.session_transaction() as signed:
-        csrf = signed["staff_csrf"]
-    headers = {"Origin": "http://localhost", "X-Staff-CSRF": csrf}
-
-    # Unauthenticated & missing CSRF blocked
-    assert dashboard.app.test_client().post("/api/dashboard/lpg/lpg-node-01/maintenance/start", json={}).status_code == 401
-    assert staff_client.post("/api/dashboard/lpg/lpg-node-01/maintenance/start", json={}, headers={"Origin": "http://localhost"}).status_code == 403
-
-    # Start tank swap maintenance
-    started = staff_client.post(
-        "/api/dashboard/lpg/lpg-node-01/maintenance/start",
-        json={"started_by": "Ali", "service_note": "Exchanging cylinder B"},
-        headers=headers,
-    )
-    assert started.status_code == 201
-    session_id = started.json["session_id"]
-    db_state["active_session"] = {
-        "session_id": session_id,
-        "source_id": "lpg-node-01",
-        "started_by": "Ali",
-        "service_note": "Exchanging cylinder B",
-        "started_at": now,
-    }
-
-    # Duplicate start rejected
-    assert staff_client.post("/api/dashboard/lpg/lpg-node-01/maintenance/start", json={}, headers=headers).status_code == 409
-
-    # Complete rejected while scale readings are jumping
-    db_state["samples"] = [
-        {"record_id": f"r{i}", "recorded_at": now - timedelta(seconds=i * 5), "gateway_receipt_at": now - timedelta(seconds=i * 5),
-         "source_time_quality": "gateway_receipt", "quality_metadata": json.dumps({"weight_valid": True}),
-         "data_payload": json.dumps({"gross_weight_kg": w, "voltage": 0.55})}
-        for i, w in enumerate((66.8, 65.1, 66.5))
-    ]
-    blocked = staff_client.post("/api/dashboard/lpg/lpg-node-01/maintenance/complete", json={"tare_kg": 16.8}, headers=headers)
-    assert blocked.status_code == 409
-    assert blocked.json["stability"]["stable"] is False
-
-    # Complete succeeds once 3 consecutive recent valid scale samples settle
-    db_state["samples"] = [
-        {"record_id": f"s{i}", "recorded_at": now - timedelta(seconds=i * 5), "gateway_receipt_at": now - timedelta(seconds=i * 5),
-         "source_time_quality": "gateway_receipt", "quality_metadata": json.dumps({"weight_valid": True}),
-         "data_payload": json.dumps({"gross_weight_kg": w, "voltage": 0.55})}
-        for i, w in enumerate((66.80, 66.84, 66.79))
-    ]
-    done = staff_client.post(
-        "/api/dashboard/lpg/lpg-node-01/maintenance/complete",
-        json={"completed_by": "Ali", "tare_kg": 16.8, "rated_capacity_kg": 50.0},
-        headers=headers,
-    )
-    assert done.status_code == 200
-    assert done.json["status"] == "completed"
-    assert done.json["tare_kg"] == 16.8
-    assert done.json["stability"]["stable"] is True
-    assert any("UPDATE lpg_maintenance_sessions" in sql and params[1] == 16.8 for sql, params in db_state["executed"])
-
-
-def test_lpg_gas_baseline_requires_fresh_voltage_and_resets(staff_client, monkeypatch):
-    now = datetime.now(timezone.utc)
-    state = {"voltage": 0.5, "age_s": 5, "executed": []}
-
-    class Cursor:
-        def __init__(self):
-            self.sql = ""
-        def execute(self, sql, params=()):
-            self.sql = sql
-            state["executed"].append((sql, params))
-        def fetchone(self):
-            if "FROM device_registry" in self.sql:
-                return {"source_id": "lpg-node-01", "device_type": "lpg_edge_node", "source_kind": "physical",
-                        "label": "Main Dryer Bank LPG", "capacity_kg": 50.0, "status": "active"}
-            return None
-        def fetchall(self):
-            if "FROM sensor_telemetry" in self.sql:
-                ts = now - timedelta(seconds=state["age_s"])
-                return [{
-                    "record_id": "g1",
-                    "recorded_at": ts,
-                    "gateway_receipt_at": ts,
-                    "source_time_quality": "gateway_receipt",
-                    "quality_metadata": json.dumps({"weight_valid": True}),
-                    "data_payload": json.dumps({"voltage": state["voltage"], "gross_weight_kg": 40.0}),
-                }]
-            return []
-        def __enter__(self):
-            return self
-        def __exit__(self, *_):
-            return False
-
-    class Connection:
-        def cursor(self):
-            return Cursor()
-        def commit(self):
-            pass
-        def close(self):
-            pass
-
-    monkeypatch.setattr(dashboard, "get_db_connection", lambda: Connection())
-    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gateway-1", "secret"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda *_: {"status": "active", "gateway_id": "gateway-1", "branch_id": "branch-1"})
-
-    with staff_client.session_transaction() as signed:
-        csrf = signed["staff_csrf"]
-    headers = {"Origin": "http://localhost", "X-Staff-CSRF": csrf}
-
-    # Fresh clean-air capture succeeds and derives R0 = 18.0 kOhm at 0.5V / 20k RL / 5V Vcc
-    ok = staff_client.post("/api/dashboard/lpg/lpg-node-01/gas-baseline", json={"rl_kohm": 20.0, "vcc_v": 5.0}, headers=headers)
-    assert ok.status_code == 200
-    assert ok.json["status"] == "calibrated"
-    assert ok.json["mq6_ro_kohm"] == 18.0
-    assert ok.json["mq6_baseline_v"] == 0.5
-
-    # Stale sample (>60s) rejected with 409 for clean-air capture
-    state["age_s"] = 120
-    stale = staff_client.post("/api/dashboard/lpg/lpg-node-01/gas-baseline", json={}, headers=headers)
-    assert stale.status_code == 409
-
-    # Rejects invalid low or inverted thresholds (< 10 ppm warning, <= warn critical)
-    bad_low = staff_client.post(
-        "/api/dashboard/lpg/lpg-node-01/gas-baseline",
-        json={"gas_warn_ppm": 5.0, "gas_crit_ppm": 25.0, "save_settings_only": True},
-        headers=headers,
-    )
-    assert bad_low.status_code == 422
-
-    # Save alert limits (save_settings_only) succeeds without fresh clean-air sample when baseline already exists
-    monkeypatch.setattr(dashboard, "_lpg_device_context", lambda conn, sid: ({
-        "gateway_id": "gateway-1",
-        "device": {"source_id": sid, "device_type": "lpg_edge_node"},
-        "active_session": None,
-        "config": {
-            "mq6_vcc_v": 5.0,
-            "mq6_rl_kohm": 20.0,
-            "mq6_divider_ratio": 1.0,
-            "mq6_ro_kohm": 8.638,
-            "mq6_baseline_v": 0.94,
-            "gas_warn_ppm": 400.0,
-            "gas_crit_ppm": 1000.0,
-            "stability_tolerance_kg": 0.25,
-        },
-    }, None))
-    saved_limits = staff_client.post(
-        "/api/dashboard/lpg/lpg-node-01/gas-baseline",
-        json={"gas_warn_ppm": 20.0, "gas_crit_ppm": 80.0, "save_settings_only": True},
-        headers=headers,
-    )
-    assert saved_limits.status_code == 200
-    assert saved_limits.json["status"] == "updated"
-    assert saved_limits.json["gas_warn_ppm"] == 20.0
-    assert saved_limits.json["gas_crit_ppm"] == 80.0
-    assert saved_limits.json["mq6_ro_kohm"] == 8.638
-
-    # Explicit reset clears baseline cleanly
-    cleared = staff_client.post("/api/dashboard/lpg/lpg-node-01/gas-baseline", json={"reset": True}, headers=headers)
-    assert cleared.status_code == 200
-    assert cleared.json["status"] == "cleared"
-    assert cleared.json["mq6_ro_kohm"] is None
-
-
 def test_live_notifications_suppresses_low_lpg_during_maintenance_but_keeps_gas_alerts():
     snapshot = {
         "checked_at": "2026-11-15T09:00:00Z",
@@ -941,9 +594,6 @@ def test_overview_analytics_endpoint_handles_periods_and_cross_midnight_runtime(
     monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
     monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
     monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gid: {"gateway_id": "gw-1", "status": "active", "branch_id": "br-1"})
-    monkeypatch.setattr(dashboard, "_load_lpg_node_extras", lambda conn, gid: ({
-        "lpg-01": {"mq6_vcc_v": 5.0, "mq6_rl_kohm": 20.0, "mq6_divider_ratio": 1.0, "mq6_ro_kohm": 10.0, "mq6_baseline_v": 0.5}
-    }, {}))
 
     day_resp = staff_client.get("/api/dashboard/overview/analytics?period=day")
     assert day_resp.status_code == 200
@@ -967,10 +617,8 @@ def test_overview_analytics_endpoint_handles_periods_and_cross_midnight_runtime(
     by_machine = {m["source_id"]: m for m in day["machines"]}
     assert by_machine["washer-01"]["cycles_by_program"] == {"p_abc123456789": 1}
     assert by_machine["dryer-01"]["cycles_by_program"] == {"hot": 1}
-    assert day["gas_series"]["aggregation_mode"] == "single_node"
-    assert day["gas_series"]["node_count"] == 1
-    assert day["gas_series"]["series"][10]["avg_ppm"] is not None
-    assert day["gas_series"]["series"][0]["avg_ppm"] is None
+    assert "avg_gas_ppm" not in day["summary"]
+    assert "gas_series" not in day
     assert day["complaints"] == {"implemented": False, "source": "deferred_customer_app", "total": None, "series": []}
 
     week_resp = staff_client.get("/api/dashboard/overview/analytics?period=week")
@@ -984,59 +632,6 @@ def test_overview_analytics_endpoint_handles_periods_and_cross_midnight_runtime(
     assert month_resp.status_code == 200
     assert month_resp.json["granularity"] == "day"
     assert len(month_resp.json["revenue_series"]) == 30
-
-
-def test_overview_analytics_gas_multi_node_averaging_and_uncalibrated_gaps():
-    now_utc = datetime(2026, 11, 15, 3, 10, tzinfo=timezone.utc)  # 11:10 MYT
-    nodes = [
-        {"source_id": "lpg-01", "device_type": "lpg_edge_node", "label": "Node 1"},
-        {"source_id": "lpg-02", "device_type": "lpg_edge_node", "label": "Node 2"},
-        {"source_id": "lpg-03", "device_type": "lpg_edge_node", "label": "Node 3"},
-    ]
-    # All calibrated identically so voltage -> ppm math is identical; test unequal sample weighting per bucket!
-    cfg = {"mq6_vcc_v": 5.0, "mq6_rl_kohm": 20.0, "mq6_divider_ratio": 1.0, "mq6_ro_kohm": 10.0, "mq6_baseline_v": 0.5}
-
-    from pi5 import lpg_interpreter
-    ppm_low = lpg_interpreter.estimate_mq6_telemetry(0.6, cfg)["estimated_ppm"]
-    ppm_high = lpg_interpreter.estimate_mq6_telemetry(2.0, cfg)["estimated_ppm"]
-
-    # Node 1 has 9 samples at ppm_low in 10:00 MYT (02:00 UTC); Node 2 has 1 sample at ppm_high in 10:00 MYT.
-    # Node 3 is calibrated but silent. Average in 10:00 MYT MUST be equal mean of node means ((ppm_low + ppm_high)/2),
-    # NOT sample-count weighted toward Node 1.
-    telemetry = [{"source_id": "lpg-01", "recorded_at": datetime(2026, 11, 15, 2, i), "voltage": 0.6} for i in range(1, 10)]
-    telemetry.append({"source_id": "lpg-02", "recorded_at": datetime(2026, 11, 15, 2, 30), "voltage": 2.0})
-
-    multi = dashboard._aggregate_overview_analytics(
-        period="day",
-        machines=[],
-        lpg_nodes=nodes[:2],
-        lpg_configs={"lpg-01": cfg, "lpg-02": cfg},
-        cycle_rows=[],
-        daily_runtime_rows=[],
-        telemetry_rows=telemetry,
-        now_utc=now_utc,
-    )
-    assert multi["gas_series"]["aggregation_mode"] == "multi_node_average"
-    assert multi["gas_series"]["node_count"] == 2
-    bucket_10 = multi["gas_series"]["series"][10]
-    assert bucket_10["contributing_nodes"] == 2
-    assert bucket_10["avg_ppm"] == pytest.approx(round((ppm_low + ppm_high) / 2.0, 1), abs=0.2)
-    assert multi["gas_series"]["series"][9]["avg_ppm"] is None  # empty bucket stays null
-
-    uncal = dashboard._aggregate_overview_analytics(
-        period="day",
-        machines=[],
-        lpg_nodes=[nodes[0]],
-        lpg_configs={"lpg-01": {"mq6_vcc_v": 5.0}},
-        cycle_rows=[],
-        daily_runtime_rows=[],
-        telemetry_rows=telemetry,
-        now_utc=now_utc,
-    )
-    assert uncal["gas_series"]["aggregation_mode"] == "uncalibrated"
-    assert uncal["gas_series"]["node_count"] == 0
-    assert uncal["summary"]["avg_gas_ppm"] is None
-    assert all(pt["avg_ppm"] is None for pt in uncal["gas_series"]["series"])
 
 
 def test_telemetry_history_query_validation_and_cutoffs():
@@ -1087,7 +682,7 @@ def test_dashboard_history_inactive_gateway_returns_empty_paged_response(monkeyp
 
     monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
     monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "unpaired"})
+    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "revoked"})
 
     resp = staff_client.get("/api/dashboard/history?category=machine&period=week&delivery=pending&page=2")
     assert resp.status_code == 200
@@ -1257,4 +852,81 @@ def test_dashboard_history_filters_by_category_period_delivery_and_paginates(mon
     assert b4["total"] == 5
     assert all(rec["source_id"] == "washer-sim-01" for rec in b4["records"])
     assert any("source_kind=%s" in q[0] and "source_id IS NOT NULL" in q[0] for q in recorded_queries)
+
+
+def test_dashboard_snapshot_enriches_machine_extras_and_stats_supports_all(monkeypatch, staff_client):
+    now = datetime(2026, 11, 15, 10, 0, 0)
+
+    class FakeCursor:
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, sql, params=None):
+            if "FROM device_registry" in sql:
+                if "source_kind='simulated'" in sql:
+                    self._rows = [{"source_id": "washer-sim-01"}]
+                else:
+                    self._rows = [{
+                        "source_id": "washer-sim-01",
+                        "device_type": "washer",
+                        "source_kind": "simulated",
+                        "label": "Washer 1",
+                        "capacity_kg": 10.0,
+                        "status": "active",
+                    }]
+            elif "FROM edge_condition_states" in sql:
+                self._rows = [{"source_id": "washer-sim-01", "active_episode_id": "ep-1"}]
+            elif "FROM machine_commands" in sql:
+                self._rows = [{
+                    "command_id": "cmd-1",
+                    "source_id": "washer-sim-01",
+                    "action": "start",
+                    "status": "acknowledged",
+                    "reason": None,
+                    "issued_at": now,
+                }]
+            elif "FROM machine_cycles" in sql:
+                self._rows = []
+            elif "FROM machine_cycle_daily_runtime" in sql:
+                self._rows = []
+            elif "FROM sensor_telemetry" in sql:
+                self._rows = []
+            else:
+                self._rows = []
+
+        def fetchall(self):
+            return list(self._rows)
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
+    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
+    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda _c, _id: {
+        "gateway_id": "gw-1", "branch_id": "br-1", "status": "active",
+    })
+
+    snap = dashboard._dashboard_snapshot()
+    assert len(snap["devices"]) == 1
+    dev = snap["devices"][0]
+    assert dev["active_incidents_count"] == 1
+    assert len(dev["recent_commands"]) == 1
+    assert dev["recent_commands"][0]["command_id"] == "cmd-1"
+
+    stats_res = staff_client.get("/api/dashboard/machines/washer-sim-01/statistics?period=all")
+    assert stats_res.status_code == 200
+    assert stats_res.get_json()["period"] == "all"
 

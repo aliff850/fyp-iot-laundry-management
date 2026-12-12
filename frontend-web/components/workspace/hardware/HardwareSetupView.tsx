@@ -6,14 +6,21 @@ import { pollClaimStatusAction } from "@/app/branches/[branchId]/hardware-setup/
 import { PairingCodeCard } from "@/components/workspace/hardware/PairingCodeCard";
 import { FingerprintComparisonCard } from "@/components/workspace/hardware/FingerprintComparisonCard";
 import { GatewayStatusCard } from "@/components/workspace/hardware/GatewayStatusCard";
+import { CommissionedDevicesCard } from "@/components/workspace/hardware/CommissionedDevicesCard";
 import { PendingDiscoveriesList } from "@/components/workspace/hardware/PendingDiscoveriesList";
-import type { GatewayItem, GatewayClaimItem, DeviceDiscoveryItem } from "@/lib/auth/business";
+import type {
+  BranchDeviceItem,
+  GatewayItem,
+  GatewayClaimItem,
+  DeviceDiscoveryItem,
+} from "@/lib/auth/business";
 
 interface HardwareSetupViewProps {
   branchId: string;
   initialGateways: GatewayItem[];
   initialClaim: GatewayClaimItem | null;
   initialDiscoveries: DeviceDiscoveryItem[];
+  initialDevices: BranchDeviceItem[];
   isOwner: boolean;
 }
 
@@ -22,36 +29,61 @@ export function HardwareSetupView({
   initialGateways,
   initialClaim,
   initialDiscoveries,
+  initialDevices,
   isOwner,
 }: HardwareSetupViewProps) {
   const router = useRouter();
-  const [claim, setClaim] = useState<GatewayClaimItem | null>(initialClaim);
+  const [polledClaim, setPolledClaim] = useState<GatewayClaimItem | null>(null);
+  const [postConfirmPollRemaining, setPostConfirmPollRemaining] = useState(0);
   const activeGateway = initialGateways.find((g) => g.status === "active") || null;
+  const hasLiveDevices = initialDevices.some((d) => d.status !== "retired");
+  const claim =
+    polledClaim && initialClaim && polledClaim.claim_id === initialClaim.claim_id
+      ? polledClaim
+      : initialClaim;
+  const claimId = claim?.claim_id ?? null;
+  const claimStatus = claim?.status ?? null;
+  const isSyncingPostConfirm = postConfirmPollRemaining > 0 && !hasLiveDevices;
 
-  // Poll for claim status changes if claim is active or redeemed_pending
   const pollClaim = useCallback(async () => {
-    if (!claim?.claim_id) return;
+    if (!claimId) return;
     try {
-      const updated = await pollClaimStatusAction(branchId, claim.claim_id);
+      const updated = await pollClaimStatusAction(branchId, claimId);
       if (updated) {
-        setClaim(updated);
+        setPolledClaim(updated);
         if (updated.status === "confirmed") {
+          setPostConfirmPollRemaining(5);
           router.refresh();
         }
       }
     } catch {
-      // Ignore background poll errors
+      // Ignore transient poll errors
     }
-  }, [branchId, claim?.claim_id, router]);
+  }, [branchId, claimId, router]);
 
   useEffect(() => {
-    if (claim && (claim.status === "issued" || claim.status === "redeemed_pending")) {
+    if (claimId && (claimStatus === "issued" || claimStatus === "redeemed_pending")) {
       const interval = setInterval(pollClaim, 4000);
       return () => clearInterval(interval);
     }
-  }, [claim, pollClaim]);
+  }, [claimId, claimStatus, pollClaim]);
+
+  // Brief post-confirmation refresh window while Pi's sync_worker pushes its local fleet
+  useEffect(() => {
+    if (!isSyncingPostConfirm) return;
+    const timer = setTimeout(() => {
+      router.refresh();
+      setPostConfirmPollRemaining((prev) => Math.max(0, prev - 1));
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [isSyncingPostConfirm, postConfirmPollRemaining, router]);
 
   const handleRefresh = () => {
+    router.refresh();
+  };
+
+  const handleGatewayConfirmed = () => {
+    setPostConfirmPollRemaining(5);
     router.refresh();
   };
 
@@ -63,7 +95,7 @@ export function HardwareSetupView({
           branchId={branchId}
           claim={claim}
           isOwner={isOwner}
-          onConfirmed={handleRefresh}
+          onConfirmed={handleGatewayConfirmed}
           onCancelled={handleRefresh}
         />
       )}
@@ -86,13 +118,25 @@ export function HardwareSetupView({
         onRevoked={handleRefresh}
       />
 
-      {/* 4. Pending Device Discoveries */}
-      <PendingDiscoveriesList
+      {/* 4. Commissioned Branch Devices (synced from Pi 5) */}
+      <CommissionedDevicesCard
         branchId={branchId}
-        discoveries={initialDiscoveries}
+        devices={initialDevices}
+        hasActiveGateway={Boolean(activeGateway)}
+        syncingPostConfirm={isSyncingPostConfirm}
         isOwner={isOwner}
-        onRefresh={handleRefresh}
+        onChanged={handleRefresh}
       />
+
+      {/* 5. Legacy Pending Cloud Discoveries (shown only if any exist) */}
+      {initialDiscoveries.length > 0 && (
+        <PendingDiscoveriesList
+          branchId={branchId}
+          discoveries={initialDiscoveries}
+          isOwner={isOwner}
+          onRefresh={handleRefresh}
+        />
+      )}
     </div>
   );
 }

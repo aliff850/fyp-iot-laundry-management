@@ -6,11 +6,14 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
 
 from branches import _membership
 from lpg_operations import (
     _gas_interpretation_from_observation,
     _project_safety_observation,
+    _resolve_low_lpg_band,
     _utc_dt,
     _utc_iso,
 )
@@ -27,6 +30,67 @@ router = APIRouter()
 MACHINE_FRESH_WINDOW_SECONDS = 45
 MACHINE_TYPES = ("washer", "dryer", "washer_dryer")
 PERMITTED_ROLES = ("owner", "branch_manager", "machine_maintenance", "lpg_maintenance")
+MAX_READ_MARKERS = 200
+
+_CUSTOMER_REPORT_CATEGORY_LABELS: dict[str, str] = {
+    "machine_stopped": "Stopped mid-cycle",
+    "payment_issue": "Payment or start failure",
+    "door_locked": "Door / lid stuck",
+    "leak_or_noise": "Leak or unusual noise",
+    "not_heating": "Not drying / heating",
+    "damaged_or_dirty": "Damaged or dirty",
+    "wont_start": "Won't start",
+    "other": "Issue reported",
+}
+
+
+def _is_remote_test_run_active(row: dict[str, Any], state: str, now: datetime) -> bool:
+    """Return True when a live RUNNING machine was started remotely via operator command."""
+    if state != "RUNNING":
+        return False
+    actor_id = row.get("last_start_actor_id")
+    start_at = _utc_dt(row.get("last_start_at"))
+    if not actor_id or start_at is None:
+        return False
+    if (now - start_at) > timedelta(hours=3):
+        return False
+    last_cycle_finished = _utc_dt(row.get("last_cycle_finished_at"))
+    if last_cycle_finished is not None and start_at < (last_cycle_finished - timedelta(seconds=10)):
+        return False
+    return True
+
+
+class MarkNotificationsReadRequest(BaseModel):
+    last_read_at: datetime | None = None
+    read_event_markers: dict[str, str] = Field(default_factory=dict)
+
+
+def _sanitize_read_markers(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_val in raw.items():
+        if len(cleaned) >= MAX_READ_MARKERS:
+            break
+        if not isinstance(raw_key, str) or not isinstance(raw_val, str):
+            continue
+        key = raw_key.strip()[:200]
+        val = raw_val.strip()[:64]
+        if key and val:
+            cleaned[key] = val
+    return cleaned
+
+
+def _load_user_read_state(conn, user_id: UUID) -> tuple[str | None, dict[str, str]]:
+    row = conn.execute(
+        """select last_read_at, read_event_markers
+           from public.user_notification_states
+           where user_id = %s""",
+        (user_id,),
+    ).fetchone()
+    if not isinstance(row, dict):
+        return None, {}
+    return _utc_iso(_utc_dt(row.get("last_read_at"))), _sanitize_read_markers(row.get("read_event_markers"))
 
 
 def _format_program_label(program_id: Any, programs: dict[str, Any] | None = None) -> str | None:
@@ -149,6 +213,7 @@ def _build_machine_summaries_and_events(
         program_id = settings.get("program_id") if isinstance(settings, dict) else None
         sample_dt = gateway_seen_at or cloud_seen_at
         sample_at_iso = _utc_iso(sample_dt) or checked_at_iso
+        is_test_run = _is_remote_test_run_active(row, state, now) if fresh else False
 
         devices.append({
             "branch_id": branch_id_str,
@@ -158,6 +223,7 @@ def _build_machine_summaries_and_events(
             "type": row["device_type"],
             "status": str(row.get("status") or "active"),
             "maintenance_mode": state == "MAINTENANCE",
+            "is_test_run": is_test_run,
             "freshness": freshness,
             "state": state,
             "fault_code": fault_code,
@@ -214,7 +280,12 @@ def _build_machine_summaries_and_events(
             })
         elif state == "RUNNING":
             prog = _format_program_label(program_id, programs)
-            detail = f"{label} is running {prog}" if prog else f"{label} is running"
+            if is_test_run:
+                title = "Test run started"
+                detail = f"Test run with {label} started {prog}" if prog else f"Test run with {label} started"
+            else:
+                title = "Machine running"
+                detail = f"{label} is running {prog}" if prog else f"{label} is running"
             events.append({
                 "id": f"live:{branch_id_str}:machine:{source_id}:running",
                 "branch_id": branch_id_str,
@@ -222,10 +293,11 @@ def _build_machine_summaries_and_events(
                 "category": "machine",
                 "kind": "machine_running",
                 "severity": "info",
-                "title": "Machine running",
+                "title": title,
                 "detail": detail,
                 "source_id": source_id,
                 "device_label": label,
+                "is_test_run": is_test_run,
                 "occurred_at": sample_at_iso,
                 "active": True,
             })
@@ -259,10 +331,27 @@ def _build_lpg_summaries_and_events(
         fresh = bool(obs and obs.get("freshness") == "fresh")
         live_ok = bool(obs and obs.get("freshness") in ("fresh", "stale"))
         values = (obs or {}).get("values") or {}
-        gas_info = _gas_interpretation_from_observation(obs)
+        raw_branch_alerts = row.get("branch_lpg_alert_settings")
+        if isinstance(raw_branch_alerts, dict):
+            lpg_cfg = {
+                "gas_warn_ppm": raw_branch_alerts.get("gas_warn_ppm"),
+                "gas_crit_ppm": raw_branch_alerts.get("gas_crit_ppm"),
+                "low_lpg_warn_kg": raw_branch_alerts.get("low_lpg_warn_kg"),
+                "low_lpg_crit_kg": raw_branch_alerts.get("low_lpg_crit_kg"),
+            }
+        else:
+            lpg_cfg = {
+                "gas_warn_ppm": row.get("gas_warn_ppm"),
+                "gas_crit_ppm": row.get("gas_crit_ppm"),
+                "low_lpg_warn_kg": row.get("low_lpg_warn_kg"),
+                "low_lpg_crit_kg": row.get("low_lpg_crit_kg"),
+            }
+        gas_info = _gas_interpretation_from_observation(obs, lpg_cfg)
         ppm_calibrated = bool(gas_info.get("ppm_calibrated"))
         sample_at_iso = (obs or {}).get("sample_at") or checked_at_iso
         pct = values.get("lpg_percent") if live_ok else None
+        weight_kg = values.get("lpg_weight_kg") if live_ok else None
+        low_band = _resolve_low_lpg_band(values, lpg_cfg) if (live_ok and not is_maint) else None
 
         devices.append({
             "branch_id": branch_id_str,
@@ -301,8 +390,19 @@ def _build_lpg_summaries_and_events(
 
         active_inc_id = str(row["active_incident_id"]) if row.get("active_incident_id") else None
 
-        if live_ok and not is_maint and isinstance(pct, (int, float)) and math.isfinite(pct):
-            if pct < 5:
+        if live_ok and not is_maint and low_band in ("critical", "low"):
+            has_weight = isinstance(weight_kg, (int, float)) and math.isfinite(weight_kg)
+            using_weight_cfg = lpg_cfg.get("low_lpg_warn_kg") is not None or lpg_cfg.get("low_lpg_crit_kg") is not None
+            detail_val = (
+                f"{label} at {weight_kg:.2f} kg remaining"
+                if (using_weight_cfg and has_weight)
+                else (
+                    f"{label} at {pct:.1f}% remaining"
+                    if isinstance(pct, (int, float)) and math.isfinite(pct)
+                    else f"{label} below configured LPG threshold"
+                )
+            )
+            if low_band == "critical":
                 events.append({
                     "id": f"live:{branch_id_str}:lpg:{source_id}:critical",
                     "branch_id": branch_id_str,
@@ -311,14 +411,14 @@ def _build_lpg_summaries_and_events(
                     "kind": "lpg_critical",
                     "severity": "negative",
                     "title": "LPG gas critically low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "source_id": source_id,
                     "device_label": label,
                     "incident_id": active_inc_id,
                     "occurred_at": sample_at_iso,
                     "active": True,
                 })
-            elif pct < 15:
+            elif low_band == "low":
                 events.append({
                     "id": f"live:{branch_id_str}:lpg:{source_id}:low",
                     "branch_id": branch_id_str,
@@ -327,7 +427,7 @@ def _build_lpg_summaries_and_events(
                     "kind": "lpg_low",
                     "severity": "warning",
                     "title": "LPG gas level low",
-                    "detail": f"{label} at {pct:.1f}% remaining",
+                    "detail": detail_val,
                     "source_id": source_id,
                     "device_label": label,
                     "incident_id": active_inc_id,
@@ -390,6 +490,8 @@ def _build_cycle_events(
         outcome = str(row.get("outcome") or "").strip().lower()
         prog = _format_program_label(row.get("program_id")) or "cycle"
         dur_s = int(row.get("running_seconds") or 0)
+        is_test_run = bool(row.get("is_test_run"))
+        prefix = f"Test run with {label}" if is_test_run else label
         occurred_at = (
             _utc_iso(_utc_dt(row.get("finished_at")))
             or _utc_iso(_utc_dt(row.get("started_at")))
@@ -397,14 +499,17 @@ def _build_cycle_events(
         )
 
         if outcome in ("fault", "faulted", "error"):
-            kind, severity, title = "machine_fault", "negative", "Machine fault"
-            detail = f"{label} stopped with fault during {prog} ({dur_s} s)"
+            kind, severity = "machine_fault", "negative"
+            title = "Test run fault" if is_test_run else "Machine fault"
+            detail = f"{prefix} stopped with fault during {prog} ({dur_s} s)"
         elif outcome == "completed":
-            kind, severity, title = "machine_completed", "positive", "Cycle completed"
-            detail = f"{label} finished {prog} ({dur_s} s)"
+            kind, severity = "machine_completed", "positive"
+            title = "Test run completed" if is_test_run else "Cycle completed"
+            detail = f"{prefix} finished {prog} ({dur_s} s)"
         else:
-            kind, severity, title = "machine_stopped", "neutral", "Cycle stopped"
-            detail = f"{label} stopped {prog} ({dur_s} s)"
+            kind, severity = "machine_stopped", "neutral"
+            title = "Test run stopped" if is_test_run else "Cycle stopped"
+            detail = f"{prefix} stopped {prog} ({dur_s} s)"
 
         events.append({
             "id": f"cycle:{branch_id_str}:{row['cycle_id']}:{outcome or 'event'}",
@@ -417,9 +522,66 @@ def _build_cycle_events(
             "detail": detail,
             "source_id": source_id,
             "device_label": label,
+            "is_test_run": is_test_run,
             "occurred_at": occurred_at,
             "active": False,
         })
+    return events
+
+
+def _build_customer_report_events(
+    rows: list[dict[str, Any]],
+    branch_names: dict[UUID, str],
+    checked_at_iso: str,
+) -> list[dict[str, Any]]:
+    """Build non-PII machine-domain notification events from customer problem reports."""
+    events: list[dict[str, Any]] = []
+    for row in rows:
+        report_id = str(row["id"])
+        branch_id = row["branch_id"]
+        branch_id_str = str(branch_id)
+        branch_name = branch_names.get(branch_id, "Branch")
+        source_id = str(row.get("source_id") or "")
+        asset_name = str(row.get("asset_name") or source_id or "Machine").strip()
+        ref_code = str(row.get("reference_code") or "RPT").strip()
+        category_key = str(row.get("category") or "other").strip().lower()
+        cat_label = _CUSTOMER_REPORT_CATEGORY_LABELS.get(
+            category_key, category_key.replace("_", " ").capitalize()
+        )
+        status = str(row.get("status") or "received").strip().lower()
+        active = status in ("received", "investigating")
+        if active:
+            severity = "warning"
+            title = "Customer report received"
+            detail = f"{asset_name} — {cat_label} ({ref_code})"
+        elif status == "resolved":
+            severity = "positive"
+            title = "Customer report resolved"
+            detail = f"{asset_name} — {cat_label} ({ref_code}) resolved"
+        else:
+            severity = "neutral"
+            title = "Customer report dismissed"
+            detail = f"{asset_name} — {cat_label} ({ref_code}) dismissed"
+
+        events.append(
+            {
+                "id": f"report:{report_id}",
+                "branch_id": branch_id_str,
+                "branch_name": branch_name,
+                "category": "machine",
+                "kind": "customer_report",
+                "severity": severity,
+                "title": title,
+                "detail": detail,
+                "source_id": source_id,
+                "device_label": asset_name,
+                "report_id": report_id,
+                "reference_code": ref_code,
+                "href": f"/branches/{branch_id_str}/customer-reports",
+                "occurred_at": _utc_iso(_utc_dt(row.get("created_at"))) or checked_at_iso,
+                "active": active,
+            }
+        )
     return events
 
 
@@ -676,6 +838,7 @@ def get_notifications(
             conn, user["id"], organization_id, role, branch_id
         )
         rolled_schedules: list[tuple[UUID, list[dict[str, Any]]]] = []
+        saved_last_read_at, saved_read_markers = _load_user_read_state(conn, user["id"])
 
         if not target_branch_ids:
             return {
@@ -685,6 +848,8 @@ def get_notifications(
                 "branches": branches,
                 "devices": [],
                 "events": [],
+                "last_read_at": saved_last_read_at,
+                "read_event_markers": saved_read_markers,
             }
 
         devices: list[dict[str, Any]] = []
@@ -698,7 +863,10 @@ def get_notifications(
             machine_rows = conn.execute(
                 """select d.id, d.branch_id, d.source_id, d.device_type, d.source_kind, d.label, d.status,
                           m.state_payload, m.cloud_seen_at, m.gateway_seen_at,
-                          inc.id as active_incident_id
+                          inc.id as active_incident_id,
+                          last_start.actor_user_id as last_start_actor_id,
+                          last_start.start_at as last_start_at,
+                          last_cycle.finished_at as last_cycle_finished_at
                    from public.devices d
                    left join public.machine_latest m on m.device_id = d.id
                    left join lateral (
@@ -708,6 +876,23 @@ def get_notifications(
                        order by inc.opened_at desc
                        limit 1
                    ) inc on true
+                   left join lateral (
+                       select c.actor_user_id,
+                              coalesce(c.result_at, c.dispatched_at, c.issued_at) as start_at
+                       from public.machine_commands c
+                       where c.device_id = d.id
+                         and c.action = 'start'
+                         and c.status = 'succeeded'
+                       order by coalesce(c.result_at, c.dispatched_at, c.issued_at) desc, c.id desc
+                       limit 1
+                   ) last_start on true
+                   left join lateral (
+                       select mc.finished_at
+                       from public.machine_cycles mc
+                       where mc.device_id = d.id
+                       order by mc.finished_at desc, mc.started_at desc
+                       limit 1
+                   ) last_cycle on true
                    where d.organization_id = %s
                      and d.branch_id = any(%s)
                      and d.status = 'active'
@@ -723,7 +908,17 @@ def get_notifications(
 
             cycle_rows = conn.execute(
                 """select c.cycle_id, c.branch_id, d.source_id, d.label, c.program_id,
-                          c.running_seconds, c.outcome, c.started_at, c.finished_at
+                          c.running_seconds, c.outcome, c.started_at, c.finished_at,
+                          exists (
+                              select 1
+                              from public.machine_commands mc
+                              where mc.device_id = c.device_id
+                                and mc.action = 'start'
+                                and mc.status = 'succeeded'
+                                and mc.actor_user_id is not null
+                                and coalesce(mc.result_at, mc.dispatched_at, mc.issued_at)
+                                    between c.started_at - interval '60 seconds' and c.finished_at
+                          ) as is_test_run
                    from public.machine_cycles c
                    join public.devices d on d.id = c.device_id
                    where c.organization_id = %s
@@ -759,6 +954,18 @@ def get_notifications(
                 maint_cmd_rows, branch_names, machine_devs, checked_at_iso
             )
             events.extend(maint_cmd_events)
+
+            report_rows = conn.execute(
+                """select id, reference_code, branch_id, source_id, asset_name,
+                          category, status, created_at
+                   from public.customer_reports
+                   where organization_id = %s
+                     and branch_id = any(%s)
+                   order by created_at desc, id desc
+                   limit %s""",
+                (organization_id, target_branch_ids, limit),
+            ).fetchall()
+            events.extend(_build_customer_report_events(report_rows, branch_names, checked_at_iso))
 
             today_myt = now.astimezone(BUSINESS_TIMEZONE).date()
             today_iso = today_myt.isoformat()
@@ -824,8 +1031,10 @@ def get_notifications(
                 """select d.id, d.branch_id, d.source_id, d.source_kind, d.label, d.capacity_kg, d.status,
                           o.record_id, o.gateway_receipt_at, o.source_recorded_at,
                           o.cloud_received_at, o.payload, o.quality,
+                          b.lpg_alert_settings as branch_lpg_alert_settings,
                           inc.id as active_incident_id
                    from public.devices d
+                   join public.branches b on b.id = d.branch_id and b.organization_id = d.organization_id
                    left join public.lpg_latest o on o.device_id = d.id
                    left join lateral (
                        select id from public.incidents inc
@@ -918,4 +1127,53 @@ def get_notifications(
         "branches": branches,
         "devices": devices,
         "events": events[:limit],
+        "last_read_at": saved_last_read_at,
+        "read_event_markers": saved_read_markers,
+    }
+
+
+@router.post("/notifications/read")
+def mark_notifications_read(body: MarkNotificationsReadRequest, user=Depends(_user)):
+    now = datetime.now(timezone.utc)
+    requested_dt = _utc_dt(body.last_read_at)
+    if requested_dt is None:
+        target_dt = now
+    else:
+        max_allowed = now + timedelta(seconds=5)
+        target_dt = requested_dt if requested_dt <= max_allowed else now
+    clean_markers = _sanitize_read_markers(body.read_event_markers)
+
+    with _database() as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active":
+            raise HTTPException(403, "An active membership is required")
+        role = member["role"]
+        if role not in PERMITTED_ROLES:
+            raise HTTPException(403, f"Action not permitted for role {role}")
+
+        row = conn.execute(
+            """insert into public.user_notification_states
+               (user_id, last_read_at, read_event_markers, updated_at)
+               values (%s, %s, %s, now())
+               on conflict (user_id) do update set
+                   last_read_at = greatest(
+                       coalesce(public.user_notification_states.last_read_at, '-infinity'::timestamptz),
+                       excluded.last_read_at
+                   ),
+                   read_event_markers = excluded.read_event_markers,
+                   updated_at = now()
+               returning last_read_at, read_event_markers""",
+            (user["id"], target_dt, Jsonb(clean_markers)),
+        ).fetchone()
+
+    saved_dt = _utc_iso(_utc_dt(row.get("last_read_at"))) if isinstance(row, dict) else _utc_iso(target_dt)
+    saved_markers = (
+        _sanitize_read_markers(row.get("read_event_markers"))
+        if isinstance(row, dict)
+        else clean_markers
+    )
+    return {
+        "ok": True,
+        "last_read_at": saved_dt,
+        "read_event_markers": saved_markers,
     }

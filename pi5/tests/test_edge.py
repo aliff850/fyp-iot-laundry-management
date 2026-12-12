@@ -20,6 +20,7 @@ def test_sync_iteration_keeps_machine_state_commands_and_cycles():
     run_worker_iteration(worker)
     assert worker.mock_calls == [
         call.refresh_gateway_state(),
+        call.sync_local_devices(),
         call.sync_machine_operations(),
         call.sync_lpg_operations(),
         call.sync_lpg_presence(),
@@ -127,6 +128,51 @@ def test_sync_machine_operations_accepts_delete_program_command(monkeypatch):
     assert inserts[0][1][0] == cmd_id
     assert inserts[0][1][3] == "delete_program"
     assert json.loads(inserts[0][1][4]) == {"program_id": "p_abcdef012345"}
+    write_conn.commit.assert_called_once()
+
+
+def test_sync_machine_operations_mirrors_demo_checkout_confirmation(monkeypatch):
+    worker = EdgeSyncWorker()
+    worker.status = "active"
+    worker.gateway_id = "gateway-1"
+    worker.credential = "private-test-token"
+    read_conn = MagicMock()
+    read_cursor = read_conn.cursor.return_value.__enter__.return_value
+    read_cursor.fetchall.side_effect = [[], []]
+    write_conn = MagicMock()
+    write_cursor = write_conn.cursor.return_value.__enter__.return_value
+    write_cursor.fetchone.side_effect = [{"source_id": "washer-sim-01"}, None]
+    monkeypatch.setattr(worker, "get_state_db_connection", lambda: read_conn)
+    monkeypatch.setattr(worker, "get_db_connection", lambda: write_conn)
+    worker.session = MagicMock()
+    cmd_id = "11111111-1111-1111-1111-111111111111"
+    req_id = "22222222-2222-2222-2222-222222222222"
+    worker.session.get.return_value.json.return_value = {
+        "commands": [
+            {
+                "command_id": cmd_id,
+                "source_id": "washer-sim-01",
+                "action": "start",
+                "arguments": {"program_id": "quick", "settings_hash": "a" * 64},
+                "expires_at": "2099-01-01T00:00:00Z",
+                "demo_checkout": {
+                    "request_id": req_id,
+                    "confirmed_at": "2026-12-06T04:00:00Z",
+                },
+            }
+        ]
+    }
+
+    worker.sync_machine_operations()
+
+    updates = [
+        call.args for call in write_cursor.execute.call_args_list
+        if "UPDATE demo_checkouts" in call.args[0]
+    ]
+    assert len(updates) == 1
+    assert updates[0][1][1] == cmd_id
+    assert updates[0][1][2] == "gateway-1"
+    assert updates[0][1][3] == req_id
     write_conn.commit.assert_called_once()
 
 
