@@ -583,3 +583,274 @@ def test_report_endpoint_defaults_to_standard_summary_and_supports_opt_in_llm(mo
         assert llm_calls == 1
     finally:
         main.app.dependency_overrides.pop(_user, None)
+
+
+def test_biweek_period_report_and_owner_schedule_endpoints(monkeypatch):
+    from datetime import datetime, timezone
+
+    conn = MagicMock()
+    captured_sql: list[tuple[str, tuple]] = []
+
+    def execute(sql, params=()):
+        captured_sql.append((sql, params))
+        result = MagicMock()
+        if "from public.organizations" in sql:
+            result.fetchone.return_value = {"name": "SpinSense Laundry"}
+        elif "from public.branches where id =" in sql:
+            result.fetchone.return_value = {"id": BRANCH_A, "name": "MSU Shah Alam"}
+        elif "from public.profiles p" in sql:
+            result.fetchone.return_value = {"email": "owner@spinsense.app", "full_name": "Aliff"}
+        elif "insert into public.report_email_schedules" in sql:
+            result.fetchone.return_value = {
+                "enabled": params[2],
+                "interval_days": params[3],
+                "report_theme": params[4],
+                "next_due_at": params[5],
+                "last_sent_at": None,
+                "last_status": None,
+                "last_error": None,
+            }
+        elif "from public.report_email_schedules" in sql:
+            result.fetchone.return_value = None
+        else:
+            result.fetchall.return_value = []
+        return result
+
+    conn.execute.side_effect = execute
+    monkeypatch.setattr(
+        branch_reports,
+        "_membership",
+        lambda _c, _u: {
+            "organization_id": ORG_ID,
+            "organization_name": "SpinSense Laundry",
+            "state": "active",
+            "role": "owner",
+            "active": True,
+            "organization_state": "active",
+        },
+    )
+    monkeypatch.setattr(
+        branch_reports,
+        "_fetch_analytics_for_branches",
+        lambda **_kwargs: _sample_analytics(scope="all"),
+    )
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branch_reports, "_database", db)
+    main.app.dependency_overrides[_user] = lambda: {"id": USER_ID}
+    try:
+        client = TestClient(main.app)
+
+        biweek_res = client.post(
+            "/organization/reports/generate",
+            json={"branch_id": "all", "period": "biweek"},
+        )
+        assert biweek_res.status_code == 200
+        assert biweek_res.json()["period"] == "biweek"
+        assert biweek_res.json()["period_label"] == "Last 14 Days"
+
+        default_sched = client.get("/organization/reports/email-schedule")
+        assert default_sched.status_code == 200
+        assert default_sched.json()["enabled"] is False
+        assert default_sched.json()["interval_days"] == 7
+        assert default_sched.json()["report_theme"] == "dark"
+        assert default_sched.json()["recipient_email"] == "owner@spinsense.app"
+
+        saved_sched = client.put(
+            "/organization/reports/email-schedule",
+            json={"enabled": True, "interval_days": 14, "report_theme": "light"},
+        )
+        assert saved_sched.status_code == 200
+        saved_body = saved_sched.json()
+        assert saved_body["enabled"] is True
+        assert saved_body["interval_days"] == 14
+        assert saved_body["report_theme"] == "light"
+        assert saved_body["next_due_at"] is not None
+
+        insert_calls = [p for sql, p in captured_sql if "insert into public.report_email_schedules" in sql]
+        assert len(insert_calls) == 1
+        scheduled_due = insert_calls[0][5]
+        days_ahead = (scheduled_due - datetime.now(timezone.utc)).total_seconds() / 86400.0
+        assert 13.9 <= days_ahead <= 14.1
+
+        monkeypatch.delenv("GITHUB_DISPATCH_TOKEN", raising=False)
+        unconfigured_send = client.post(
+            "/organization/reports/email-schedule/send-now",
+            json={"interval_days": 14, "report_theme": "dark"},
+        )
+        assert unconfigured_send.status_code == 503
+
+        monkeypatch.setenv("GITHUB_DISPATCH_TOKEN", "ghp-test-token")
+        dispatched = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            dispatched["url"] = url
+            dispatched["headers"] = headers
+            dispatched["json"] = json
+            resp = MagicMock()
+            resp.status_code = 204
+            return resp
+
+        monkeypatch.setattr(branch_reports.httpx, "post", fake_post)
+        send_now = client.post(
+            "/organization/reports/email-schedule/send-now",
+            json={"interval_days": 14, "report_theme": "light"},
+        )
+        assert send_now.status_code == 200
+        assert send_now.json()["queued"] is True
+        assert send_now.json()["recipient_email"] == "owner@spinsense.app"
+        assert "scheduled-reports.yml/dispatches" in dispatched["url"]
+        assert dispatched["json"]["inputs"] == {
+            "organization_id": str(ORG_ID),
+            "interval_days": "14",
+            "report_theme": "light",
+            "send_mode": "manual",
+        }
+    finally:
+        main.app.dependency_overrides.pop(_user, None)
+
+
+def test_internal_scheduled_report_routes_enforce_secret_and_deliver_pdf(monkeypatch):
+    import base64
+
+    monkeypatch.setenv("SCHEDULED_REPORTS_CRON_SECRET", "super-cron-secret")
+    conn = MagicMock()
+    executed_updates: list[tuple[str, tuple]] = []
+
+    def execute(sql, params=()):
+        result = MagicMock()
+        if "from public.report_email_schedules s" in sql:
+            result.fetchall.return_value = [
+                {"organization_id": ORG_ID, "interval_days": 7, "report_theme": "dark"}
+            ]
+        elif "owner_email" in sql:
+            result.fetchone.return_value = {
+                "organization_name": "SpinSense Laundry",
+                "owner_name": "Aliff",
+                "owner_email": "owner@spinsense.app",
+            }
+        elif "from public.organizations where id = %s" in sql and "state" in sql:
+            result.fetchone.return_value = {
+                "id": ORG_ID,
+                "name": "SpinSense Laundry",
+                "state": "active",
+            }
+        elif "from public.organizations" in sql:
+            result.fetchone.return_value = {"name": "SpinSense Laundry"}
+        elif "update public.report_email_schedules" in sql:
+            executed_updates.append((sql, params))
+            result.fetchone.return_value = None
+        else:
+            result.fetchall.return_value = []
+        return result
+
+    conn.execute.side_effect = execute
+    monkeypatch.setattr(
+        branch_reports,
+        "_fetch_analytics_for_branches",
+        lambda **_kwargs: _sample_analytics(scope="all"),
+    )
+
+    llm_calls = 0
+
+    def fail_if_llm_called(_facts):
+        nonlocal llm_calls
+        llm_calls += 1
+        return {"summary": "unused", "source": "llm", "model": "unused", "fallback_reason": None}
+
+    monkeypatch.setattr(branch_reports, "synthesize_report_narrative", fail_if_llm_called)
+
+    captured_emails: list[dict] = []
+
+    def fake_send_email(**kwargs):
+        captured_emails.append(kwargs)
+        return {"status": "sent", "detail": "Scheduled PDF report sent via Brevo."}
+
+    monkeypatch.setattr(branch_reports, "send_transactional_email", fake_send_email)
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branch_reports, "_database", db)
+    client = TestClient(main.app)
+
+    unauthorized = client.get("/internal/scheduled-reports/due")
+    assert unauthorized.status_code == 403
+
+    wrong_secret = client.get(
+        "/internal/scheduled-reports/due",
+        headers={"X-Cron-Secret": "wrong-secret"},
+    )
+    assert wrong_secret.status_code == 403
+
+    due_res = client.get(
+        "/internal/scheduled-reports/due",
+        headers={"X-Cron-Secret": "super-cron-secret"},
+    )
+    assert due_res.status_code == 200
+    assert due_res.json() == {
+        "due": [
+            {"organization_id": str(ORG_ID), "interval_days": 7, "report_theme": "dark"}
+        ]
+    }
+
+    render_res = client.post(
+        "/internal/scheduled-reports/render-payload",
+        headers={"X-Cron-Secret": "super-cron-secret"},
+        json={"organization_id": str(ORG_ID), "interval_days": 14},
+    )
+    assert render_res.status_code == 200
+    assert render_res.json()["scope"] == "all"
+    assert render_res.json()["period"] == "biweek"
+    assert render_res.json()["narrative"]["source"] == "rule_based"
+    assert llm_calls == 0
+
+    bad_pdf = client.post(
+        "/internal/scheduled-reports/deliver",
+        headers={"X-Cron-Secret": "super-cron-secret"},
+        json={
+            "organization_id": str(ORG_ID),
+            "interval_days": 7,
+            "send_mode": "scheduled",
+            "pdf_base64": base64.b64encode(b"not-a-pdf").decode("ascii"),
+            "filename": "bad.pdf",
+        },
+    )
+    assert bad_pdf.status_code == 422
+
+    pdf_b64 = base64.b64encode(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF").decode("ascii")
+    deliver_sched = client.post(
+        "/internal/scheduled-reports/deliver",
+        headers={"X-Cron-Secret": "super-cron-secret"},
+        json={
+            "organization_id": str(ORG_ID),
+            "interval_days": 7,
+            "send_mode": "scheduled",
+            "pdf_base64": pdf_b64,
+            "filename": "SpinSense-All-Branches-7d.pdf",
+        },
+    )
+    assert deliver_sched.status_code == 200
+    assert deliver_sched.json()["sent"] is True
+    assert deliver_sched.json()["filename"] == "SpinSense-All-Branches-7d.pdf"
+    assert len(captured_emails) == 1
+    assert captured_emails[0]["attachments"][0]["content_type"] == "application/pdf"
+    assert captured_emails[0]["attachments"][0]["content_bytes"].startswith(b"%PDF-1.4")
+    assert "set next_due_at =" in executed_updates[0][0]
+
+    deliver_manual = client.post(
+        "/internal/scheduled-reports/deliver",
+        headers={"X-Cron-Secret": "super-cron-secret"},
+        json={
+            "organization_id": str(ORG_ID),
+            "interval_days": 30,
+            "send_mode": "manual",
+            "pdf_base64": pdf_b64,
+        },
+    )
+    assert deliver_manual.status_code == 200
+    assert "set next_due_at =" not in executed_updates[1][0]

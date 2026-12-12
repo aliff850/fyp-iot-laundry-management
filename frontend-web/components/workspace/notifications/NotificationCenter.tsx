@@ -771,7 +771,10 @@ export function NotificationCenter({
               )}
             </div>
 
-            <PushNotificationToggle variant="inline" />
+            <PushNotificationToggle
+              variant="inline"
+              onOpenSettings={() => setIsModalOpen(false)}
+            />
 
             {pollError && (
               <div className="border-b border-rule bg-negative/10 px-4 py-2.5 text-xs text-negative sm:px-5">

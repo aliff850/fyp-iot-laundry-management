@@ -1654,7 +1654,27 @@ export async function getBranchOverviewAnalytics(
   return { ok: true, value: result.value };
 }
 
-export type ReportPeriod = "week" | "month" | "all";
+export type ReportPeriod = "week" | "biweek" | "month" | "all";
+export type ReportEmailScheduleInterval = 7 | 14 | 30;
+export type ReportThemePreference = "dark" | "light";
+
+export interface ReportEmailSchedule {
+  enabled: boolean;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+  recipient_email: string | null;
+  next_due_at: string | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface ReportEmailSendNowResponse {
+  queued: boolean;
+  recipient_email: string;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}
 export type BranchHealthTier =
   | "healthy"
   | "fair"
@@ -1704,7 +1724,9 @@ export async function generateBranchReport(
   useLlm: boolean = false
 ): Promise<Result<BranchReportPayload>> {
   const safePeriod: ReportPeriod =
-    period === "week" || period === "month" || period === "all" ? period : "month";
+    period === "week" || period === "biweek" || period === "month" || period === "all"
+      ? period
+      : "month";
   const safeBranchId = branchId.trim() || "all";
   const result = await businessRequest<BranchReportPayload>(
     "/organization/reports/generate",
@@ -1727,6 +1749,42 @@ export async function generateBranchReport(
     return invalid();
   }
   return { ok: true, value: payload };
+}
+
+export async function getReportEmailSchedule(): Promise<Result<ReportEmailSchedule>> {
+  const result = await businessRequest<ReportEmailSchedule>("/organization/reports/email-schedule");
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.enabled !== "boolean") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function updateReportEmailSchedule(payload: {
+  enabled: boolean;
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}): Promise<Result<ReportEmailSchedule>> {
+  const result = await businessRequest<ReportEmailSchedule>(
+    "/organization/reports/email-schedule",
+    "PUT",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.enabled !== "boolean") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function sendReportEmailNow(payload: {
+  interval_days: ReportEmailScheduleInterval;
+  report_theme: ReportThemePreference;
+}): Promise<Result<ReportEmailSendNowResponse>> {
+  const result = await businessRequest<ReportEmailSendNowResponse>(
+    "/organization/reports/email-schedule/send-now",
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || result.value.queued !== true) return invalid();
+  return { ok: true, value: result.value };
 }
 
 export type BranchRecordsScope = "lpg" | "env" | "machines";

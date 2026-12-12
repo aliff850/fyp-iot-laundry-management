@@ -230,3 +230,98 @@ def test_notify_email_via_brevo_https_api_and_missing_sender_guard(monkeypatch):
     assert failed["status"] == "failed"
     assert "provider status 400: sender is not valid" in failed["detail"]
     assert "xkeysib-test-secret" not in failed["detail"]
+
+
+def test_build_scheduled_report_email_uses_spinsense_dark_theme():
+    subject, plain_text, html_doc = customer_notifications.build_scheduled_report_email(
+        organization_name="SpinSense Laundry",
+        period_label="Last 14 Days",
+        interval_days=14,
+        health_score=92,
+        health_tier_label="Strong Operational Health",
+        recipient_name="Aliff",
+        target_url="https://spinsense.vercel.app/branches",
+    )
+
+    assert "SpinSense Laundry" in subject
+    assert "Last 14 Days" in subject
+    assert "92% (Strong Operational Health)" in plain_text
+    assert "#121318" in html_doc
+    assert "#181a20" in html_doc
+    assert "#aa2a46" in html_doc
+    assert "Open SpinSense" in html_doc
+    assert "https://spinsense.vercel.app/branches" in html_doc
+    for legacy_blue in ("#0f172a", "#1e293b", "#0284c7", "#38bdf8", "#0369a1"):
+        assert legacy_blue not in html_doc
+
+
+def test_send_transactional_email_attaches_pdf_via_brevo_and_resend(monkeypatch):
+    import base64
+
+    pdf_bytes = b"%PDF-1.4\n%SpinSense-Test\n%%EOF"
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "spinsense.demo@gmail.com")
+
+    brevo_payload = {}
+
+    def fake_brevo(_url, headers=None, json=None, timeout=None):
+        brevo_payload["json"] = json
+        resp = MagicMock()
+        resp.status_code = 201
+        return resp
+
+    monkeypatch.setattr(customer_notifications.httpx, "post", fake_brevo)
+    res_brevo = customer_notifications.send_transactional_email(
+        to_email="owner@spinsense.app",
+        subject="Report",
+        plain_text="Attached",
+        html_body="<p>Attached</p>",
+        attachments=[
+            {
+                "filename": "report.pdf",
+                "content_bytes": pdf_bytes,
+                "content_type": "application/pdf",
+            }
+        ],
+    )
+    assert res_brevo["status"] == "sent"
+    assert brevo_payload["json"]["attachment"] == [
+        {
+            "name": "report.pdf",
+            "content": base64.b64encode(pdf_bytes).decode("ascii"),
+        }
+    ]
+
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    resend_payload = {}
+
+    def fake_resend(_url, headers=None, json=None, timeout=None):
+        resend_payload["json"] = json
+        resp = MagicMock()
+        resp.status_code = 200
+        return resp
+
+    monkeypatch.setattr(customer_notifications.httpx, "post", fake_resend)
+    res_resend = customer_notifications.send_transactional_email(
+        to_email="owner@spinsense.app",
+        subject="Report",
+        plain_text="Attached",
+        html_body="<p>Attached</p>",
+        attachments=[
+            {
+                "filename": "report.pdf",
+                "content_bytes": pdf_bytes,
+                "content_type": "application/pdf",
+            }
+        ],
+    )
+    assert res_resend["status"] == "sent"
+    assert resend_payload["json"]["attachments"] == [
+        {
+            "filename": "report.pdf",
+            "content": base64.b64encode(pdf_bytes).decode("ascii"),
+        }
+    ]

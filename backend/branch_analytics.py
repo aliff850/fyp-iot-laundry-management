@@ -15,8 +15,8 @@ from onboarding import _database, _user
 router = APIRouter()
 
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
-AnalyticsPeriod = Literal["day", "week", "month", "all"]
-PERIOD_DAYS: dict[str, int] = {"day": 1, "week": 7, "month": 30}
+AnalyticsPeriod = Literal["day", "week", "biweek", "month", "all"]
+PERIOD_DAYS: dict[str, int] = {"day": 1, "week": 7, "biweek": 14, "month": 30}
 
 
 def _finite_non_negative(value: Any) -> float | None:
@@ -931,7 +931,7 @@ def _fetch_analytics_for_branches(
     conn: Any,
     org_id: UUID,
     branch_ids: list[UUID],
-    period: Literal["day", "week", "month"],
+    period: AnalyticsPeriod,
     branch_id_label: str,
     branch_count: int | None = None,
     now_utc: datetime | None = None,

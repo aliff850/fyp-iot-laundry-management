@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import base64
+import binascii
+from datetime import datetime, timedelta, timezone
+import hmac
 import json
 import os
 import re
@@ -10,23 +13,41 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from branch_analytics import AnalyticsPeriod, _fetch_analytics_for_branches
 from branches import _membership
+from customer_notifications import (
+    _resolve_email_logo_url,
+    build_scheduled_report_email,
+    send_transactional_email,
+)
 from onboarding import _database, _user
 
 router = APIRouter()
 
-ReportPeriod = Literal["week", "month", "all"]
+ReportPeriod = Literal["week", "biweek", "month", "all"]
+ReportThemeMode = Literal["dark", "light"]
+ReportScheduleInterval = Literal[7, 14, 30]
 
 PERIOD_LABELS: dict[ReportPeriod, str] = {
     "week": "Last 7 Days",
+    "biweek": "Last 14 Days",
     "month": "Last 30 Days",
     "all": "All-Time",
 }
+
+INTERVAL_TO_PERIOD: dict[int, ReportPeriod] = {
+    7: "week",
+    14: "biweek",
+    30: "month",
+}
+
+DEFAULT_GITHUB_REPOSITORY = "aliff850/fyp-iot-laundry-management"
+DEFAULT_GITHUB_DISPATCH_REF = "dev"
+WORKFLOW_FILENAME = "scheduled-reports.yml"
 
 DEFAULT_LLM_MODEL = "openai/gpt-oss-20b"
 DEFAULT_LLM_TIMEOUT_SECONDS = 12.0
@@ -48,7 +69,7 @@ class GenerateBranchReportRequest(BaseModel):
     )
     period: ReportPeriod = Field(
         "month",
-        description="Restricted report timeframe: 'week' (7 days), 'month' (30 days), or 'all'.",
+        description="Restricted report timeframe: 'week' (7 days), 'biweek' (14 days), 'month' (30 days), or 'all'.",
     )
     use_llm: bool = Field(
         False,
@@ -573,58 +594,94 @@ def synthesize_report_narrative(facts: dict[str, Any]) -> dict[str, Any]:
         }
 
 
-@router.post("/organization/reports/generate")
-def generate_organization_report(
-    body: GenerateBranchReportRequest,
-    user=Depends(_user),
-):
+class ReportEmailScheduleUpdateRequest(BaseModel):
+    enabled: bool
+    interval_days: ReportScheduleInterval = 7
+    report_theme: ReportThemeMode = "dark"
+
+
+class ReportEmailSendNowRequest(BaseModel):
+    interval_days: ReportScheduleInterval = 7
+    report_theme: ReportThemeMode = "dark"
+
+
+class InternalRenderPayloadRequest(BaseModel):
+    organization_id: UUID
+    interval_days: ReportScheduleInterval = 7
+
+
+class InternalDeliverReportRequest(BaseModel):
+    organization_id: UUID
+    interval_days: ReportScheduleInterval = 7
+    send_mode: Literal["scheduled", "manual"] = "scheduled"
+    pdf_base64: str = Field(..., min_length=16, max_length=18_000_000)
+    filename: str | None = Field(default=None, max_length=160)
+    health_score: int | None = None
+    health_tier_label: str | None = Field(default=None, max_length=64)
+
+
+def _utc_iso(dt: datetime | None) -> str | None:
+    if not isinstance(dt, datetime):
+        return None
+    aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
+
+
+def _verify_scheduled_reports_cron(
+    x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret"),
+) -> None:
+    expected = os.getenv("SCHEDULED_REPORTS_CRON_SECRET", "").strip()
+    if not expected:
+        raise HTTPException(503, "Scheduled reports cron secret is not configured")
+    if not x_cron_secret or not hmac.compare_digest(x_cron_secret.strip(), expected):
+        raise HTTPException(403, "Forbidden")
+
+
+def _build_report_payload_for_conn(
+    conn: Any,
+    *,
+    org_id: UUID,
+    requested_branch_id: str,
+    period: ReportPeriod,
+    use_llm: bool,
+    fallback_org_name: str | None = None,
+) -> dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
-    period: AnalyticsPeriod = body.period
-
-    with _database(read_only=True) as conn:
-        member = _membership(conn, user["id"])
-        if member["state"] != "active" or member["role"] != "owner":
-            raise HTTPException(
-                403,
-                "Only active organization owners may generate executive reports",
-            )
-        org_id = member["organization_id"]
-        org_row = conn.execute(
-            "select name from public.organizations where id = %s",
-            (org_id,),
-        ).fetchone()
-        organization_name = str(
-            (org_row or {}).get("name")
-            or member.get("organization_name")
-            or "SpinSense Organization"
-        )
-
-        scope, scope_label, branch_ids, branches_meta, branch_count = _resolve_report_scope(
-            conn,
-            org_id,
-            body.branch_id,
-        )
-        analytics = _fetch_analytics_for_branches(
-            conn=conn,
-            org_id=org_id,
-            branch_ids=branch_ids,
-            period=period,  # type: ignore[arg-type]
-            branch_id_label=scope,
-            branch_count=branch_count,
-            now_utc=now_utc,
-            branches=branches_meta,
-        )
-
+    analytics_period: AnalyticsPeriod = period
+    org_row = conn.execute(
+        "select name from public.organizations where id = %s",
+        (org_id,),
+    ).fetchone()
+    organization_name = str(
+        (org_row or {}).get("name")
+        or fallback_org_name
+        or "SpinSense Organization"
+    )
+    scope, scope_label, branch_ids, branches_meta, branch_count = _resolve_report_scope(
+        conn,
+        org_id,
+        requested_branch_id,
+    )
+    analytics = _fetch_analytics_for_branches(
+        conn=conn,
+        org_id=org_id,
+        branch_ids=branch_ids,
+        period=analytics_period,
+        branch_id_label=scope,
+        branch_count=branch_count,
+        now_utc=now_utc,
+        branches=branches_meta,
+    )
     health = compute_health_score(analytics)
     facts = _extract_llm_facts(
         organization_name=organization_name,
         scope=scope,
         scope_label=scope_label,
-        period=body.period,
+        period=period,
         analytics=analytics,
         health=health,
     )
-    if body.use_llm:
+    if use_llm:
         narrative = synthesize_report_narrative(facts)
     else:
         narrative = {
@@ -633,15 +690,399 @@ def generate_organization_report(
             "model": None,
             "fallback_reason": None,
         }
-
     return {
         "organization_name": organization_name,
         "scope": scope,
         "scope_label": scope_label,
-        "period": body.period,
-        "period_label": PERIOD_LABELS[body.period],
+        "period": period,
+        "period_label": PERIOD_LABELS[period],
         "generated_at": now_utc.isoformat(),
         "health": health,
         "narrative": narrative,
         "analytics": analytics,
+    }
+
+
+@router.post("/organization/reports/generate")
+def generate_organization_report(
+    body: GenerateBranchReportRequest,
+    user=Depends(_user),
+):
+    with _database(read_only=True) as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active" or member["role"] != "owner":
+            raise HTTPException(
+                403,
+                "Only active organization owners may generate executive reports",
+            )
+        return _build_report_payload_for_conn(
+            conn,
+            org_id=member["organization_id"],
+            requested_branch_id=body.branch_id,
+            period=body.period,
+            use_llm=body.use_llm,
+            fallback_org_name=member.get("organization_name"),
+        )
+
+
+def _load_owner_email(conn: Any, user_id: Any) -> tuple[str | None, str | None]:
+    row = conn.execute(
+        """select au.email, p.full_name
+           from public.profiles p
+           left join auth.users au
+             on au.id = p.user_id and au.deleted_at is null
+           where p.user_id = %s""",
+        (user_id,),
+    ).fetchone()
+    if not isinstance(row, dict):
+        return None, None
+    email = str(row["email"]).strip() if isinstance(row.get("email"), str) and row["email"].strip() else None
+    name = str(row["full_name"]).strip() if isinstance(row.get("full_name"), str) and row["full_name"].strip() else None
+    return email, name
+
+
+def _serialize_schedule_row(row: dict[str, Any] | None, recipient_email: str | None) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {
+            "enabled": False,
+            "interval_days": 7,
+            "report_theme": "dark",
+            "recipient_email": recipient_email,
+            "next_due_at": None,
+            "last_sent_at": None,
+            "last_status": None,
+            "last_error": None,
+        }
+    return {
+        "enabled": bool(row.get("enabled")),
+        "interval_days": int(row.get("interval_days") or 7),
+        "report_theme": str(row.get("report_theme") or "dark"),
+        "recipient_email": recipient_email,
+        "next_due_at": _utc_iso(row.get("next_due_at")) if row.get("enabled") else None,
+        "last_sent_at": _utc_iso(row.get("last_sent_at")),
+        "last_status": row.get("last_status"),
+        "last_error": row.get("last_error"),
+    }
+
+
+@router.get("/organization/reports/email-schedule")
+def get_report_email_schedule(user=Depends(_user)):
+    with _database(read_only=True) as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active" or member["role"] != "owner":
+            raise HTTPException(403, "Only active organization owners may manage scheduled report emails")
+        org_id = member["organization_id"]
+        recipient_email, _ = _load_owner_email(conn, user["id"])
+        row = conn.execute(
+            """select enabled, interval_days, report_theme, next_due_at,
+                      last_sent_at, last_status, last_error
+               from public.report_email_schedules
+               where organization_id = %s""",
+            (org_id,),
+        ).fetchone()
+    return _serialize_schedule_row(row, recipient_email)
+
+
+@router.put("/organization/reports/email-schedule")
+def update_report_email_schedule(
+    body: ReportEmailScheduleUpdateRequest,
+    user=Depends(_user),
+):
+    now_utc = datetime.now(timezone.utc)
+    next_due = now_utc + timedelta(days=int(body.interval_days))
+
+    with _database() as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active" or member["role"] != "owner":
+            raise HTTPException(403, "Only active organization owners may manage scheduled report emails")
+        org_id = member["organization_id"]
+        recipient_email, _ = _load_owner_email(conn, user["id"])
+        if body.enabled and not recipient_email:
+            raise HTTPException(422, "Your owner account must have a confirmed email address first")
+
+        row = conn.execute(
+            """insert into public.report_email_schedules
+               (organization_id, user_id, enabled, interval_days, report_theme, next_due_at, updated_at)
+               values (%s, %s, %s, %s, %s, %s, now())
+               on conflict (organization_id) do update set
+                   user_id = excluded.user_id,
+                   enabled = excluded.enabled,
+                   interval_days = excluded.interval_days,
+                   report_theme = excluded.report_theme,
+                   next_due_at = excluded.next_due_at,
+                   updated_at = now()
+               returning enabled, interval_days, report_theme, next_due_at,
+                         last_sent_at, last_status, last_error""",
+            (
+                org_id,
+                user["id"],
+                body.enabled,
+                int(body.interval_days),
+                body.report_theme,
+                next_due,
+            ),
+        ).fetchone()
+    return _serialize_schedule_row(row, recipient_email)
+
+
+@router.post("/organization/reports/email-schedule/send-now")
+def send_report_email_now(
+    body: ReportEmailSendNowRequest,
+    user=Depends(_user),
+):
+    with _database(read_only=True) as conn:
+        member = _membership(conn, user["id"])
+        if member["state"] != "active" or member["role"] != "owner":
+            raise HTTPException(403, "Only active organization owners may send report emails")
+        org_id = member["organization_id"]
+        recipient_email, _ = _load_owner_email(conn, user["id"])
+        if not recipient_email:
+            raise HTTPException(422, "Your owner account must have a confirmed email address first")
+
+    dispatch_token = os.getenv("GITHUB_DISPATCH_TOKEN", "").strip()
+    if not dispatch_token:
+        raise HTTPException(
+            503,
+            "Immediate PDF report dispatch is not configured on the API server (missing GITHUB_DISPATCH_TOKEN).",
+        )
+    repo = os.getenv("GITHUB_REPOSITORY", DEFAULT_GITHUB_REPOSITORY).strip() or DEFAULT_GITHUB_REPOSITORY
+    ref = os.getenv("GITHUB_DISPATCH_REF", DEFAULT_GITHUB_DISPATCH_REF).strip() or DEFAULT_GITHUB_DISPATCH_REF
+    dispatch_url = f"https://api.github.com/repos/{repo}/actions/workflows/{WORKFLOW_FILENAME}/dispatches"
+
+    try:
+        res = httpx.post(
+            dispatch_url,
+            headers={
+                "Authorization": f"Bearer {dispatch_token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "SpinSense/1.1 (+https://spinsense.app)",
+            },
+            json={
+                "ref": ref,
+                "inputs": {
+                    "organization_id": str(org_id),
+                    "interval_days": str(body.interval_days),
+                    "report_theme": body.report_theme,
+                    "send_mode": "manual",
+                },
+            },
+            timeout=10.0,
+        )
+    except httpx.RequestError as exc:
+        raise HTTPException(503, "Unable to reach the PDF report worker right now. Please retry.") from exc
+
+    if res.status_code not in (200, 201, 204):
+        raise HTTPException(
+            503,
+            f"PDF report worker dispatch failed (GitHub status {res.status_code}).",
+        )
+
+    return {
+        "queued": True,
+        "recipient_email": recipient_email,
+        "interval_days": int(body.interval_days),
+        "report_theme": body.report_theme,
+    }
+
+
+@router.get("/internal/scheduled-reports/due")
+def list_due_scheduled_reports(_auth=Depends(_verify_scheduled_reports_cron)):
+    with _database(read_only=True) as conn:
+        rows = conn.execute(
+            """select s.organization_id, s.interval_days, s.report_theme
+               from public.report_email_schedules s
+               join public.organizations o on o.id = s.organization_id
+               where s.enabled = true
+                 and o.state = 'active'
+                 and s.next_due_at <= now()
+               order by s.next_due_at asc
+               limit 25"""
+        ).fetchall()
+    return {
+        "due": [
+            {
+                "organization_id": str(row["organization_id"]),
+                "interval_days": int(row["interval_days"]),
+                "report_theme": str(row.get("report_theme") or "dark"),
+            }
+            for row in (rows or [])
+            if isinstance(row, dict) and row.get("organization_id")
+        ]
+    }
+
+
+@router.post("/internal/scheduled-reports/render-payload")
+def get_scheduled_report_render_payload(
+    body: InternalRenderPayloadRequest,
+    _auth=Depends(_verify_scheduled_reports_cron),
+):
+    period = INTERVAL_TO_PERIOD[int(body.interval_days)]
+    with _database(read_only=True) as conn:
+        org_row = conn.execute(
+            "select id, name, state from public.organizations where id = %s",
+            (body.organization_id,),
+        ).fetchone()
+        if not org_row or org_row.get("state") != "active":
+            raise HTTPException(404, "Active organization not found")
+        return _build_report_payload_for_conn(
+            conn,
+            org_id=body.organization_id,
+            requested_branch_id="all",
+            period=period,
+            use_llm=False,
+            fallback_org_name=org_row.get("name"),
+        )
+
+
+@router.post("/internal/scheduled-reports/deliver")
+def deliver_scheduled_report_pdf(
+    body: InternalDeliverReportRequest,
+    _auth=Depends(_verify_scheduled_reports_cron),
+):
+    try:
+        pdf_bytes = base64.b64decode(body.pdf_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(422, "Invalid base64 PDF payload") from exc
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(422, "Attachment must be a valid PDF document")
+
+    period = INTERVAL_TO_PERIOD[int(body.interval_days)]
+    period_label = PERIOD_LABELS[period]
+    now_utc = datetime.now(timezone.utc)
+
+    with _database() as conn:
+        owner_row = conn.execute(
+            """select o.name as organization_name,
+                      p.full_name as owner_name,
+                      au.email as owner_email
+               from public.organizations o
+               join public.memberships m
+                 on m.organization_id = o.id
+                and m.role = 'owner'
+                and m.active = true
+                and m.state = 'active'
+               join public.profiles p
+                 on p.user_id = m.user_id
+               join auth.users au
+                 on au.id = p.user_id
+                and au.deleted_at is null
+                and au.email_confirmed_at is not null
+               where o.id = %s
+                 and o.state = 'active'
+               limit 1""",
+            (body.organization_id,),
+        ).fetchone()
+        if not owner_row or not owner_row.get("owner_email"):
+            raise HTTPException(404, "Active organization owner email not found")
+
+        org_name = str(owner_row.get("organization_name") or "SpinSense Organization").strip()
+        owner_name = owner_row.get("owner_name")
+        owner_email = str(owner_row["owner_email"]).strip()
+
+        health_score = body.health_score
+        health_tier_label = body.health_tier_label or "Operational Summary"
+        if health_score is None:
+            payload = _build_report_payload_for_conn(
+                conn,
+                org_id=body.organization_id,
+                requested_branch_id="all",
+                period=period,
+                use_llm=False,
+                fallback_org_name=org_name,
+            )
+            health = payload.get("health") or {}
+            health_score = health.get("score")
+            health_tier_label = str(health.get("label") or health_tier_label)
+
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", org_name).strip("-") or "SpinSense"
+    date_tag = now_utc.strftime("%Y-%m-%d")
+    attachment_name = (
+        re.sub(r"[^a-zA-Z0-9._-]+", "-", (body.filename or "").strip()).strip("-")
+        or f"{safe_slug}-All-Branches-{int(body.interval_days)}d-{date_tag}.pdf"
+    )
+    if not attachment_name.lower().endswith(".pdf"):
+        attachment_name = f"{attachment_name}.pdf"
+
+    site_url = (
+        os.getenv("FRONTEND_SITE_URL", "").strip()
+        or os.getenv("NEXT_PUBLIC_SITE_URL", "").strip()
+    ).rstrip("/")
+    target_url = f"{site_url}/branches" if site_url.startswith(("https://", "http://")) else None
+
+    subject, plain_text, html_body = build_scheduled_report_email(
+        organization_name=org_name,
+        period_label=period_label,
+        interval_days=int(body.interval_days),
+        health_score=health_score,
+        health_tier_label=health_tier_label,
+        recipient_name=owner_name,
+        target_url=target_url,
+        logo_src=_resolve_email_logo_url(),
+    )
+
+    email_res = send_transactional_email(
+        to_email=owner_email,
+        subject=subject,
+        plain_text=plain_text,
+        html_body=html_body,
+        attachments=[
+            {
+                "filename": attachment_name,
+                "content_bytes": pdf_bytes,
+                "content_type": "application/pdf",
+            }
+        ],
+        attach_local_logo_fallback=False,
+        success_detail_brevo="Scheduled PDF report sent via Brevo.",
+        success_detail_resend="Scheduled PDF report sent via Resend.",
+        success_detail_smtp="Scheduled PDF report sent via SMTP.",
+    )
+    succeeded = email_res.get("status") == "sent"
+    next_due = now_utc + timedelta(days=int(body.interval_days))
+    err_text = None if succeeded else str(email_res.get("detail") or "Email delivery failed")[:255]
+
+    with _database() as conn:
+        if body.send_mode == "scheduled":
+            conn.execute(
+                """update public.report_email_schedules
+                   set next_due_at = case when %s then %s else next_due_at end,
+                       last_sent_at = case when %s then now() else last_sent_at end,
+                       last_status = %s,
+                       last_error = %s,
+                       updated_at = now()
+                   where organization_id = %s""",
+                (
+                    succeeded,
+                    next_due,
+                    succeeded,
+                    "sent" if succeeded else "failed",
+                    err_text,
+                    body.organization_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """update public.report_email_schedules
+                   set last_sent_at = case when %s then now() else last_sent_at end,
+                       last_status = %s,
+                       last_error = %s,
+                       updated_at = now()
+                   where organization_id = %s""",
+                (
+                    succeeded,
+                    "sent" if succeeded else "failed",
+                    err_text,
+                    body.organization_id,
+                ),
+            )
+
+    if not succeeded:
+        raise HTTPException(502, err_text or "Scheduled PDF report delivery failed")
+
+    return {
+        "sent": True,
+        "recipient_email": owner_email,
+        "filename": attachment_name,
+        "detail": email_res.get("detail"),
     }

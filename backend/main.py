@@ -106,6 +106,8 @@ async def retire_unsecured_prototype(request, call_next):
         or path.startswith("/public/branches/")
         or path.startswith("/public/demo-checkouts/")
         or path.startswith("/join-requests/")
+        or path.startswith("/organization/reports/")
+        or path.startswith("/internal/scheduled-reports/")
         or path.startswith("/branches/")
         or path.startswith("/personnel/")
         or path.startswith("/incidents/")

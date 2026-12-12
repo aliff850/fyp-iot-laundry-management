@@ -468,4 +468,21 @@ describe("Push-only service worker & Web Push helpers", () => {
     const lpgKeys = getPushCategoryOptionsForRole("lpg_maintenance").map((c) => c.key);
     expect(lpgKeys).toEqual(["lpg_gas_leak", "lpg_low_tank", "maintenance_activity"]);
   });
+
+  it("includes a Settings LinkButton to /account#push-notifications in the inline notification bar", () => {
+    const toggleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "PushNotificationToggle.tsx"),
+      "utf8",
+    );
+    expect(toggleSrc).toContain('href="/account#push-notifications"');
+    expect(toggleSrc).toContain('id="push-notifications"');
+    expect(toggleSrc).toContain("Settings");
+    expect(toggleSrc).toContain("onOpenSettings");
+
+    const centerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "NotificationCenter.tsx"),
+      "utf8",
+    );
+    expect(centerSrc).toContain("onOpenSettings={() => setIsModalOpen(false)}");
+  });
 });

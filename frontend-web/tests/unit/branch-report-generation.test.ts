@@ -448,4 +448,69 @@ describe("Branch analytics executive report generation", () => {
     expect(emptyHtml).toContain("Insufficient Data");
     expect(emptyHtml).toContain("No approved machines in this branch.");
   });
+
+  it("renders Email PDF controls, 14-day timeframe option, and printable report sheet", async () => {
+    const { BranchReportModal } = await import(
+      "@/components/workspace/branches/report/BranchReportModal"
+    );
+    const { BranchReportSheet } = await import(
+      "@/components/workspace/branches/report/BranchReportSheet"
+    );
+    const { ActionToastProvider } = await import(
+      "@/components/workspace/common/ActionToastContext"
+    );
+
+    const { default: fs } = await import("node:fs");
+    const { default: path } = await import("node:path");
+
+    const modalHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(BranchReportModal, {
+          open: true,
+          onClose: () => {},
+          organizationName: "SpinSense Laundry",
+          branches: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              name: "MSU Shah Alam",
+            },
+          ],
+          initialBranchId: "all",
+          initialPeriod: "week",
+          initialReport: sampleReportPayload("all"),
+        }),
+      ),
+    );
+
+    expect(modalHtml).toContain("Email PDF");
+    expect(modalHtml).toContain("14 days");
+    expect(modalHtml).not.toContain("uppercase");
+
+    const sheetHtml = renderToStaticMarkup(
+      React.createElement(BranchReportSheet, {
+        report: sampleReportPayload("all"),
+        theme: "dark",
+      }),
+    );
+    expect(sheetHtml).toContain("SpinSense Laundry");
+    expect(sheetHtml).toContain("Operational Performance Report");
+    expect(sheetHtml).toContain("Branch health");
+    expect(sheetHtml).not.toContain("uppercase");
+
+    const modalSource = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "components/workspace/branches/report/BranchReportModal.tsx",
+      ),
+      "utf8",
+    );
+    expect(modalSource).toContain("EMAIL_SCHEDULE_INTERVALS: readonly ReportEmailScheduleInterval[] = [7, 14, 30]");
+    expect(modalSource).toContain("Every {days} days (Past {days} days)");
+    expect(modalSource).toContain("Send past {activeSendNowInterval}d PDF now");
+    expect(modalSource).toContain("Turn off automated emails");
+    expect(modalSource).toContain("ConfirmDialog");
+    expect(modalSource).toContain("useActionToast");
+  });
 });

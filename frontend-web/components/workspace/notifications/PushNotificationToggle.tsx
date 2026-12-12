@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, BellOff, BellRing, Mail, Send } from "lucide-react";
+import { Bell, BellOff, BellRing, Mail, Send, Settings } from "lucide-react";
 import {
   fetchPushPreferences,
   fetchPushPublicKey,
@@ -25,11 +25,12 @@ import type {
   PushAlertPreferenceKey,
   PushAlertPreferencesMap,
 } from "@/lib/auth/business";
-import { Button } from "@/components/ui";
+import { Button, LinkButton } from "@/components/ui";
 
 interface PushNotificationToggleProps {
   variant?: "inline" | "card";
   userRole?: string | null;
+  onOpenSettings?: () => void;
 }
 
 export interface PushAlertCategoryOption {
@@ -161,6 +162,7 @@ export function describePushStatus(status: PushCapabilityStatus): PushStatusPres
 export function PushNotificationToggle({
   variant = "inline",
   userRole = null,
+  onOpenSettings,
 }: PushNotificationToggleProps) {
   const { notify } = useActionToast();
   const [status, setStatus] = useState<PushCapabilityStatus>("checking");
@@ -530,9 +532,9 @@ export function PushNotificationToggle({
           </div>
         </div>
 
-        {meta.canToggle && (
-          <div className="shrink-0">
-            {status === "enabled" ? (
+        <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+          {meta.canToggle &&
+            (status === "enabled" ? (
               <Button variant="subtle" size="sm" fullWidthOnMobile
                 disabled={busy}
                 onClick={handleDisable}
@@ -546,17 +548,27 @@ export function PushNotificationToggle({
               >
                 {busy ? "Enabling…" : "Enable push alerts"}
               </Button>
-            )}
-          </div>
-        )}
+            ))}
+          <LinkButton
+            href="/account#push-notifications"
+            variant="subtle"
+            size="sm"
+            fullWidthOnMobile
+            onClick={() => onOpenSettings?.()}
+          >
+            <Settings className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Settings</span>
+          </LinkButton>
+        </div>
       </div>
     );
   }
 
   return (
     <section
+      id="push-notifications"
       aria-labelledby="push-alerts-heading"
-      className="rounded-xl border border-rule bg-surface p-5 sm:p-6"
+      className="scroll-mt-20 rounded-xl border border-rule bg-surface p-5 sm:p-6"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
