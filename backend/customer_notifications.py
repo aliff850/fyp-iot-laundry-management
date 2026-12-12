@@ -1,4 +1,4 @@
-"""Outbound customer email (Resend / SMTP) and SMS (Twilio) notifications for closed support tickets."""
+"""Outbound customer email (Brevo / Resend / SMTP) and SMS (Twilio) notifications for closed support tickets."""
 
 from email.message import EmailMessage
 from html import escape as html_escape
@@ -13,6 +13,8 @@ from typing import Any
 import httpx
 
 logger = logging.getLogger(__name__)
+
+_EMAIL_HTTP_USER_AGENT = "SpinSense/1.1 (+https://spinsense.app; transactional-email)"
 
 _LOCAL_LOGO_PATH = (
     Path(__file__).resolve().parent.parent
@@ -342,6 +344,22 @@ def build_operator_alert_email(
     return subject, plain_text, html_body
 
 
+def _extract_provider_error_detail(res: Any) -> str:
+    """Safely extract concise, non-secret error reason text from a provider HTTP response."""
+    try:
+        body = res.json()
+        if isinstance(body, dict):
+            msg = body.get("message") or body.get("error") or body.get("detail")
+            if isinstance(msg, str) and msg.strip():
+                return " ".join(msg.strip().split())[:180]
+    except Exception:
+        pass
+    raw_phrase = getattr(res, "reason_phrase", None)
+    if isinstance(raw_phrase, str) and raw_phrase.strip():
+        return " ".join(raw_phrase.strip().split())[:120]
+    return ""
+
+
 def send_transactional_email(
     *,
     to_email: str,
@@ -349,10 +367,11 @@ def send_transactional_email(
     plain_text: str,
     html_body: str,
     attach_local_logo_fallback: bool = True,
+    success_detail_brevo: str = "Email sent via Brevo.",
     success_detail_resend: str = "Email sent via Resend.",
     success_detail_smtp: str = "Email sent via SMTP.",
 ) -> dict[str, Any]:
-    """Send an email using Resend when configured, or fall back to SMTP."""
+    """Send an email using Brevo HTTP API, Resend HTTP API, or SMTP."""
     recipient = (to_email or "").strip()
     if not recipient:
         return {
@@ -361,6 +380,28 @@ def send_transactional_email(
             "status": "skipped_no_contact",
             "detail": "Recipient email address is missing.",
         }
+
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        brevo_from = os.getenv("BREVO_FROM_EMAIL", "").strip()
+        if not brevo_from:
+            return {
+                "attempted": False,
+                "channel": "email",
+                "status": "skipped_not_configured",
+                "detail": "Brevo sender not configured (set BREVO_FROM_EMAIL to your verified sender email).",
+            }
+        brevo_name = os.getenv("BREVO_FROM_NAME", "").strip() or "SpinSense Support"
+        return _send_email_brevo(
+            to_email=recipient,
+            subject=subject,
+            plain_text=plain_text,
+            html_body=html_body,
+            api_key=brevo_key,
+            from_email=brevo_from,
+            from_name=brevo_name,
+            success_detail=success_detail_brevo,
+        )
 
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
     if resend_key:
@@ -410,8 +451,67 @@ def send_transactional_email(
         "attempted": False,
         "channel": "email",
         "status": "skipped_not_configured",
-        "detail": "Email provider not configured (set RESEND_API_KEY or SMTP_HOST).",
+        "detail": "Email provider not configured (set BREVO_API_KEY + BREVO_FROM_EMAIL, RESEND_API_KEY, or SMTP_HOST).",
     }
+
+
+def _send_email_brevo(
+    *,
+    to_email: str,
+    subject: str,
+    plain_text: str,
+    html_body: str,
+    api_key: str,
+    from_email: str,
+    from_name: str = "SpinSense Support",
+    success_detail: str = "Resolution email sent to customer via Brevo.",
+) -> dict[str, Any]:
+    try:
+        res = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={
+                "accept": "application/json",
+                "api-key": api_key,
+                "content-type": "application/json",
+                "User-Agent": _EMAIL_HTTP_USER_AGENT,
+            },
+            json={
+                "sender": {"name": from_name, "email": from_email},
+                "to": [{"email": to_email}],
+                "subject": subject,
+                "textContent": plain_text,
+                "htmlContent": html_body,
+            },
+            timeout=10.0,
+        )
+        if 200 <= res.status_code < 300:
+            return {
+                "attempted": True,
+                "channel": "email",
+                "status": "sent",
+                "detail": success_detail,
+            }
+        reason = _extract_provider_error_detail(res)
+        logger.warning(
+            "Brevo email delivery failed with status %s: %s",
+            res.status_code,
+            reason or "error",
+        )
+        reason_suffix = f": {reason}" if reason else ""
+        return {
+            "attempted": True,
+            "channel": "email",
+            "status": "failed",
+            "detail": f"Email delivery failed (provider status {res.status_code}{reason_suffix}).",
+        }
+    except Exception:
+        logger.warning("Brevo email delivery raised an exception", exc_info=True)
+        return {
+            "attempted": True,
+            "channel": "email",
+            "status": "failed",
+            "detail": "Email delivery failed due to a provider network error.",
+        }
 
 
 def _send_email_resend(
@@ -430,6 +530,7 @@ def _send_email_resend(
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
+                "User-Agent": _EMAIL_HTTP_USER_AGENT,
             },
             json={
                 "from": from_email,
@@ -447,12 +548,18 @@ def _send_email_resend(
                 "status": "sent",
                 "detail": success_detail,
             }
-        logger.warning("Resend email delivery failed with status %s", res.status_code)
+        reason = _extract_provider_error_detail(res)
+        logger.warning(
+            "Resend email delivery failed with status %s: %s",
+            res.status_code,
+            reason or "error",
+        )
+        reason_suffix = f": {reason}" if reason else ""
         return {
             "attempted": True,
             "channel": "email",
             "status": "failed",
-            "detail": f"Email delivery failed (provider status {res.status_code}).",
+            "detail": f"Email delivery failed (provider status {res.status_code}{reason_suffix}).",
         }
     except Exception:
         logger.warning("Resend email delivery raised an exception", exc_info=True)
@@ -624,74 +731,32 @@ def notify_customer_ticket_closed(
     status_label = "Resolved" if action == "resolve" else "Closed"
 
     if channel == "email":
-        resend_key = os.getenv("RESEND_API_KEY", "").strip()
-        if resend_key:
-            from_email = (
-                os.getenv("RESEND_FROM_EMAIL", "").strip()
-                or "SpinSense Support <onboarding@resend.dev>"
-            )
-            logo_url = _resolve_email_logo_url()
-            subject, plain_text, html_body = build_ticket_closed_email(
-                reference_code=ref,
-                branch_name=branch_name,
-                asset_name=asset_name,
-                action=action,
-                resolution_reason=resolution_reason,
-                reporter_name=reporter_name,
-                logo_src=logo_url,
-            )
-            return _send_email_resend(
-                to_email=contact,
-                subject=subject,
-                plain_text=plain_text,
-                html_body=html_body,
-                api_key=resend_key,
-                from_email=from_email,
-            )
-
-        smtp_host = os.getenv("SMTP_HOST", "").strip()
-        if smtp_host:
-            try:
-                smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
-            except ValueError:
-                smtp_port = 587
-            smtp_user = os.getenv("SMTP_USER", "").strip()
-            smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
-            from_email = (
-                os.getenv("SMTP_FROM_EMAIL", "").strip()
-                or smtp_user
-                or "noreply@spinsense.local"
-            )
-            logo_url = _resolve_email_logo_url()
-            use_cid = logo_url is None and _LOCAL_LOGO_PATH.is_file()
-            subject, plain_text, html_body = build_ticket_closed_email(
-                reference_code=ref,
-                branch_name=branch_name,
-                asset_name=asset_name,
-                action=action,
-                resolution_reason=resolution_reason,
-                reporter_name=reporter_name,
-                logo_src="cid:spinsense-logo" if use_cid else logo_url,
-            )
-            return _send_email_smtp(
-                to_email=contact,
-                subject=subject,
-                plain_text=plain_text,
-                html_body=html_body,
-                smtp_host=smtp_host,
-                smtp_port=smtp_port,
-                smtp_user=smtp_user,
-                smtp_password=smtp_password,
-                from_email=from_email,
-                attach_local_logo=use_cid,
-            )
-
-        return {
-            "attempted": False,
-            "channel": "email",
-            "status": "skipped_not_configured",
-            "detail": "Email provider not configured (set RESEND_API_KEY or SMTP_HOST).",
-        }
+        using_smtp = (
+            not os.getenv("BREVO_API_KEY", "").strip()
+            and not os.getenv("RESEND_API_KEY", "").strip()
+            and bool(os.getenv("SMTP_HOST", "").strip())
+        )
+        logo_url = _resolve_email_logo_url()
+        use_cid = using_smtp and logo_url is None and _LOCAL_LOGO_PATH.is_file()
+        subject, plain_text, html_body = build_ticket_closed_email(
+            reference_code=ref,
+            branch_name=branch_name,
+            asset_name=asset_name,
+            action=action,
+            resolution_reason=resolution_reason,
+            reporter_name=reporter_name,
+            logo_src="cid:spinsense-logo" if use_cid else logo_url,
+        )
+        return send_transactional_email(
+            to_email=contact,
+            subject=subject,
+            plain_text=plain_text,
+            html_body=html_body,
+            attach_local_logo_fallback=use_cid,
+            success_detail_brevo="Resolution email sent to customer via Brevo.",
+            success_detail_resend="Resolution email sent to customer via Resend.",
+            success_detail_smtp="Resolution email sent to customer via SMTP.",
+        )
 
     if channel == "phone":
         sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()

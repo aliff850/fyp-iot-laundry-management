@@ -38,6 +38,8 @@ def test_notify_skips_anonymous_or_unconsented_reports(monkeypatch):
 
 
 def test_notify_email_via_resend_and_graceful_unconfigured(monkeypatch):
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.delenv("BREVO_FROM_EMAIL", raising=False)
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.delenv("SMTP_HOST", raising=False)
 
@@ -117,3 +119,114 @@ def test_email_templates_use_spinsense_theme_tokens_without_legacy_blue():
         assert "#233f62" not in html_doc
         assert "#ef6268" not in html_doc
     assert "#ff8a80" in alert_html
+
+
+def test_resend_403_surfaces_provider_reason_without_leaking_key(monkeypatch):
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.setenv("RESEND_API_KEY", "re_super_secret_key")
+
+    def fake_post(_url, **_kwargs):
+        resp = MagicMock()
+        resp.status_code = 403
+        resp.reason_phrase = "Forbidden"
+        resp.json.return_value = {
+            "statusCode": 403,
+            "name": "validation_error",
+            "message": "You can only send testing emails to your own email address.",
+        }
+        return resp
+
+    monkeypatch.setattr(customer_notifications.httpx, "post", fake_post)
+
+    res = customer_notifications.notify_customer_ticket_closed(
+        reference_code="RPT-66666666",
+        branch_name="MSU Shah Alam",
+        asset_name="Single washer 1",
+        action="resolve",
+        resolution_reason="Cleared.",
+        reporter_name="Aina",
+        contact_type="email",
+        contact_value="customer@example.com",
+        contact_consent=True,
+    )
+    assert res["status"] == "failed"
+    assert "provider status 403:" in res["detail"]
+    assert "own email address" in res["detail"]
+    assert "re_super_secret_key" not in res["detail"]
+
+
+def test_notify_email_via_brevo_https_api_and_missing_sender_guard(monkeypatch):
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test-secret")
+    monkeypatch.delenv("BREVO_FROM_EMAIL", raising=False)
+
+    missing_sender = customer_notifications.notify_customer_ticket_closed(
+        reference_code="RPT-77777777",
+        branch_name="MSU Shah Alam",
+        asset_name="Dryer 01",
+        action="resolve",
+        resolution_reason="Replaced belt.",
+        reporter_name="Hafiz",
+        contact_type="email",
+        contact_value="hafiz@example.com",
+        contact_consent=True,
+    )
+    assert missing_sender["status"] == "skipped_not_configured"
+    assert "BREVO_FROM_EMAIL" in missing_sender["detail"]
+
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "spinsense.demo@gmail.com")
+    monkeypatch.setenv("BREVO_FROM_NAME", "SpinSense Support")
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        resp = MagicMock()
+        resp.status_code = 201
+        return resp
+
+    monkeypatch.setattr(customer_notifications.httpx, "post", fake_post)
+
+    sent = customer_notifications.notify_customer_ticket_closed(
+        reference_code="RPT-88888888",
+        branch_name="MSU Shah Alam",
+        asset_name="Dryer 01",
+        action="resolve",
+        resolution_reason="Replaced belt.",
+        reporter_name="Hafiz",
+        contact_type="email",
+        contact_value="customer@example.com",
+        contact_consent=True,
+    )
+    assert sent["status"] == "sent"
+    assert sent["detail"] == "Resolution email sent to customer via Brevo."
+    assert captured["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert captured["headers"]["api-key"] == "xkeysib-test-secret"
+    assert captured["json"]["sender"] == {
+        "name": "SpinSense Support",
+        "email": "spinsense.demo@gmail.com",
+    }
+    assert captured["json"]["to"] == [{"email": "customer@example.com"}]
+    assert "SpinSense" in captured["json"]["htmlContent"]
+    assert captured["json"]["textContent"]
+
+    # Non-2xx Brevo error surfaces safe message without leaking key
+    def fake_err(_url, **_kwargs):
+        resp = MagicMock()
+        resp.status_code = 400
+        resp.reason_phrase = "Bad Request"
+        resp.json.return_value = {"message": "sender is not valid"}
+        return resp
+
+    monkeypatch.setattr(customer_notifications.httpx, "post", fake_err)
+    failed = customer_notifications.send_transactional_email(
+        to_email="customer@example.com",
+        subject="Test",
+        plain_text="Hello",
+        html_body="<p>Hello</p>",
+    )
+    assert failed["status"] == "failed"
+    assert "provider status 400: sender is not valid" in failed["detail"]
+    assert "xkeysib-test-secret" not in failed["detail"]
