@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 from werkzeug.exceptions import NotFound
+from werkzeug.middleware.proxy_fix import ProxyFix
 try:
     import pymysql
     from pymysql.cursors import DictCursor
@@ -61,6 +62,26 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Strict",
 )
+
+TRUSTED_LOCAL_PROXY_PEERS = frozenset({"127.0.0.1", "::1", "10.42.0.1"})
+
+
+class _TrustedLocalProxyFix:
+    """Honor X-Forwarded-* headers only from a co-located proxy (e.g., Tailscale Serve)."""
+
+    def __init__(self, wsgi_app):
+        self._raw_app = wsgi_app
+        self._proxy_app = ProxyFix(wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    def __call__(self, environ, start_response):
+        peer = str(environ.get("REMOTE_ADDR") or "").strip()
+        if peer in TRUSTED_LOCAL_PROXY_PEERS:
+            return self._proxy_app(environ, start_response)
+        return self._raw_app(environ, start_response)
+
+
+if os.getenv("SPINSENSE_TRUST_LOCAL_PROXY", "").strip() == "1":
+    app.wsgi_app = _TrustedLocalProxyFix(app.wsgi_app)
 
 # --- Configuration ---
 DB_HOST = os.getenv("SPINSENSE_DB_HOST", "localhost")
@@ -2520,6 +2541,28 @@ def prevent_private_cache(response):
     return response
 
 
+def _waitress_serve_kwargs() -> Dict[str, Any]:
+    bind_host = os.getenv("SPINSENSE_DASHBOARD_BIND", "127.0.0.1")
+    kwargs: Dict[str, Any] = {
+        "host": bind_host,
+        "port": 5000,
+        "threads": 4,
+    }
+    if (
+        os.getenv("SPINSENSE_TRUST_LOCAL_PROXY", "").strip() == "1"
+        and bind_host in TRUSTED_LOCAL_PROXY_PEERS
+    ):
+        kwargs["trusted_proxy"] = bind_host
+        kwargs["trusted_proxy_headers"] = {
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+        }
+        kwargs["trusted_proxy_count"] = 1
+        kwargs["clear_untrusted_proxy_headers"] = True
+    return kwargs
+
+
 if __name__ == "__main__":
     from waitress import serve
-    serve(app, host=os.getenv("SPINSENSE_DASHBOARD_BIND", "127.0.0.1"), port=5000, threads=4)
+    serve(app, **_waitress_serve_kwargs())
