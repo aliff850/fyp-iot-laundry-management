@@ -155,3 +155,28 @@ sudo systemctl reload NetworkManager
 sudo nmcli con modify Hotspot-ESP32 connection.autoconnect yes
 sudo nmcli con up Hotspot-ESP32
 ```
+
+# Priority Uplink Wi-Fi (`wlan1` Hotspot + Home Fallback)
+
+`wlan0` remains reserved for the SpinSense ESP32 AP (`10.42.0.1/24`), while `wlan1` (NetworkManager) handles upstream internet connectivity. To prioritize a portable 4G/presentation hotspot above a home router with automatic fallback on boot or disconnect, save a `wlan1` Wi-Fi profile with a higher `connection.autoconnect-priority` than the default `0` fallback connection (never commit real SSIDs or passphrases to git):
+
+```bash
+sudo nmcli connection add \
+  type wifi \
+  ifname wlan1 \
+  con-name "<hotspot-ssid>" \
+  ssid "<hotspot-ssid>" \
+  wifi-sec.key-mgmt wpa-psk \
+  wifi-sec.psk "<hotspot-password>" \
+  connection.autoconnect yes \
+  connection.autoconnect-priority 100 \
+  ipv4.method auto \
+  ipv6.method auto
+```
+
+Verify priorities and active radio separation with:
+
+```bash
+nmcli -f NAME,TYPE,DEVICE,AUTOCONNECT,AUTOCONNECT-PRIORITY connection show
+ip -brief addr
+```

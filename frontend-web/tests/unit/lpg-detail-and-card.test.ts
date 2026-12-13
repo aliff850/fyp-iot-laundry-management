@@ -251,6 +251,11 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(modalSrc).toContain("min-h-11 w-full justify-center text-sm font-semibold");
     expect(modalSrc).toContain("Log Maintenance / Service");
     expect(modalSrc.indexOf("Maintenance &amp; Service", rightScrollIdx)).toBe(-1);
+
+    const asideBlock = modalSrc.slice(asideIdx, tablistIdx);
+    expect(asideBlock).toContain("lg:w-80 lg:overflow-y-auto xl:w-96");
+    expect(asideBlock).toContain("formatScheduleDateLabel(dueDate)");
+    expect(asideBlock).not.toContain("{dueDate}");
   });
 
   it("offsets sticky WorkspaceVerticalNav cleanly below the fixed WorkspaceShell header", () => {
