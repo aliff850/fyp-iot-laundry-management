@@ -13,7 +13,7 @@ The terminal drives **two** 240×320 SPI TFT screens on separate hardware SPI bu
 | **2.8" Control TFT** `CS` | `GPIO5` | `TERMINAL_TFT_CS` |
 | **2.8" Control TFT** `DC` | `GPIO16` | `TERMINAL_TFT_DC` |
 | **2.8" Control TFT** `RESET` | `GPIO17` | `TERMINAL_TFT_RST` |
-| **2.8" Control TFT** `LED` | `3V3` | Backlight supply |
+| **2.8" Control TFT** `LED` | `GPIO4` (`TERMINAL_TFT_BACKLIGHT_PIN`) | `5 kHz` PWM backlight via onboard `Q1` transistor (or `3V3` if `-1`) |
 | **2.8" Control TFT** `VCC` / `GND` | `VIN` (`5V`, `J1` open) or `3V3` (`J1` bridged) / `GND` | Verify `J1` jumper on 2.8" PCB before powering; leave `SDO(MISO)` and `T_*` disconnected |
 | **2.0" Drum TFT (ST7789V)** `SCL` | `GPIO14` | `HSPI` clock (`TERMINAL_DRUM_SCK`) |
 | **2.0" Drum TFT** `SDA` | `GPIO13` | `HSPI` MOSI (`TERMINAL_DRUM_MOSI`) |
@@ -21,11 +21,11 @@ The terminal drives **two** 240×320 SPI TFT screens on separate hardware SPI bu
 | **2.0" Drum TFT** `DC` | `GPIO21` | `TERMINAL_DRUM_DC` |
 | **2.0" Drum TFT** `RST` | `GPIO22` | `TERMINAL_DRUM_RST` |
 | **2.0" Drum TFT** `VCC` / `GND` | `3V3` / `GND` | Empty drum on idle; glowing blue bubble animation while running |
-| Up button (formerly Quick) | `GPIO32` to `GND` | `INPUT_PULLUP` |
-| Down button (formerly Standard) | `GPIO33` to `GND` | `INPUT_PULLUP` |
-| Select / Back button | `GPIO25` to `GND` | `INPUT_PULLUP` |
+| Up button (formerly Quick) | `GPIO32` (or `GPIO26` if remapped) | `INPUT_PULLUP` (or `INPUT_PULLDOWN` when `TERMINAL_BUTTON_ACTIVE_LOW` is `false` for 3-pin active-HIGH modules) |
+| Down button (formerly Standard) | `GPIO33` | `INPUT_PULLUP` / `INPUT_PULLDOWN` |
+| Select / Back button | `GPIO25` | `INPUT_PULLUP` / `INPUT_PULLDOWN` |
 
-All three buttons use `INPUT_PULLUP`, so pressing connects the pin to GND. Keep the TFT and buttons on the spare ESP32 only. If the actual board uses different safe pins, change only the private `include/terminal_config.h` before compilation. The 2.8" main display applies `MAIN_TFT_LANDSCAPE_MADCTL` (`0x48` by default, or `0x88` for 180° opposite) with `320 × 240` logical bounds via `SpinSenseMainTft` so landscape-native panels render across the full 320px width while `drumTft` stays at `setRotation(3)`.
+All three buttons use `INPUT_PULLUP` (or `INPUT_PULLDOWN` when `TERMINAL_BUTTON_ACTIVE_LOW` is `false`), so check module polarity before wiring. Keep the TFT and buttons on the spare ESP32 only. If the actual board uses different safe pins, change only the private `include/terminal_config.h` before compilation. The 2.8" main display applies `MAIN_TFT_LANDSCAPE_MADCTL` (`0x80` = `MADCTL_MY | MADCTL_RGB` for 180° upside-down landscape with RGB color order, or `0x00` upright) with `320 × 240` logical bounds via `SpinSenseMainTft` so landscape-native panels render across the full 320px width while `drumTft` uses `DRUM_TFT_ROTATION` (`1` for 180° upside-down landscape, pure drum-only graphic returning straight from the spinning water/bubbles animation to the empty drum when finished). Contrast/gamma, `VCOM`, and static backlight brightness (`TERMINAL_TFT_CONTRAST_PRESET`: `0` stock, `1` crisp-dark default, `2` high-contrast; `TERMINAL_TFT_BRIGHTNESS`: `160`/255 on `GPIO4`) can also be adjusted live over `115200` baud USB Serial (`STATUS`, `BRIGHT <16..255>`, `CONTRAST 0|1|2`, `VCOM <vcomh_hex> <vcoml_hex>`, `VCOM2 <vmf_hex>`, `RESET_DISPLAY`) and persist to LittleFS `/display.json`.
 
 Unplug USB before adding Back. Place its four legs across the breadboard center gap like the working Quick and Standard buttons. Connect ESP32 GPIO25 to a row with one button leg, and connect GND to the opposite contact that is open while released and closed when pressed. Keep the existing button wires and TFT wiring unchanged. Do not connect GPIO25 to `3V3`.
 

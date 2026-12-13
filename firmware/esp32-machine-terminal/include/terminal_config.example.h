@@ -14,6 +14,11 @@
 #define TERMINAL_TFT_CS 5
 #define TERMINAL_TFT_DC 16
 #define TERMINAL_TFT_RST 17
+// 2.8" TFT contrast preset: 0 = Stock Adafruit, 1 = Crisp Dark (default), 2 = High Contrast
+#define TERMINAL_TFT_CONTRAST_PRESET 1
+// 2.8" TFT backlight PWM GPIO (wired to TFT LED pin via Q1; -1 = tied to 3V3)
+#define TERMINAL_TFT_BACKLIGHT_PIN 4
+#define TERMINAL_TFT_BRIGHTNESS 160
 // 2.0" Secondary Drum TFT (HSPI: SCL=14, SDA=13)
 #define TERMINAL_DRUM_SCK 14
 #define TERMINAL_DRUM_MOSI 13

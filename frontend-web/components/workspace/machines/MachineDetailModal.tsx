@@ -1300,6 +1300,96 @@ export function MachineDetailModal({
               </dd>
             </div>
           </dl>
+
+          {/* Permanent Maintenance & Service Card beneath Status & Estimate */}
+          <section
+            aria-label="Maintenance & Service"
+            className={`space-y-3 rounded-lg border p-3.5 ${
+              effectiveStatus === "MAINTENANCE"
+                ? "border-warning/50 bg-warning/10"
+                : "border-line bg-surface"
+            }`}
+          >
+            <h3 className="text-sm font-semibold text-ink">
+              Maintenance &amp; Service
+            </h3>
+
+            {(() => {
+              const nextSchedule =
+                schedules.find((item) =>
+                  item.machine_source_ids.includes(machine.source_id),
+                ) ?? null;
+              if (!nextSchedule) {
+                return (
+                  <p className="text-xs leading-relaxed text-muted">
+                    No upcoming maintenance scheduled.
+                  </p>
+                );
+              }
+              const dueDate =
+                nextSchedule.next_due_date || nextSchedule.scheduled_date;
+              const isDueToday = dueDate === getTodayMytIsoDate();
+              return (
+                <div className="space-y-2 rounded-lg border border-rule bg-raised/40 p-2.5">
+                  <div className="flex items-start gap-2">
+                    <CalendarClock
+                      className="mt-0.5 size-4 shrink-0 text-accent"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-muted">
+                        Next scheduled maintenance
+                      </p>
+                      <div className="flex flex-wrap items-baseline gap-1.5">
+                        <span className="text-sm font-semibold text-ink">
+                          {formatScheduleDateLabel(dueDate)}
+                        </span>
+                        <span className="text-xs text-muted">{dueDate}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-rule bg-surface px-2 py-0.5 text-xs font-medium text-ink">
+                      <Repeat
+                        className="size-3 shrink-0 text-accent"
+                        aria-hidden="true"
+                      />
+                      <span>{nextSchedule.interval_label}</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
+                        isDueToday
+                          ? "border-warning/60 bg-warning/15 text-warning"
+                          : "border-rule bg-surface text-muted"
+                      }`}
+                    >
+                      {isDueToday ? "Due today" : "Scheduled"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {onOpenServiceModal && (
+              <Button
+                variant={
+                  effectiveStatus === "MAINTENANCE"
+                    ? "warning-subtle"
+                    : "accent-subtle"
+                }
+                size="md"
+                className="min-h-11 w-full justify-center text-sm font-semibold"
+                onClick={() => onOpenServiceModal(machine)}
+              >
+                <Wrench className="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {effectiveStatus === "MAINTENANCE"
+                    ? "Continue Maintenance Log"
+                    : "Log Maintenance / Service"}
+                </span>
+              </Button>
+            )}
+          </section>
         </aside>
 
         {/* Right Column: Pinned Tab Navigation + Scrollable Active Tab Content */}
@@ -1580,83 +1670,6 @@ export function MachineDetailModal({
                 </div>
               </section>
             )}
-
-            <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-base font-semibold leading-snug text-ink">
-                  Maintenance &amp; Service
-                </h3>
-                {onOpenServiceModal && (
-                  <Button variant="secondary" size="sm" fullWidthOnMobile
-                    onClick={() => onOpenServiceModal(machine)}
-                  >
-                    <Wrench className="size-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      {effectiveStatus === "MAINTENANCE"
-                        ? "Continue Maintenance Log"
-                        : "Maintenance & Service"}
-                    </span>
-                  </Button>
-                )}
-              </div>
-
-              {(() => {
-                const nextSchedule =
-                  schedules.find((item) =>
-                    item.machine_source_ids.includes(machine.source_id),
-                  ) ?? null;
-                if (!nextSchedule) {
-                  return (
-                    <p className="rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-sm text-muted">
-                      No upcoming maintenance scheduled.
-                    </p>
-                  );
-                }
-                const dueDate =
-                  nextSchedule.next_due_date || nextSchedule.scheduled_date;
-                const isDueToday = dueDate === getTodayMytIsoDate();
-                return (
-                  <div className="flex flex-col gap-2.5 rounded-lg border border-rule bg-raised/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <CalendarClock
-                        className="mt-0.5 size-4 shrink-0 text-accent"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-xs font-medium text-muted">
-                          Next scheduled maintenance
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">
-                            {formatScheduleDateLabel(dueDate)}
-                          </span>
-                          <span className="text-xs text-muted">{dueDate}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-ink">
-                        <Repeat
-                          className="size-3 shrink-0 text-accent"
-                          aria-hidden="true"
-                        />
-                        <span>{nextSchedule.interval_label}</span>
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                          isDueToday
-                            ? "border-warning/60 bg-warning/15 text-warning"
-                            : "border-rule bg-surface text-muted"
-                        }`}
-                      >
-                        {isDueToday ? "Due today" : "Scheduled"}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-            </section>
 
             {/* Recent commands (inside Tab 1 matching Pi 5) */}
             <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
