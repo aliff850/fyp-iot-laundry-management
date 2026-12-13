@@ -33,10 +33,7 @@ export function PersonnelDirectoryTable({
     );
   }
 
-  const isBranchVariant = variant === "branch";
-  const assignedBranchManagerId = isBranchVariant
-    ? (personnel.find((person) => person.role === "branch_manager")?.user_id ?? null)
-    : null;
+  const isOrganizationVariant = variant === "organization";
 
   return (
     <div className="mt-4 overflow-x-auto rounded-xl border border-rule">
@@ -48,20 +45,19 @@ export function PersonnelDirectoryTable({
             <th className="px-4 py-3">Assigned Role</th>
             <th className="px-4 py-3">Access Status</th>
             <th className="px-4 py-3">
-              {variant === "organization"
+              {isOrganizationVariant
                 ? "Assigned Locations"
                 : "Branch Assignment"}
             </th>
-            {isBranchVariant && <th className="px-4 py-3">Role Management</th>}
+            {isOrganizationVariant && canManage && (
+              <th className="px-4 py-3">Role Management</th>
+            )}
             <th className="px-4 py-3">Joined</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-rule">
           {personnel.map((person) => {
             const roleBadge = formatRoleBadge(person.role);
-            const allowBranchManager =
-              assignedBranchManagerId === null ||
-              assignedBranchManagerId === person.user_id;
 
             return (
               <tr
@@ -91,7 +87,7 @@ export function PersonnelDirectoryTable({
                   )}
                 </td>
                 <td className="px-4 py-3 text-xs text-muted">
-                  {variant === "organization" ? (
+                  {isOrganizationVariant ? (
                     person.role === "owner" ? (
                       <span className="text-faint">All locations (Owner)</span>
                     ) : (
@@ -118,20 +114,14 @@ export function PersonnelDirectoryTable({
                     <span className="text-muted">Assigned to branch</span>
                   )}
                 </td>
-                {isBranchVariant && (
+                {isOrganizationVariant && canManage && (
                   <td className="px-4 py-3">
-                    {canManage ? (
-                      <PersonnelRoleSelect
-                        userId={person.user_id}
-                        currentRole={person.role}
-                        isOwnerRow={person.role === "owner"}
-                        allowBranchManager={allowBranchManager}
-                      />
-                    ) : (
-                      <span className="text-xs text-faint">
-                        {roleBadge.label} (View only)
-                      </span>
-                    )}
+                    <PersonnelRoleSelect
+                      userId={person.user_id}
+                      currentRole={person.role}
+                      isOwnerRow={person.role === "owner"}
+                      allowBranchManager={true}
+                    />
                   </td>
                 )}
                 <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums text-faint">

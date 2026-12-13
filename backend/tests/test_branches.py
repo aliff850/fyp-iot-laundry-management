@@ -617,3 +617,202 @@ def test_branch_images_upload_limit_roles_cover_and_delete(monkeypatch):
     assert len(after_del["images"]) == 1
     assert len(deleted) == 1
     assert deleted[0].endswith(f"{ORG}/{branch_id}/img-2.png")
+
+
+def test_manager_options_excludes_unassigned_role(monkeypatch):
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        {"user_id": UUID(USER), "full_name": "Owner One", "role": "owner"},
+        {"user_id": UUID("22222222-2222-2222-2222-222222222222"), "full_name": "Mgr One", "role": "branch_manager"},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branches, "_database", db)
+    conn.execute.return_value.fetchone.return_value = member("owner", "active")
+
+    res = branches.manager_options(user={"id": USER})
+    assert len(res["managers"]) == 2
+    assert {m["role"] for m in res["managers"]} == {"owner", "branch_manager"}
+    sql_calls = [c.args[0] for c in conn.execute.call_args_list]
+    assert any("role='branch_manager'" in sql and "role is null" not in sql for sql in sql_calls)
+
+
+def test_update_branch_rejects_unassigned_manager_without_promotion(monkeypatch):
+    branch_id = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    new_mgr_id = UUID("33333333-3333-3333-3333-333333333333")
+    existing_row = {
+        "id": branch_id,
+        "name": "MSU Shah Alam",
+        "primary_manager_user_id": UUID(USER),
+        "is_published": False,
+        "weekly_hours": None,
+    }
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        existing_row,
+        None,  # duplicate check
+        None,  # manager eligibility check excludes role is null
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branches, "_database", db)
+    payload = branches.BranchUpdate(
+        name="MSU Shah Alam",
+        address="1 Jalan University",
+        city="Shah Alam",
+        region="Selangor",
+        postal_code="40100",
+        contact_phone="+60355216868",
+        opening_hours="07:00 - 23:00",
+        service_status="open",
+        primary_manager_user_id=new_mgr_id,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        branches.update_branch(branch_id, payload, user={"id": USER})
+    assert exc.value.status_code == 422
+    assert not any("set state='active', role='branch_manager'" in c.args[0] for c in conn.execute.call_args_list)
+
+
+def test_update_personnel_branches_rejects_null_role_422(monkeypatch):
+    target_id = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    branch_id = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        {"user_id": target_id, "role": None, "state": "approved_unassigned", "active": True},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branches, "_database", db)
+    with pytest.raises(HTTPException) as exc:
+        branches.update_personnel_branches(
+            target_id,
+            branches.PersonnelBranchesUpdate(branch_ids=[branch_id]),
+            user={"id": USER},
+        )
+    assert exc.value.status_code == 422
+    assert "approved personnel directory" in exc.value.detail.lower()
+
+
+def test_update_personnel_branches_rejects_second_branch_manager_409(monkeypatch):
+    target_id = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    branch_id = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        {"user_id": target_id, "role": "branch_manager", "state": "approved_unassigned", "active": True},
+        {"count": 1},
+        None,  # primary manager removal guard
+        {"name": "MSU Shah Alam"},  # another branch_manager already assigned
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branches, "_database", db)
+    with pytest.raises(HTTPException) as exc:
+        branches.update_personnel_branches(
+            target_id,
+            branches.PersonnelBranchesUpdate(branch_ids=[branch_id]),
+            user={"id": USER},
+        )
+    assert exc.value.status_code == 409
+    assert "already has an assigned branch manager" in exc.value.detail.lower()
+
+
+def test_remove_personnel_from_branch_preserves_role_across_remaining_branches(monkeypatch):
+    branch_id = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    staff_id = UUID("44444444-4444-4444-4444-444444444444")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        {"id": branch_id, "name": "MSU Shah Alam", "primary_manager_user_id": UUID(USER)},
+        {"user_id": staff_id, "role": "machine_maintenance", "state": "active", "active": True},
+        {"cnt": 1},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    role_meta_calls = []
+    monkeypatch.setattr(branches, "_database", db)
+    monkeypatch.setattr(branches, "_role_metadata", lambda *args: role_meta_calls.append(args))
+
+    res = branches.remove_personnel_from_branch(branch_id, staff_id, user={"id": USER})
+    assert res["success"] is True
+    assert res["role"] == "machine_maintenance"
+    assert res["state"] == "active"
+    assert res["remaining_branch_count"] == 1
+    assert role_meta_calls == []
+    assert not any("role=null" in c.args[0] for c in conn.execute.call_args_list)
+
+
+def test_remove_personnel_from_branch_last_branch_sets_unassigned_state_preserving_role(monkeypatch):
+    branch_id = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    staff_id = UUID("55555555-5555-5555-5555-555555555555")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        {"id": branch_id, "name": "Subang SS15", "primary_manager_user_id": UUID(USER)},
+        {"user_id": staff_id, "role": "lpg_maintenance", "state": "active", "active": True},
+        {"cnt": 0},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    role_meta_calls = []
+    monkeypatch.setattr(branches, "_database", db)
+    monkeypatch.setattr(branches, "_role_metadata", lambda *args: role_meta_calls.append(args))
+    monkeypatch.setattr("push_notifications.revoke_user_push_subscriptions", lambda *args: None)
+
+    res = branches.remove_personnel_from_branch(branch_id, staff_id, user={"id": USER})
+    assert res["success"] is True
+    assert res["role"] == "lpg_maintenance"
+    assert res["state"] == "approved_unassigned"
+    assert res["remaining_branch_count"] == 0
+    assert role_meta_calls == []
+    assert not any("role=null" in c.args[0] for c in conn.execute.call_args_list)
+
+
+def test_update_personnel_role_to_none_clears_branch_assignments(monkeypatch):
+    target_id = UUID("66666666-6666-6666-6666-666666666666")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        member("owner", "active"),
+        {"user_id": target_id, "role": "machine_maintenance", "state": "active", "active": True},
+    ]
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    role_meta_calls = []
+    monkeypatch.setattr(branches, "_database", db)
+    monkeypatch.setattr(branches, "_admin_user", lambda uid: {"id": uid, "email_confirmed_at": "2026-01-01T00:00:00Z"})
+    monkeypatch.setattr(branches, "_assert_confirmed_active", lambda target: None)
+    monkeypatch.setattr(branches, "_role_metadata", lambda uid, role, admin: role_meta_calls.append((uid, role)))
+    monkeypatch.setattr("push_notifications.revoke_user_push_subscriptions", lambda *args: None)
+
+    res = branches.update_personnel_role(
+        target_id, branches.PersonnelRoleUpdate(role=None), user={"id": USER}
+    )
+    assert res["success"] is True
+    assert res["role"] is None
+    assert res["state"] == "approved_unassigned"
+    assert role_meta_calls == [(str(target_id), None)]
+    assert any("delete from public.branch_assignments" in c.args[0] for c in conn.execute.call_args_list)

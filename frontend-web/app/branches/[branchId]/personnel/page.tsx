@@ -112,6 +112,7 @@ export default async function BranchPersonnelPage({
   const eligiblePersonnel = orgPersonnel.filter(
     (person) =>
       person.role !== "owner" &&
+      person.role !== null &&
       !assignedUserIds.has(person.user_id) &&
       !(person.assigned_branch_ids ?? []).includes(branch.id),
   );

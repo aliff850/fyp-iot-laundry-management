@@ -510,7 +510,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
             <div>
               <h2 className="text-base font-semibold text-ink">Primary manager</h2>
               <p className="mt-1 text-sm text-muted">
-                The organization owner is selected by default. Approved branch managers (including those assigned to other branches) and unassigned personnel are eligible.
+                The organization owner is selected by default. Personnel with the Branch manager role assigned in the Approved Personnel Directory are also eligible.
               </p>
             </div>
             {managers.length === 0 ? (
@@ -551,7 +551,7 @@ export function BranchCreateForm({ managers }: { managers: ManagerOption[] }) {
                 >
                   {managers.map(m => (
                     <option key={m.user_id} value={m.user_id}>
-                      {m.full_name} ({m.role === "owner" ? "Owner" : m.role === "branch_manager" ? "Branch manager" : "Eligible (Unassigned)"})
+                      {m.full_name} ({m.role === "owner" ? "Owner" : "Branch manager"})
                     </option>
                   ))}
                 </Select>
