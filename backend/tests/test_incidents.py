@@ -582,6 +582,34 @@ def test_edge_incident_outage_batch_replay_protection_and_resolution_gating():
             assert fuel_resp.status_code == 200
             assert fuel_resp.json()["accepted_ids"] == [str(fuel_tr)]
             assert not any(i["condition_key"] == "lpg_fuel" for i in db.incidents.values())
+
+            # Scale fault transitions are notification-only and must not create cloud incidents
+            scale_tr = uuid4()
+            scale_resp = client.post(
+                "/edge/incidents",
+                json={
+                    "gateway_id": str(GW_ID),
+                    "transitions": [
+                        {
+                            "transition_id": str(scale_tr),
+                            "source_id": "lpg_1",
+                            "episode_id": str(uuid4()),
+                            "domain": "lpg",
+                            "condition_key": "lpg_scale_fault",
+                            "transition_type": "opened",
+                            "severity": "warning",
+                            "fault_code": "SCALE_FAULT",
+                            "summary": "Scale reported invalid negative gross weight (-0.50 kg)",
+                            "rule_version": "edge-hysteresis-v1",
+                            "revision": 1,
+                            "occurred_at": now.isoformat(),
+                        }
+                    ],
+                },
+            )
+            assert scale_resp.status_code == 200
+            assert scale_resp.json()["accepted_ids"] == [str(scale_tr)]
+            assert not any(i["condition_key"] == "lpg_scale_fault" for i in db.incidents.values())
     finally:
         main.app.dependency_overrides.clear()
 

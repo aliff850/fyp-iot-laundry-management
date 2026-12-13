@@ -36,6 +36,9 @@ export function HardwareSetupView({
   const [polledClaim, setPolledClaim] = useState<GatewayClaimItem | null>(null);
   const [postConfirmPollRemaining, setPostConfirmPollRemaining] = useState(0);
   const activeGateway = initialGateways.find((g) => g.status === "active") || null;
+  const lastRevokedGateway = activeGateway
+    ? null
+    : initialGateways.find((g) => g.status === "revoked") || null;
   const hasLiveDevices = initialDevices.some((d) => d.status !== "retired");
   const claim =
     polledClaim && initialClaim && polledClaim.claim_id === initialClaim.claim_id
@@ -114,6 +117,7 @@ export function HardwareSetupView({
       <GatewayStatusCard
         branchId={branchId}
         gateway={activeGateway}
+        lastRevokedGateway={lastRevokedGateway}
         isOwner={isOwner}
         onRevoked={handleRefresh}
       />

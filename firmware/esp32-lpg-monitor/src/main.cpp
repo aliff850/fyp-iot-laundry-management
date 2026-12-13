@@ -79,8 +79,11 @@ const unsigned long DISPLAY_INTERVAL_MS =
 const unsigned long DHT_INTERVAL_MS = 2000;  // 0.5 Hz DHT22 read rate
 const unsigned long MQ6_INTERVAL_MS = 1000;  // 1 Hz MQ-6 ADC read rate
 const unsigned long SERIAL_INTERVAL_MS = 1000; // 1 Hz serial telemetry
-const unsigned long MQTT_PUBLISH_INTERVAL_MS =
-    5000;                                         // 5-second telemetry interval
+const unsigned long MQTT_IDLE_INTERVAL_MS =
+    10000;                                        // 10-second steady-state heartbeat (<15s stale limit)
+const unsigned long MQTT_EVENT_INTERVAL_MS =
+    1000;                                         // 1-second burst during active gas/weight events
+const unsigned long EVENT_BURST_HOLD_MS = 15000;  // keep 1s burst 15s after spike settles
 const unsigned long NET_RETRY_INTERVAL_MS = 5000; // 5-second retry throttle
 const unsigned long WIFI_WATCHDOG_MS = 15000;     // 15-second clean Wi-Fi watchdog
 
@@ -92,7 +95,10 @@ unsigned long lastMqttPublishTime = 0;
 unsigned long lastMqttRetryTime = 0;
 unsigned long lastWifiRetryTime = 0;
 unsigned long nextWifiAttemptAt = 0;
+unsigned long eventBurstUntilMs = 0;
 volatile bool wifiNeedsReset = false;
+volatile bool publishTelemetryNow = false;
+String pendingTareAckId = "";
 
 // Monotonic sequence counter for Ingestion Worker deduplication (PRD TI-02)
 unsigned long telemetrySequence = 0;
@@ -102,6 +108,8 @@ float cachedTemp = NAN;
 float cachedHumidity = NAN;
 int cachedGasADC = 0;
 float cachedGasVoltage = 0.0f;
+float gasBaselineV = NAN;
+float lastPublishedGrossKg = NAN;
 
 void renderScreen(float grossKg, float gasKg, float percentage) {
   display.clearDisplay();
@@ -261,6 +269,24 @@ bool extractJsonFloat(const String &body, const char *key, float &outValue) {
   return true;
 }
 
+bool extractJsonString(const String &body, const char *key, String &outValue) {
+  String needle = String("\"") + key + "\"";
+  int keyIdx = body.indexOf(needle);
+  if (keyIdx < 0) return false;
+  int idx = keyIdx + needle.length();
+  const int len = body.length();
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) idx++;
+  if (idx >= len || body[idx] != ':') return false;
+  idx++;
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) idx++;
+  if (idx >= len || body[idx] != '"') return false;
+  idx++;
+  int endIdx = body.indexOf('"', idx);
+  if (endIdx < 0 || endIdx - idx > 64) return false;
+  outValue = body.substring(idx, endIdx);
+  return outValue.length() > 0;
+}
+
 void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   if (String(topic) != mqttModeTopic || length == 0) {
     return;
@@ -313,16 +339,25 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length) {
     }
   }
 
-  if (body.indexOf("\"tare\":true") >= 0 && scale.is_ready()) {
-    scale.tare(20);
-    long newOffset = scale.get_offset();
-    scalePrefs.putLong("scale_offset", newOffset);
-    scalePrefs.putBool("has_offset", true);
-    scaleMissCount = 0;
-    scaleReadingValid = true;
-    forceDisplayRefresh = true;
-    Serial.print("Remote tare complete. Saved NVS offset: ");
-    Serial.println(newOffset);
+  if (body.indexOf("\"tare\":true") >= 0) {
+    if (scale.wait_ready_timeout(500)) {
+      scale.tare(20);
+      long newOffset = scale.get_offset();
+      scalePrefs.putLong("scale_offset", newOffset);
+      scalePrefs.putBool("has_offset", true);
+      scaleMissCount = 0;
+      scaleReadingValid = true;
+      forceDisplayRefresh = true;
+      String reqId;
+      if (extractJsonString(body, "tare_request_id", reqId)) {
+        pendingTareAckId = reqId;
+      }
+      publishTelemetryNow = true;
+      Serial.print("Remote tare complete. Saved NVS offset: ");
+      Serial.println(newOffset);
+    } else {
+      Serial.println("Remote tare skipped: HX711 not ready within 500ms.");
+    }
   }
 }
 
@@ -479,6 +514,33 @@ void setup() {
 #endif
 }
 
+void handleSerialCommands(float grossKg) {
+  if (!Serial.available()) return;
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+  cmd.toUpperCase();
+  if (cmd == "TARE") {
+    if (scale.wait_ready_timeout(500)) {
+      scale.tare(20);
+      long newOffset = scale.get_offset();
+      scalePrefs.putLong("scale_offset", newOffset);
+      scalePrefs.putBool("has_offset", true);
+      scaleMissCount = 0;
+      scaleReadingValid = true;
+      forceDisplayRefresh = true;
+      publishTelemetryNow = true;
+      Serial.printf("[Scale] TARE complete. offset=%ld gross=%.2f kg\n",
+                    newOffset, scale.get_units(3));
+    } else {
+      Serial.println("[Scale] HX711 not ready; TARE aborted.");
+    }
+  } else if (cmd == "STATUS") {
+    Serial.printf("[Scale] offset=%ld cal=%.2f gross=%.2f tareKg=%.3f capKg=%.3f mode=%s\n",
+                  scale.get_offset(), CALIBRATION_FACTOR, grossKg, activeTareKg,
+                  activeCapacityKg, nodeMode.c_str());
+  }
+}
+
 void loop() {
   unsigned long currentMillis = millis();
 
@@ -502,6 +564,13 @@ void loop() {
     cachedGasADC = analogRead(MQ6_ANALOG_PIN);
     uint32_t gasMilliVolts = analogReadMilliVolts(MQ6_ANALOG_PIN);
     cachedGasVoltage = gasMilliVolts / 1000.0f;
+    if (isnan(gasBaselineV)) {
+      gasBaselineV = cachedGasVoltage;
+    } else if ((cachedGasVoltage - gasBaselineV) >= 0.06f) {
+      eventBurstUntilMs = currentMillis + EVENT_BURST_HOLD_MS;
+    } else {
+      gasBaselineV = gasBaselineV * 0.98f + cachedGasVoltage * 0.02f;
+    }
   }
 
   // 3. Process Weight Scale & Refresh Display (every 500 ms)
@@ -509,11 +578,10 @@ void loop() {
   static float gasKg = 0.0f;
   static float percentage = 0.0f;
 
-  if (forceDisplayRefresh || (currentMillis - lastDisplayTime >= DISPLAY_INTERVAL_MS)) {
-    forceDisplayRefresh = false;
-    lastDisplayTime = currentMillis;
+  handleSerialCommands(grossKg);
 
-    if (scale.wait_ready_timeout(100)) {
+  auto refreshScaleAndFuel = [&]() {
+    if (scale.wait_ready_timeout(120)) {
       scaleMissCount = 0;
       grossKg = scale.get_units(3); // 3-sample average for responsive updates
       if (grossKg < 0.03f && grossKg > -0.03f) {
@@ -540,6 +608,16 @@ void loop() {
       gasKg = roundf(rawGas * 100.0f) / 100.0f;
       float rawPct = (activeCapacityKg > 0.0f) ? ((gasKg / activeCapacityKg) * 100.0f) : 0.0f;
       percentage = constrain(roundf(rawPct * 10.0f) / 10.0f, 0.0f, 100.0f);
+    }
+  };
+
+  if (forceDisplayRefresh || (currentMillis - lastDisplayTime >= DISPLAY_INTERVAL_MS)) {
+    forceDisplayRefresh = false;
+    lastDisplayTime = currentMillis;
+    refreshScaleAndFuel();
+    if (scaleReadingValid && isfinite(lastPublishedGrossKg) &&
+        fabsf(grossKg - lastPublishedGrossKg) >= 0.10f) {
+      eventBurstUntilMs = currentMillis + EVENT_BURST_HOLD_MS;
     }
 
     // Update OLED display
@@ -582,11 +660,19 @@ void loop() {
     Serial.println(mqttClient.connected() ? "CONNECTED" : "DISCONNECTED");
   }
 
-  // 5. Transmit MQTT Telemetry to Pi 5 (every 5000 ms)
-  if (currentMillis - lastMqttPublishTime >= MQTT_PUBLISH_INTERVAL_MS) {
-    lastMqttPublishTime = currentMillis;
-
+  // 5. Transmit MQTT Telemetry to Pi 5 (10s idle heartbeat, 1s burst on gas/weight event or tare ACK)
+  const unsigned long publishInterval =
+      ((long)(eventBurstUntilMs - currentMillis) > 0) ? MQTT_EVENT_INTERVAL_MS : MQTT_IDLE_INTERVAL_MS;
+  const bool mqttDue = (lastMqttPublishTime == 0) ||
+                       (currentMillis - lastMqttPublishTime >= publishInterval);
+  if (publishTelemetryNow || mqttDue) {
     if (mqttClient.connected()) {
+      if (publishTelemetryNow) {
+        refreshScaleAndFuel();
+        renderScreen(grossKg, gasKg, percentage);
+        publishTelemetryNow = false;
+      }
+      lastMqttPublishTime = currentMillis;
       telemetrySequence++;
 
       // Build JSON payload adhering to pi5/ingestion_worker.py schema
@@ -594,6 +680,7 @@ void loop() {
       char temperatureText[24];
       char humidityText[24];
       char voltageText[24], gasText[24], grossText[24], percentText[24];
+      char tareAckClause[128] = "";
       auto jsonNumber = [](float value, char *output, size_t length) {
         if (isfinite(value)) snprintf(output, length, "%.2f", value);
         else strcpy(output, "null");
@@ -604,12 +691,18 @@ void loop() {
       jsonNumber(gasKg, gasText, sizeof(gasText));
       jsonNumber(grossKg, grossText, sizeof(grossText));
       jsonNumber(percentage, percentText, sizeof(percentText));
+      if (pendingTareAckId.length() > 0) {
+        snprintf(tareAckClause, sizeof(tareAckClause),
+                 "\"tare_ack\":\"%s\",\"scale_offset\":%ld,",
+                 pendingTareAckId.c_str(), scale.get_offset());
+      }
       int payloadLength = snprintf(
           payloadBuffer, sizeof(payloadBuffer),
-          "{\"device_id\":\"%s\",\"boot_id\":\"%08lX\",\"quality\":{\"temperature_valid\":%s,\"humidity_valid\":%s,\"weight_valid\":%s},"
+          "{\"device_id\":\"%s\",\"boot_id\":\"%08lX\",%s\"quality\":{\"temperature_valid\":%s,\"humidity_valid\":%s,\"weight_valid\":%s},"
           "\"data\":{\"mq6_raw_adc\":%d,\"voltage\":%s,\"temperature\":%s,\"humidity\":%s,\"lpg_weight_kg\":%s,\"gross_weight_kg\":%s,"
           "\"lpg_percent\":%s,\"sequence\":%lu}}",
-          DEVICE_ID, static_cast<unsigned long>(bootId), isnan(cachedTemp) ? "false" : "true",
+          DEVICE_ID, static_cast<unsigned long>(bootId), tareAckClause,
+          isnan(cachedTemp) ? "false" : "true",
           isnan(cachedHumidity) ? "false" : "true",
           (scaleReadingValid && isfinite(grossKg)) ? "true" : "false",
           cachedGasADC, voltageText, temperatureText, humidityText, gasText, grossText,
@@ -618,7 +711,12 @@ void loop() {
       Serial.print("MQTT Publishing: ");
       Serial.println(payloadBuffer);
       if (payloadLength > 0 && payloadLength < static_cast<int>(sizeof(payloadBuffer))) {
-        mqttClient.publish(mqttTopic.c_str(), payloadBuffer);
+        if (mqttClient.publish(mqttTopic.c_str(), payloadBuffer)) {
+          pendingTareAckId = "";
+          if (scaleReadingValid && isfinite(grossKg)) {
+            lastPublishedGrossKg = grossKg;
+          }
+        }
       } else {
         Serial.println("MQTT payload exceeded buffer; sample not published");
       }

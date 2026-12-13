@@ -515,6 +515,11 @@ def ingest_edge_incidents(batch: EdgeIncidentBatch, gateway=Depends(_gateway)):
             if tr.condition_key == "lpg_fuel":
                 accepted_ids.append(tid_str)
                 continue
+            # Scale fault is an operator notification only; never open/update cloud incidents,
+            # though allow legacy active rows to clear if already present.
+            if tr.condition_key == "lpg_scale_fault" and tr.transition_type != "cleared":
+                accepted_ids.append(tid_str)
+                continue
 
             existing = conn.execute(
                 """select * from public.incidents
@@ -662,6 +667,10 @@ def ingest_edge_incidents(batch: EdgeIncidentBatch, gateway=Depends(_gateway)):
                             "occurred_at": occ_utc,
                         }
                     )
+                accepted_ids.append(tid_str)
+                continue
+
+            if tr.condition_key == "lpg_scale_fault":
                 accepted_ids.append(tid_str)
                 continue
 

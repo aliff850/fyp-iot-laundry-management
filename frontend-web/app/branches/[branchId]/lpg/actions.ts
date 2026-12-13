@@ -12,12 +12,14 @@ import {
   startLpgServiceMaintenance,
   updateLpgAlertSettings,
   updateLpgNodeLabel,
+  zeroLpgEmptyScale,
   type LpgAlertSettingsPayload,
   type LpgCompleteServiceMaintenancePayload,
   type LpgGasBaselinePayload,
   type LpgStartServiceMaintenancePayload,
   type LpgStatisticsPeriod,
   type LpgTareWeightPayload,
+  type LpgZeroEmptyScalePayload,
 } from "@/lib/auth/business";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -65,6 +67,22 @@ export async function setBranchLpgTareWeight(
     return { ok: false as const, status: 400, message: "Invalid tare weight request identity." };
   }
   const result = await setLpgTareWeight(branchId, sourceId, payload);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/lpg`);
+    revalidatePath(`/branches/${branchId}/overview`);
+  }
+  return result;
+}
+
+export async function zeroBranchLpgEmptyScale(
+  branchId: string,
+  sourceId: string,
+  payload: LpgZeroEmptyScalePayload,
+) {
+  if (!validBranch(branchId) || !validSource(sourceId) || !UUID_RE.test(payload.request_id)) {
+    return { ok: false as const, status: 400, message: "Invalid zero-scale request identity." };
+  }
+  const result = await zeroLpgEmptyScale(branchId, sourceId, payload);
   if (result.ok) {
     revalidatePath(`/branches/${branchId}/lpg`);
     revalidatePath(`/branches/${branchId}/overview`);

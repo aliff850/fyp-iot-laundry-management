@@ -582,3 +582,41 @@ test('custom low_lpg_warn_kg and low_lpg_crit_kg thresholds trigger kg-based tra
   assert.equal(critRes.triggeredEvents[0].kind, 'lpg_critical');
   assert.match(critRes.triggeredEvents[0].detail, /1\.10 kg remaining/);
 });
+
+test('negative/invalid LPG scale reading emits lpg_scale_fault transition toast event', () => {
+  const env = createDomEnvironment(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+  const seeded = env.context.detectNotificationTransitions(null, [
+    {
+      source_id: 'lpg-1',
+      label: 'Main Tank',
+      type: 'lpg_edge_node',
+      freshness: 'fresh',
+      maintenance_mode: false,
+      weight_valid: true,
+    },
+  ], '2026-12-13T09:00:00Z');
+
+  const faultRes = env.context.detectNotificationTransitions(seeded.nextMap, [
+    {
+      source_id: 'lpg-1',
+      label: 'Main Tank',
+      type: 'lpg_edge_node',
+      freshness: 'fresh',
+      maintenance_mode: false,
+      weight_valid: false,
+    },
+  ], '2026-12-13T09:00:10Z');
+  assert.equal(faultRes.triggeredEvents.length, 1);
+  assert.equal(faultRes.triggeredEvents[0].kind, 'lpg_scale_fault');
+  assert.equal(faultRes.triggeredEvents[0].title, 'LPG scale fault');
+});
+
+test('Pi dashboard HTML templates use pipe (|) instead of em-dash (—) inside <title> tags', () => {
+  for (const filename of ['index.html', 'login.html', 'setup.html', 'demo_checkout.html', 'demo_new.html']) {
+    const content = readFileSync(new URL(`../../dashboard/${filename}`, import.meta.url), 'utf8');
+    const titleMatch = content.match(/<title>([^<]*)<\/title>/i);
+    assert.ok(titleMatch, `expected <title> tag in ${filename}`);
+    assert.ok(!titleMatch[1].includes('\u2014'), `${filename} <title> must not contain em-dash`);
+    assert.ok(titleMatch[1].includes('|'), `${filename} <title> should use pipe separator`);
+  }
+});

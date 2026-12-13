@@ -5,6 +5,7 @@ import { Scale } from "lucide-react";
 import {
   fetchLpgCommandStatus,
   setBranchLpgTareWeight,
+  zeroBranchLpgEmptyScale,
 } from "@/app/branches/[branchId]/lpg/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { LpgNodeConfig, SafetyNodeDevice } from "@/lib/auth/business";
@@ -56,8 +57,11 @@ export function LpgTareWeightModule({
   const [tareInput, setTareInput] = useState<string | null>(null);
   const [capacityInput, setCapacityInput] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [zeroing, setZeroing] = useState(false);
+  const [emptyConfirmed, setEmptyConfirmed] = useState(false);
 
   const requestIdRef = useRef<string>(randomRequestId());
+  const zeroRequestIdRef = useRef<string>(randomRequestId());
 
   const defaultTare =
     cfg?.cylinder_tare_kg != null && Number.isFinite(cfg.cylinder_tare_kg)
@@ -76,8 +80,74 @@ export function LpgTareWeightModule({
       ? obs.values.gross_weight_kg
       : null;
 
-  const controlsLocked = !maintenanceActive || disabled || submitting;
+  const controlsLocked = !maintenanceActive || disabled || submitting || zeroing;
   const toastId = `lpg-tare-${branchId}-${sourceId}`;
+  const zeroToastId = `lpg-zero-${branchId}-${sourceId}`;
+
+  const awaitGatewayConfirmation = async ({
+    commandId,
+    activeToastId,
+    successTitle,
+    successMessage,
+    rejectedTitle,
+    rejectedFallback,
+    timeoutTitle,
+    onDone,
+  }: {
+    commandId: string;
+    activeToastId: string;
+    successTitle: string;
+    successMessage: string;
+    rejectedTitle: string;
+    rejectedFallback: string;
+    timeoutTitle: string;
+    onDone: () => void;
+  }) => {
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
+      const statusRes = await fetchLpgCommandStatus(branchId, sourceId, commandId);
+      if (!statusRes.ok) {
+        notify({
+          id: activeToastId,
+          kind: "error",
+          title: rejectedTitle,
+          message: statusRes.message || "Could not verify gateway command status.",
+        });
+        return;
+      }
+      const st = statusRes.value.status;
+      if (st === "succeeded") {
+        onDone();
+        await onConfigured?.();
+        notify({
+          id: activeToastId,
+          kind: "success",
+          title: successTitle,
+          message: successMessage,
+        });
+        return;
+      }
+      if (st === "failed" || st === "expired" || st === "unknown") {
+        onDone();
+        notify({
+          id: activeToastId,
+          kind: "error",
+          title: rejectedTitle,
+          message: statusRes.value.reason || rejectedFallback,
+        });
+        return;
+      }
+    }
+
+    onDone();
+    notify({
+      id: activeToastId,
+      kind: "error",
+      title: timeoutTitle,
+      message: "Timed out waiting for branch gateway confirmation.",
+    });
+  };
 
   const handleSaveTare = async () => {
     if (controlsLocked) return;
@@ -142,52 +212,78 @@ export function LpgTareWeightModule({
         return;
       }
 
-      const deadline = Date.now() + POLL_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
-        const statusRes = await fetchLpgCommandStatus(branchId, sourceId, res.value.command_id);
-        if (!statusRes.ok) {
-          notify({
-            id: toastId,
-            kind: "error",
-            title: "Tare update failed",
-            message: statusRes.message || "Could not verify gateway command status.",
-          });
-          return;
-        }
-        const st = statusRes.value.status;
-        if (st === "succeeded") {
+      await awaitGatewayConfirmation({
+        commandId: res.value.command_id,
+        activeToastId: toastId,
+        successTitle: "Tare weight updated",
+        successMessage: `${assetLabel} tare (${parsedTare.toFixed(2)} kg) and capacity (${parsedCap.toFixed(1)} kg) saved.`,
+        rejectedTitle: "Tare update rejected",
+        rejectedFallback: "Branch gateway rejected tare weight update.",
+        timeoutTitle: "Tare update timed out",
+        onDone: () => {
           requestIdRef.current = randomRequestId();
-          await onConfigured?.();
-          notify({
-            id: toastId,
-            kind: "success",
-            title: "Tare weight updated",
-            message: `${assetLabel} tare (${parsedTare.toFixed(2)} kg) and capacity (${parsedCap.toFixed(1)} kg) saved.`,
-          });
-          return;
-        }
-        if (st === "failed" || st === "expired" || st === "unknown") {
-          requestIdRef.current = randomRequestId();
-          notify({
-            id: toastId,
-            kind: "error",
-            title: "Tare update rejected",
-            message: statusRes.value.reason || "Branch gateway rejected tare weight update.",
-          });
-          return;
-        }
-      }
-
-      requestIdRef.current = randomRequestId();
-      notify({
-        id: toastId,
-        kind: "error",
-        title: "Tare update timed out",
-        message: "Timed out waiting for branch gateway confirmation.",
+        },
       });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleZeroEmptyScale = async () => {
+    if (controlsLocked || !emptyConfirmed) return;
+
+    setZeroing(true);
+    notify({
+      id: zeroToastId,
+      kind: "info",
+      title: "Zeroing empty scale",
+      message: `Sending scale zero command to ${assetLabel}…`,
+    });
+
+    try {
+      const res = await zeroBranchLpgEmptyScale(branchId, sourceId, {
+        request_id: zeroRequestIdRef.current,
+        updated_by: actorName.trim() || "Operator",
+      });
+
+      if (!res.ok) {
+        notify({
+          id: zeroToastId,
+          kind: "error",
+          title: "Scale zero failed",
+          message: res.message || "Could not dispatch scale zero command.",
+        });
+        return;
+      }
+
+      if (res.value.status === "succeeded") {
+        zeroRequestIdRef.current = randomRequestId();
+        setEmptyConfirmed(false);
+        await onConfigured?.();
+        notify({
+          id: zeroToastId,
+          kind: "success",
+          title: "Empty scale zeroed",
+          message: `${assetLabel} scale offset saved at 0.00 kg.`,
+        });
+        return;
+      }
+
+      await awaitGatewayConfirmation({
+        commandId: res.value.command_id,
+        activeToastId: zeroToastId,
+        successTitle: "Empty scale zeroed",
+        successMessage: `${assetLabel} scale offset saved at 0.00 kg.`,
+        rejectedTitle: "Scale zero failed",
+        rejectedFallback: "Branch gateway could not confirm zeroing.",
+        timeoutTitle: "Scale zero timed out",
+        onDone: () => {
+          zeroRequestIdRef.current = randomRequestId();
+          setEmptyConfirmed(false);
+        },
+      });
+    } finally {
+      setZeroing(false);
     }
   };
 
@@ -290,6 +386,32 @@ export function LpgTareWeightModule({
           onClick={() => void handleSaveTare()}
         >
           {submitting ? "Saving…" : "Save tare & capacity"}
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-3 border-t border-rule pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-muted select-none">
+          <input
+            type="checkbox"
+            checked={emptyConfirmed}
+            disabled={controlsLocked}
+            onChange={(e) => {
+              setEmptyConfirmed(e.target.checked);
+              zeroRequestIdRef.current = randomRequestId();
+            }}
+            className="size-4 shrink-0 rounded border border-control bg-canvas accent-accent focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+          />
+          <span>Platform is empty (base plate only)</span>
+        </label>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          fullWidthOnMobile
+          disabled={controlsLocked || !emptyConfirmed}
+          onClick={() => void handleZeroEmptyScale()}
+        >
+          {zeroing ? "Zeroing…" : "Zero empty scale"}
         </Button>
       </div>
     </section>

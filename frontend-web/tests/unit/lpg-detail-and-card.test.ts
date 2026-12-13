@@ -233,6 +233,7 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     const tablistIdx = modalSrc.indexOf('aria-label="Machine detail sections"');
     const statusIdx = modalSrc.indexOf("Machine status");
     const estimateIdx = modalSrc.indexOf("Remaining estimate");
+    const maintIdx = modalSrc.indexOf('aria-label="Maintenance & Service"');
     const rightScrollIdx = modalSrc.indexOf("lg:overflow-y-auto lg:pr-1");
     const hwIdx = modalSrc.indexOf("Hardware Identity");
     const sensorIdx = modalSrc.indexOf("Water level");
@@ -241,11 +242,20 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(asideIdx).toBeGreaterThan(-1);
     expect(statusIdx).toBeGreaterThan(asideIdx);
     expect(estimateIdx).toBeGreaterThan(statusIdx);
-    expect(tablistIdx).toBeGreaterThan(estimateIdx);
+    expect(maintIdx).toBeGreaterThan(estimateIdx);
+    expect(tablistIdx).toBeGreaterThan(maintIdx);
     expect(rightScrollIdx).toBeGreaterThan(tablistIdx);
     expect(hwIdx).toBeGreaterThan(rightScrollIdx);
     expect(sensorIdx).toBeGreaterThan(hwIdx);
     expect(testingIdx).toBeGreaterThan(sensorIdx);
+    expect(modalSrc).toContain("min-h-11 w-full justify-center text-sm font-semibold");
+    expect(modalSrc).toContain("Log Maintenance / Service");
+    expect(modalSrc.indexOf("Maintenance &amp; Service", rightScrollIdx)).toBe(-1);
+
+    const asideBlock = modalSrc.slice(asideIdx, tablistIdx);
+    expect(asideBlock).toContain("lg:w-80 lg:overflow-y-auto xl:w-96");
+    expect(asideBlock).toContain("formatScheduleDateLabel(dueDate)");
+    expect(asideBlock).not.toContain("{dueDate}");
   });
 
   it("offsets sticky WorkspaceVerticalNav cleanly below the fixed WorkspaceShell header", () => {

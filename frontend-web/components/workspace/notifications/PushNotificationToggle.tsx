@@ -71,6 +71,11 @@ export const PUSH_ALERT_CATEGORY_OPTIONS: readonly PushAlertCategoryOption[] = [
     roles: ["owner", "branch_manager", "lpg_maintenance"],
   },
   {
+    key: "lpg_scale_fault",
+    label: "LPG scale faults",
+    roles: ["owner", "branch_manager", "lpg_maintenance"],
+  },
+  {
     key: "maintenance_activity",
     label: "Maintenance status & recovery",
     roles: ["owner", "branch_manager", "machine_maintenance", "lpg_maintenance"],

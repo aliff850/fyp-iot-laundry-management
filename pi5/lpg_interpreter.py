@@ -800,14 +800,17 @@ class HysteresisStateTracker:
             sample_at=ts,
         )
 
-    def clear_legacy_lpg_fuel_episode(
+    def _clear_legacy_non_incident_episode(
         self,
         state: ConditionTrackerState,
         *,
         sample_identity: str,
         sample_at: datetime,
+        default_fault_code: str,
+        summary: str,
+        policy: str,
     ) -> Tuple[ConditionTrackerState, Optional[Dict[str, Any]]]:
-        """Clear any prior lpg_fuel episode without opening low-fuel incidents (low fuel is a reminder)."""
+        """Clear any prior active episode when a condition is reclassified as notification-only."""
         ts = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
         if state.active_episode_id is None:
             return state, None
@@ -817,7 +820,7 @@ class HysteresisStateTracker:
         next_state = ConditionTrackerState(**state.__dict__)
         episode_id = state.active_episode_id
         prev_sev = state.active_severity or "warning"
-        prev_code = state.active_fault_code or "LPG_LOW"
+        prev_code = state.active_fault_code or default_fault_code
         next_state.pending_state = None
         next_state.pending_count = 0
         next_state.last_sample_identity = sample_identity
@@ -835,10 +838,44 @@ class HysteresisStateTracker:
             severity=prev_sev,
             fault_code=prev_code,
             fault_name=None,
-            summary="Low fuel level tracked as reminder rather than incident",
+            summary=summary,
             revision=next_state.revision,
-            evidence={"policy": "low_fuel_reminder_only"},
+            evidence={"policy": policy},
             occurred_at=ts,
+        )
+
+    def clear_legacy_lpg_fuel_episode(
+        self,
+        state: ConditionTrackerState,
+        *,
+        sample_identity: str,
+        sample_at: datetime,
+    ) -> Tuple[ConditionTrackerState, Optional[Dict[str, Any]]]:
+        """Clear any prior lpg_fuel episode without opening low-fuel incidents (low fuel is a reminder)."""
+        return self._clear_legacy_non_incident_episode(
+            state,
+            sample_identity=sample_identity,
+            sample_at=sample_at,
+            default_fault_code="LPG_LOW",
+            summary="Low fuel level tracked as reminder rather than incident",
+            policy="low_fuel_reminder_only",
+        )
+
+    def clear_legacy_scale_fault_episode(
+        self,
+        state: ConditionTrackerState,
+        *,
+        sample_identity: str,
+        sample_at: datetime,
+    ) -> Tuple[ConditionTrackerState, Optional[Dict[str, Any]]]:
+        """Clear any prior lpg_scale_fault episode without opening cloud incidents (scale fault is notification-only)."""
+        return self._clear_legacy_non_incident_episode(
+            state,
+            sample_identity=sample_identity,
+            sample_at=sample_at,
+            default_fault_code="SCALE_FAULT",
+            summary="Scale fault tracked as operator notification rather than incident",
+            policy="scale_fault_notification_only",
         )
 
     def evaluate_gas_concentration(
@@ -1089,6 +1126,12 @@ class HysteresisStateTracker:
             sample_at=ts,
         )
 
+    @staticmethod
+    def is_scale_reading_fault(gross_weight_kg: Any, weight_valid: bool) -> bool:
+        """Return True when the HX711 reading is invalid, missing, or negative (< -0.20 kg)."""
+        gross = finite_float(gross_weight_kg)
+        return (not weight_valid) or (gross is None) or (gross < -0.20)
+
     def evaluate_scale_health(
         self,
         state: ConditionTrackerState,
@@ -1105,7 +1148,7 @@ class HysteresisStateTracker:
             return state, None
 
         gross = finite_float(gross_weight_kg)
-        is_fault = (not weight_valid) or (gross is None) or (gross < -0.20)
+        is_fault = self.is_scale_reading_fault(gross, weight_valid)
         active = state.active_severity
         target: Optional[str] = None
         fault_code: Optional[str] = None

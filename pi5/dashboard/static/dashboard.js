@@ -2922,6 +2922,7 @@ function notificationVisuals(item) {
   else if (item.kind === "lpg_maintenance") icon = iconWrench("size-4 shrink-0 text-warning");
   else if (item.kind === "lpg_critical" || item.kind === "lpg_gas_critical") icon = iconFlame("size-4 shrink-0 text-negative");
   else if (item.kind === "lpg_low" || item.kind === "lpg_gas_warning") icon = iconFlame("size-4 shrink-0 text-warning");
+  else if (item.kind === "lpg_scale_fault") icon = iconAlertTriangle("size-4 shrink-0 text-warning");
 
   const kindLabel = item.kind === "machine_running" ? "Running"
     : item.kind === "machine_fault" ? "Fault"
@@ -2932,7 +2933,8 @@ function notificationVisuals(item) {
               : item.kind === "lpg_gas_warning" ? "Elevated Gas"
                 : item.kind === "lpg_critical" ? "Critical Low"
                   : item.kind === "lpg_low" ? "Low LPG"
-                    : "Activity";
+                    : item.kind === "lpg_scale_fault" ? "Scale Fault"
+                      : "Activity";
 
   return { badgeClass, borderClass, icon, kindLabel };
 }
@@ -2951,6 +2953,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
     const currGasCond = (isLpg && dev.ppm_calibrated && dev.freshness === "fresh")
       ? (dev.gas_condition || null)
       : null;
+    const currScaleFault = Boolean(isLpg && !dev.maintenance_mode && dev.freshness === "fresh" && (dev.weight_valid === false || dev.scale_fault === true));
     const occurredAt = dev.sample_at || checkedAt || new Date().toISOString();
 
     nextMap[dev.source_id] = {
@@ -2958,6 +2961,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
       fault_code: dev.fault_code || null,
       lpg_band: currBand,
       gas_condition: currGasCond,
+      scale_fault: currScaleFault,
       maintenance_mode: Boolean(dev.maintenance_mode),
     };
 
@@ -3083,6 +3087,20 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
             active: true,
           });
         }
+      }
+      if (!dev.maintenance_mode && currScaleFault && !prev?.scale_fault) {
+        triggeredEvents.push({
+          id: `tx:lpg:${dev.source_id}:scale_fault:${occurredAt}`,
+          category: "lpg",
+          kind: "lpg_scale_fault",
+          severity: "warning",
+          title: "LPG scale fault",
+          detail: `${dev.label || dev.source_id} reported negative or invalid scale reading; check tare or load cell`,
+          source_id: dev.source_id,
+          device_label: dev.label || dev.source_id,
+          occurred_at: occurredAt,
+          active: true,
+        });
       }
     }
   }
@@ -3668,10 +3686,17 @@ if (page === "overview") {
       const statusText = result.status || "unknown";
       const setupStateEl = byId("setupState");
       if (setupStateEl) {
-        setupStateEl.textContent = result.branch_id
-          ? `Pairing status: ${statusText} (Branch ${result.branch_id})`
-          : `Pairing status: ${statusText}`;
+        if (statusText === "revoked" || statusText === "replaced") {
+          setupStateEl.textContent = result.branch_id
+            ? `Pairing status: ${statusText} (Branch ${result.branch_id}) — Local monitoring active. Enter a new pairing code below or reset gateway identity.`
+            : `Pairing status: ${statusText} — Local monitoring active. Enter a new pairing code below or reset gateway identity.`;
+        } else {
+          setupStateEl.textContent = result.branch_id
+            ? `Pairing status: ${statusText} (Branch ${result.branch_id})`
+            : `Pairing status: ${statusText}`;
+        }
       }
+      byId("openResetGatewayBtn")?.classList.toggle("hidden", statusText === "unpaired");
       byId("pairingFormWrap")?.classList.toggle(
         "hidden",
         result.status === "active" || result.status === "awaiting_confirmation",
@@ -4226,6 +4251,100 @@ if (page === "overview") {
       updateSetup();
     } catch (error) {
       notice.textContent = error instanceof Error ? error.message : "Pairing failed";
+    }
+  });
+
+  const resetGatewayModal = byId("resetGatewayModal");
+  const resetGatewayForm = byId("resetGatewayForm");
+  const resetGatewayNotice = byId("resetGatewayNotice");
+  const resetGatewayClear = byId("resetGatewayClearDevices");
+  const submitResetGatewayBtn = byId("submitResetGatewayBtn");
+  const openResetGatewayBtn = byId("openResetGatewayBtn");
+  const closeResetGatewayBtn = byId("closeResetGatewayBtn");
+  const cancelResetGatewayBtn = byId("cancelResetGatewayBtn");
+  let resetGatewayRequiresForce = false;
+
+  function showResetGatewayNotice(msg, isError) {
+    if (!resetGatewayNotice) return;
+    resetGatewayNotice.textContent = msg;
+    resetGatewayNotice.className = isError
+      ? "rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2.5 text-sm font-medium text-negative"
+      : "rounded-lg border border-positive/40 bg-positive/10 px-3.5 py-2.5 text-sm font-medium text-positive";
+    resetGatewayNotice.classList.remove("hidden");
+  }
+
+  openResetGatewayBtn?.addEventListener("click", () => {
+    resetGatewayRequiresForce = false;
+    resetGatewayNotice?.classList.add("hidden");
+    if (resetGatewayClear) resetGatewayClear.checked = false;
+    if (submitResetGatewayBtn) {
+      submitResetGatewayBtn.disabled = false;
+      submitResetGatewayBtn.textContent = "Reset Gateway";
+    }
+    if (resetGatewayModal && !resetGatewayModal.open) resetGatewayModal.showModal();
+  });
+
+  const closeResetGateway = () => {
+    resetGatewayRequiresForce = false;
+    if (resetGatewayModal?.open) resetGatewayModal.close();
+  };
+  closeResetGatewayBtn?.addEventListener("click", closeResetGateway);
+  cancelResetGatewayBtn?.addEventListener("click", closeResetGateway);
+  resetGatewayModal?.addEventListener("click", event => {
+    if (event.target === resetGatewayModal) closeResetGateway();
+  });
+
+  resetGatewayForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requireInstallerUnlocked()) return;
+    const clearDevices = Boolean(resetGatewayClear?.checked);
+    if (submitResetGatewayBtn) {
+      submitResetGatewayBtn.disabled = true;
+      submitResetGatewayBtn.textContent = "Resetting…";
+    }
+    try {
+      const response = await fetch("/api/setup/reset-gateway", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+          "X-Setup-CSRF": setupCsrf,
+        },
+        body: JSON.stringify({
+          clear_devices: clearDevices,
+          force: resetGatewayRequiresForce,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (response.status === 409 && result.requires_force) {
+          resetGatewayRequiresForce = true;
+          showResetGatewayNotice(result.error || "Gateway is still active in cloud.", true);
+          if (submitResetGatewayBtn) {
+            submitResetGatewayBtn.disabled = false;
+            submitResetGatewayBtn.textContent = "Force Local Unpair";
+          }
+          return;
+        }
+        showResetGatewayNotice(result.error || "Could not reset gateway identity.", true);
+        if (submitResetGatewayBtn) {
+          submitResetGatewayBtn.disabled = false;
+          submitResetGatewayBtn.textContent = resetGatewayRequiresForce ? "Force Local Unpair" : "Reset Gateway";
+        }
+        return;
+      }
+      resetGatewayRequiresForce = false;
+      closeResetGateway();
+      const pairingNotice = byId("pairingNotice");
+      if (pairingNotice) pairingNotice.textContent = result.message || "Gateway identity reset.";
+      await updateSetup();
+    } catch {
+      showResetGatewayNotice("Could not reach the Pi dashboard server.", true);
+      if (submitResetGatewayBtn) {
+        submitResetGatewayBtn.disabled = false;
+        submitResetGatewayBtn.textContent = resetGatewayRequiresForce ? "Force Local Unpair" : "Reset Gateway";
+      }
     }
   });
 

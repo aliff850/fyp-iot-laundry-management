@@ -440,6 +440,7 @@ def sync_local_commissioned_devices(body: EdgeDevicesSyncRequest, gw=Depends(_ga
                 (gw["branch_id"], src),
             ).fetchone()
 
+            inherited_caps: Dict[str, Any] = {}
             if existing:
                 if str(existing["gateway_id"]) == str(gw["id"]):
                     # Already registered on this gateway: return cloud-authoritative record untouched.
@@ -463,6 +464,9 @@ def sync_local_commissioned_devices(body: EdgeDevicesSyncRequest, gw=Depends(_ga
                     })
                     continue
 
+                if isinstance(existing.get("capabilities"), dict):
+                    inherited_caps = dict(existing["capabilities"])
+
                 # Gateway replacement: retire old gateway's device row first to preserve 12 composite FKs.
                 conn.execute(
                     """update public.devices
@@ -471,6 +475,22 @@ def sync_local_commissioned_devices(body: EdgeDevicesSyncRequest, gw=Depends(_ga
                     (existing["id"],),
                 )
                 mutated = True
+            else:
+                prior_retired = conn.execute(
+                    """select capabilities
+                       from public.devices
+                       where branch_id=%s
+                         and organization_id=%s
+                         and source_id=%s
+                         and status='retired'
+                       order by updated_at desc
+                       limit 1""",
+                    (gw["branch_id"], gw["organization_id"], src),
+                ).fetchone()
+                if prior_retired and isinstance(prior_retired.get("capabilities"), dict):
+                    inherited_caps = dict(prior_retired["capabilities"])
+
+            merged_caps = {**inherited_caps, **(item.capabilities or {})}
 
             dev_row = conn.execute(
                 """insert into public.devices
@@ -487,7 +507,7 @@ def sync_local_commissioned_devices(body: EdgeDevicesSyncRequest, gw=Depends(_ga
                     item.source_kind,
                     cleaned_label,
                     item.capacity_kg,
-                    Jsonb(item.capabilities or {}),
+                    Jsonb(merged_caps),
                     approved_by,
                 ),
             ).fetchone()

@@ -155,3 +155,42 @@ sudo systemctl reload NetworkManager
 sudo nmcli con modify Hotspot-ESP32 connection.autoconnect yes
 sudo nmcli con up Hotspot-ESP32
 ```
+
+# Priority Uplink Wi-Fi (`wlan1` Hotspot + Home Fallback)
+
+`wlan0` remains reserved for the SpinSense ESP32 AP (`10.42.0.1/24`), while `wlan1` (NetworkManager) handles upstream internet connectivity. To prioritize a portable 4G/presentation hotspot above a home router with automatic fallback on boot or disconnect, save a `wlan1` Wi-Fi profile with a higher `connection.autoconnect-priority` than the default `0` fallback connection (never commit real SSIDs or passphrases to git):
+
+```bash
+sudo nmcli connection add \
+  type wifi \
+  ifname wlan1 \
+  con-name "<hotspot-ssid>" \
+  ssid "<hotspot-ssid>" \
+  wifi-sec.key-mgmt wpa-psk \
+  wifi-sec.psk "<hotspot-password>" \
+  connection.autoconnect yes \
+  connection.autoconnect-priority 100 \
+  ipv4.method auto \
+  ipv6.method auto
+```
+
+Verify priorities and active radio separation with:
+
+```bash
+nmcli -f NAME,TYPE,DEVICE,AUTOCONNECT,AUTOCONNECT-PRIORITY connection show
+ip -brief addr
+```
+
+# Remote Access via Tailscale Serve (Private HTTPS)
+
+To reach the AP-bound dashboard (`10.42.0.1:5000`) automatically from any external network (home Wi-Fi, 4G CGNAT hotspot, or campus Wi-Fi) without exposing port `5000` on the public internet:
+
+1. Install Tailscale once on both the Pi 5 and operator laptop (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`).
+2. Add `SPINSENSE_TRUST_LOCAL_PROXY=1` to `/home/aliff850/edge_gateway/.env` and restart `edge-dashboard.service`. `_TrustedLocalProxyFix` in `dashboard.py` honors `X-Forwarded-Proto`/`X-Forwarded-Host` strictly from local proxy addresses (`127.0.0.1`, `::1`, `10.42.0.1`).
+3. Enable private Tailnet HTTPS proxying (persists across reboots; never use `tailscale funnel`):
+
+```bash
+sudo tailscale serve --bg http://10.42.0.1:5000
+```
+
+To disable: `sudo tailscale serve off`.

@@ -1098,7 +1098,7 @@ export function MachineDetailModal({
       <div className="mt-4 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto lg:flex-row lg:gap-6 lg:overflow-hidden">
         <aside
           aria-label="Machine summary and photo"
-          className="flex shrink-0 flex-col gap-4 lg:w-72 lg:overflow-y-auto xl:w-80"
+          className="flex shrink-0 flex-col gap-3.5 lg:w-80 lg:overflow-y-auto xl:w-96"
         >
           {/* Clickable Machine Image (direct upload/replace without an extra modal) */}
           {(() => {
@@ -1227,7 +1227,7 @@ export function MachineDetailModal({
                         ? `Replace image for ${machine.label}`
                         : `Upload image for ${machine.label}`
                     }
-                    className="group relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-52"
+                    className="group relative flex h-40 w-full cursor-pointer items-center justify-center overflow-hidden bg-canvas/60 p-0 transition-colors hover:bg-raised/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70 sm:h-44"
                   >
                     {displayedImageUrl ? (
                       <>
@@ -1277,7 +1277,7 @@ export function MachineDetailModal({
           })()}
 
           {/* Live State & Countdown Summary beneath Machine Image */}
-          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
             <div className={`min-w-0 rounded-lg border p-3.5 ${statusTheme.cardClass}`}>
               <dt className="text-xs font-medium text-muted">Machine status</dt>
               <dd className={`mt-1.5 flex items-center gap-2 break-words text-base font-semibold ${statusTheme.valueClass}`}>
@@ -1300,6 +1300,98 @@ export function MachineDetailModal({
               </dd>
             </div>
           </dl>
+
+          {/* Permanent Maintenance & Service Card beneath Status & Estimate */}
+          {(() => {
+            const nextSchedule =
+              schedules.find((item) =>
+                item.machine_source_ids.includes(machine.source_id),
+              ) ?? null;
+            const dueDate = nextSchedule
+              ? nextSchedule.next_due_date || nextSchedule.scheduled_date
+              : null;
+            const isDueToday = dueDate === getTodayMytIsoDate();
+
+            return (
+              <section
+                aria-label="Maintenance & Service"
+                className={`space-y-4 rounded-xl border p-4 ${
+                  effectiveStatus === "MAINTENANCE"
+                    ? "border-warning/50 bg-warning/10"
+                    : "border-line bg-surface"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-ink">
+                    Maintenance &amp; Service
+                  </h3>
+                  {nextSchedule && (
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
+                        isDueToday
+                          ? "border-warning/60 bg-warning/15 text-warning"
+                          : "border-rule bg-raised/60 text-muted"
+                      }`}
+                    >
+                      {isDueToday ? "Due today" : "Scheduled"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="border-t border-rule/70 pt-3">
+                  {nextSchedule && dueDate ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <CalendarClock
+                          className="mt-0.5 size-4 shrink-0 text-accent"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-muted">
+                            Next scheduled maintenance
+                          </p>
+                          <p className="mt-0.5 text-sm font-semibold text-ink">
+                            {formatScheduleDateLabel(dueDate)}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rule bg-raised/50 px-2 py-0.5 text-xs font-medium text-muted">
+                        <Repeat
+                          className="size-3 shrink-0 text-accent"
+                          aria-hidden="true"
+                        />
+                        <span>{nextSchedule.interval_label}</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-xs leading-relaxed text-muted">
+                      No upcoming maintenance scheduled.
+                    </p>
+                  )}
+                </div>
+
+                {onOpenServiceModal && (
+                  <Button
+                    variant={
+                      effectiveStatus === "MAINTENANCE"
+                        ? "warning-subtle"
+                        : "accent-subtle"
+                    }
+                    size="md"
+                    className="min-h-11 w-full justify-center text-sm font-semibold"
+                    onClick={() => onOpenServiceModal(machine)}
+                  >
+                    <Wrench className="size-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {effectiveStatus === "MAINTENANCE"
+                        ? "Continue Maintenance Log"
+                        : "Log Maintenance / Service"}
+                    </span>
+                  </Button>
+                )}
+              </section>
+            );
+          })()}
         </aside>
 
         {/* Right Column: Pinned Tab Navigation + Scrollable Active Tab Content */}
@@ -1580,83 +1672,6 @@ export function MachineDetailModal({
                 </div>
               </section>
             )}
-
-            <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-base font-semibold leading-snug text-ink">
-                  Maintenance &amp; Service
-                </h3>
-                {onOpenServiceModal && (
-                  <Button variant="secondary" size="sm" fullWidthOnMobile
-                    onClick={() => onOpenServiceModal(machine)}
-                  >
-                    <Wrench className="size-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      {effectiveStatus === "MAINTENANCE"
-                        ? "Continue Maintenance Log"
-                        : "Maintenance & Service"}
-                    </span>
-                  </Button>
-                )}
-              </div>
-
-              {(() => {
-                const nextSchedule =
-                  schedules.find((item) =>
-                    item.machine_source_ids.includes(machine.source_id),
-                  ) ?? null;
-                if (!nextSchedule) {
-                  return (
-                    <p className="rounded-lg border border-rule bg-raised/30 px-3.5 py-2.5 text-sm text-muted">
-                      No upcoming maintenance scheduled.
-                    </p>
-                  );
-                }
-                const dueDate =
-                  nextSchedule.next_due_date || nextSchedule.scheduled_date;
-                const isDueToday = dueDate === getTodayMytIsoDate();
-                return (
-                  <div className="flex flex-col gap-2.5 rounded-lg border border-rule bg-raised/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <CalendarClock
-                        className="mt-0.5 size-4 shrink-0 text-accent"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-xs font-medium text-muted">
-                          Next scheduled maintenance
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">
-                            {formatScheduleDateLabel(dueDate)}
-                          </span>
-                          <span className="text-xs text-muted">{dueDate}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-lg border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-ink">
-                        <Repeat
-                          className="size-3 shrink-0 text-accent"
-                          aria-hidden="true"
-                        />
-                        <span>{nextSchedule.interval_label}</span>
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                          isDueToday
-                            ? "border-warning/60 bg-warning/15 text-warning"
-                            : "border-rule bg-surface text-muted"
-                        }`}
-                      >
-                        {isDueToday ? "Due today" : "Scheduled"}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-            </section>
 
             {/* Recent commands (inside Tab 1 matching Pi 5) */}
             <section className="space-y-4 rounded-xl border border-line bg-surface p-4">

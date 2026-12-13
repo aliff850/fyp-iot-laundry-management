@@ -761,3 +761,51 @@ def test_notifications_use_configured_weight_and_ppm_thresholds(monkeypatch):
     assert "60 ppm" in by_source_kind[("lpg-node-01", "lpg_gas_warning")]["detail"]
     assert ("lpg-node-02", "lpg_critical") in by_source_kind
     assert ("lpg-node-02", "lpg_gas_critical") in by_source_kind
+
+
+def test_notifications_emit_scale_fault_without_false_low_fuel(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent = now - timedelta(seconds=5)
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": BRANCH_A, "name": "MSU Shah Alam"}],
+        [],
+        [
+            {
+                "id": DEV_L1,
+                "branch_id": BRANCH_A,
+                "source_id": "lpg-node-01",
+                "source_kind": "physical",
+                "label": "Main LPG Bank",
+                "capacity_kg": 14.0,
+                "status": "active",
+                "record_id": REC_1,
+                "gateway_receipt_at": recent,
+                "source_recorded_at": recent,
+                "cloud_received_at": recent,
+                "payload": {"gross_weight_kg": -0.65, "lpg_weight_kg": 0.0, "lpg_percent": 0.0},
+                "quality": {
+                    "source_time_quality": "device_reported",
+                    "weight_valid": True,
+                    "ppm_calibrated": True,
+                    "gas_condition": "normal",
+                },
+                "branch_lpg_alert_settings": None,
+                "active_incident_id": None,
+            }
+        ],
+        [],
+        [],
+    ]
+    monkeypatch.setattr(notifications, "_database", _mock_db(conn))
+    monkeypatch.setattr(notifications, "_membership", lambda _conn, _uid: _member("owner", "active"))
+
+    res = notifications.get_notifications(category="lpg", branch_id=None, limit=100, user={"id": USER})
+    assert res["devices"][0]["weight_valid"] is False
+    kinds = {ev["kind"]: ev for ev in res["events"]}
+    assert "lpg_scale_fault" in kinds
+    assert kinds["lpg_scale_fault"]["title"] == "LPG scale fault"
+    assert kinds["lpg_scale_fault"]["severity"] == "warning"
+    assert kinds["lpg_scale_fault"].get("incident_id") is None
+    assert "lpg_critical" not in kinds
+    assert "lpg_low" not in kinds

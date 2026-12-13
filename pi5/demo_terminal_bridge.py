@@ -54,7 +54,7 @@ def binding(conn):
     state = gateway_config.load_gateway_db_state(conn, stored[0] if stored else None)
     if not state.get("gateway_id"):
         state = gateway_config.ensure_local_gateway_binding(conn)
-    return state if state.get("gateway_id") and state.get("status") not in ("revoked", "replaced", "expired") else None
+    return state if state.get("gateway_id") else None
 
 
 def request_token(secret, gateway_id, request_id, use_cloud: bool = True):

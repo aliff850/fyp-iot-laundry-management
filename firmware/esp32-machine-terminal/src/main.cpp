@@ -5,7 +5,11 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
 #include <Adafruit_ST7789.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
 #include <SPI.h>
+#include <LittleFS.h>
 #include <cmath>
 #include <cstring>
 #include <qrcode.h>
@@ -19,6 +23,10 @@
 
 #ifndef TERMINAL_BUTTON_BACK
 #define TERMINAL_BUTTON_BACK 25
+#endif
+
+#ifndef TERMINAL_BUTTON_ACTIVE_LOW
+#define TERMINAL_BUTTON_ACTIVE_LOW true
 #endif
 
 #ifndef TERMINAL_DRUM_SCK
@@ -40,16 +48,84 @@
 // Thermal & power tuning: 80 MHz CPU, Bluetooth off, +11 dBm TX cap, and MIN_MODEM sleep
 #define SPINSENSE_WIFI_MODEM_SLEEP true
 
-static const uint16_t canvas = 0x10A3, surface = 0x1082, ink = 0xF79E, muted = 0xB5B7;
-static const uint16_t accent = 0xEB0D, positive = 0x7E34, warning = 0xDDAC;
+// SpinSense Dark Interface tokens (docs/DESIGN.md -> RGB565)
+static const uint16_t canvas = 0x1083;    // #121318
+static const uint16_t surface = 0x18C4;   // #181A20
+static const uint16_t raised = 0x2125;    // #22252E
+static const uint16_t line = 0x2967;      // #2A2E39
+static const uint16_t navy = 0xA948;      // #AA2A46 (selected surface)
+static const uint16_t ink = 0xFFFF;       // #FFFFFF
+static const uint16_t muted = 0x9D37;     // #9EA7B8
+static const uint16_t accent = 0xD169;    // #D62D4C (coral accent)
+static const uint16_t positive = 0x6E54;     // #68C9A3
+static const uint16_t warning = 0xE5AC;      // #E2B763
+static const uint16_t duitNowPink = 0xE96C;  // #ED2C67 (DuitNow QR accent)
 static const uint16_t washGlowOuter = 0x0250, washGlowMid = 0x041B, washBlueBright = 0x05BF;
 static const uint16_t washWaterDeep = 0x090C, washWaterMid = 0x1295, bubbleFill = 0x4F5F, bubbleGlow = 0xB7FF;
 
 // Landscape orientation without MADCTL_MV (0x20) for panels whose native scan is 320x240:
-// 0x48 = MADCTL_MX | MADCTL_BGR (90 deg CCW from stock rotation 3), 0x88 = MADCTL_MY | MADCTL_BGR (opposite 180 deg)
+// 0x80 = MADCTL_MY | MADCTL_RGB (180 deg upside-down landscape with RGB color order)
+// 0x00 = MADCTL_RGB (upright opposite), 0x48 / 0x88 = BGR equivalents
 #ifndef MAIN_TFT_LANDSCAPE_MADCTL
-#define MAIN_TFT_LANDSCAPE_MADCTL 0x48
+#define MAIN_TFT_LANDSCAPE_MADCTL 0x80
 #endif
+
+// 2.0" ST7789 landscape orientation: 1 = 180 deg flipped upside down (3 = upright opposite)
+#ifndef DRUM_TFT_ROTATION
+#define DRUM_TFT_ROTATION 1
+#endif
+
+#ifndef TERMINAL_TFT_CONTRAST_PRESET
+#define TERMINAL_TFT_CONTRAST_PRESET 1
+#endif
+
+#ifndef TERMINAL_TFT_BACKLIGHT_PIN
+#define TERMINAL_TFT_BACKLIGHT_PIN -1
+#endif
+
+#ifndef TERMINAL_TFT_BRIGHTNESS
+#define TERMINAL_TFT_BRIGHTNESS 160
+#endif
+
+static constexpr uint8_t kBacklightChannel = 0;
+static constexpr uint32_t kBacklightFreqHz = 5000;
+static constexpr uint8_t kBacklightResolutionBits = 8;
+static constexpr uint8_t kMinBacklightBrightness = 16;
+
+struct DisplayTuning {
+  uint8_t preset;
+  uint8_t vcomh;
+  uint8_t vcoml;
+  uint8_t vcom2;
+  uint8_t brightness;
+};
+
+static constexpr const char *kDisplayTuningPath = "/display.json";
+
+uint8_t clampBrightness(int value) {
+  if (value < kMinBacklightBrightness) return kMinBacklightBrightness;
+  if (value > 255) return 255;
+  return static_cast<uint8_t>(value);
+}
+
+DisplayTuning presetDisplayTuning(uint8_t preset, uint8_t brightness = clampBrightness(TERMINAL_TFT_BRIGHTNESS)) {
+  switch (preset) {
+    case 0:
+      return {0, 0x3E, 0x28, 0x86, brightness}; // Adafruit ILI9341 stock defaults
+    case 2:
+      return {2, 0x2F, 0x38, 0x94, brightness}; // High Contrast
+    case 1:
+    default:
+      return {1, 0x35, 0x32, 0x8E, brightness}; // Crisp Dark (default)
+  }
+}
+
+DisplayTuning currentDisplay = presetDisplayTuning(TERMINAL_TFT_CONTRAST_PRESET);
+
+void applyBacklightBrightness(uint8_t level) {
+  if (TERMINAL_TFT_BACKLIGHT_PIN < 0) return;
+  ledcWrite(kBacklightChannel, level);
+}
 
 class SpinSenseMainTft : public Adafruit_ILI9341 {
 public:
@@ -60,6 +136,27 @@ public:
     _width = ILI9341_TFTHEIGHT;
     _height = ILI9341_TFTWIDTH;
     sendCommand(ILI9341_MADCTL, &madctl, 1);
+  }
+
+  void applyContrastTuning(const DisplayTuning &tuning) {
+    static const uint8_t gammaP0[15] = {0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00};
+    static const uint8_t gammaN0[15] = {0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F};
+    static const uint8_t gammaP1[15] = {0x0F, 0x2B, 0x24, 0x0A, 0x0C, 0x07, 0x4B, 0xF2, 0x38, 0x08, 0x12, 0x04, 0x12, 0x0C, 0x00};
+    static const uint8_t gammaN1[15] = {0x00, 0x11, 0x18, 0x04, 0x12, 0x08, 0x34, 0xB2, 0x4B, 0x09, 0x0E, 0x0A, 0x2B, 0x30, 0x0F};
+    static const uint8_t gammaP2[15] = {0x0F, 0x26, 0x1F, 0x09, 0x0B, 0x06, 0x48, 0xF3, 0x3B, 0x09, 0x14, 0x05, 0x16, 0x0E, 0x00};
+    static const uint8_t gammaN2[15] = {0x00, 0x13, 0x1B, 0x05, 0x13, 0x08, 0x36, 0xA3, 0x4E, 0x0A, 0x0D, 0x09, 0x26, 0x2B, 0x0F};
+
+    const uint8_t *gp = (tuning.preset == 0) ? gammaP0 : (tuning.preset == 2 ? gammaP2 : gammaP1);
+    const uint8_t *gn = (tuning.preset == 0) ? gammaN0 : (tuning.preset == 2 ? gammaN2 : gammaN1);
+    uint8_t vm1[2] = {tuning.vcomh, tuning.vcoml};
+    uint8_t vm2 = tuning.vcom2;
+    uint8_t gammaSet = 0x01;
+
+    sendCommand(ILI9341_VMCTR1, vm1, 2);
+    sendCommand(ILI9341_VMCTR2, &vm2, 1);
+    sendCommand(ILI9341_GAMMASET, &gammaSet, 1);
+    sendCommand(ILI9341_GMCTRP1, gp, 15);
+    sendCommand(ILI9341_GMCTRN1, gn, 15);
   }
 };
 
@@ -74,9 +171,8 @@ enum DrumMode {
   DRUM_IDLE = 1,
   DRUM_RUNNING = 2,
   DRUM_PAUSED = 3,
-  DRUM_COMPLETE = 4,
-  DRUM_ERROR = 5,
-  DRUM_MAINTENANCE = 6
+  DRUM_ERROR = 4,
+  DRUM_MAINTENANCE = 5
 };
 DrumMode lastDrumMode = DRUM_UNSET;
 int activeCycleDurationSeconds = 60;
@@ -103,7 +199,7 @@ unsigned long selectedAt = 0;
 unsigned long resultShownAt = 0;
 unsigned long remoteFinishedAt = 0;
 int remainingSeconds = -1;
-bool quickWasHigh = true, standardWasHigh = true, backWasHigh = true;
+bool quickWasPressed = false, standardWasPressed = false, backWasPressed = false;
 bool comboSeen = false, comboTriggered = false;
 unsigned long bothPressedAt = 0, pendingMoveAt = 0;
 int pendingMove = 0;
@@ -160,49 +256,145 @@ String newUuid() {
   return String(value);
 }
 
+uint16_t measureFontWidth(const GFXfont *font, const String &text) {
+  tft.setFont(font);
+  tft.setTextSize(1);
+  int16_t x1 = 0, y1 = 0;
+  uint16_t w = 0, h = 0;
+  tft.getTextBounds(text, 0, 100, &x1, &y1, &w, &h);
+  tft.setFont(nullptr);
+  return w;
+}
+
+String fitTextToWidth(const GFXfont *font, const String &text, uint16_t maxWidth) {
+  if (measureFontWidth(font, text) <= maxWidth) return text;
+  String candidate = text;
+  while (candidate.length() > 1) {
+    candidate.remove(candidate.length() - 1);
+    String clipped = candidate + "...";
+    if (measureFontWidth(font, clipped) <= maxWidth) return clipped;
+  }
+  return candidate;
+}
+
+void drawFontText(const GFXfont *font, int16_t x, int16_t baselineY, uint16_t color, const String &text) {
+  tft.setFont(font);
+  tft.setTextSize(1);
+  tft.setTextWrap(false);
+  tft.setTextColor(color);
+  tft.setCursor(x, baselineY);
+  tft.print(text);
+  tft.setFont(nullptr);
+}
+
+void drawFontTextRight(const GFXfont *font, int16_t rightX, int16_t baselineY, uint16_t color, const String &text) {
+  tft.setFont(font);
+  tft.setTextSize(1);
+  tft.setTextWrap(false);
+  int16_t x1 = 0, y1 = 0;
+  uint16_t w = 0, h = 0;
+  tft.getTextBounds(text, 0, baselineY, &x1, &y1, &w, &h);
+  tft.setTextColor(color);
+  tft.setCursor(rightX - (int16_t)w - x1, baselineY);
+  tft.print(text);
+  tft.setFont(nullptr);
+}
+
 void heading(const String &title, const String &subtitle) {
   tft.fillScreen(canvas);
-  tft.fillRect(0, 0, 320, 7, accent);
-  tft.setTextColor(ink, canvas);
-  tft.setTextSize(2);
-  tft.setCursor(16, 17);
-  tft.println(title);
+  tft.fillRect(0, 0, 320, 6, accent);
+  const GFXfont *titleFont = measureFontWidth(&FreeSansBold12pt7b, title) <= 288
+                                 ? &FreeSansBold12pt7b
+                                 : &FreeSansBold9pt7b;
+  drawFontText(titleFont, 16, 29, ink, fitTextToWidth(titleFont, title, 288));
+  tft.setFont(nullptr);
   tft.setTextSize(1);
+  tft.setTextWrap(false);
   tft.setTextColor(muted, canvas);
-  tft.setCursor(16, 45);
-  tft.println(subtitle);
+  tft.setCursor(16, 40);
+  tft.print(subtitle);
+  tft.drawFastHLine(16, 54, 288, line);
+  tft.setTextWrap(true);
 }
 
 void drawQr(const String &url) {
-  uint8_t data[qrcode_getBufferSize(8)];
-  QRCode qr;
-  if (qrcode_initText(&qr, data, 8, ECC_LOW, url.c_str()) != 0) {
+  const size_t len = url.length();
+  if (len == 0) {
     heading("Demo checkout", "QR could not be displayed");
     return;
   }
+  uint8_t version = 0;
+  uint8_t ecc = ECC_MEDIUM;
+  if (len <= 84) {
+    version = 5;
+    ecc = ECC_MEDIUM;
+  } else if (len <= 104) {
+    version = 6;
+    ecc = ECC_MEDIUM;
+  } else if (len <= 150) {
+    version = 8;
+    ecc = ECC_MEDIUM;
+  } else if (len <= 228) {
+    version = 8;
+    ecc = ECC_LOW;
+  } else {
+    Serial.printf("[QR] URL exceeds version 8 byte capacity (%u bytes)\n", (unsigned)len);
+    heading("Demo checkout", "QR URL too long");
+    return;
+  }
+
+  uint8_t data[qrcode_getBufferSize(8)];
+  QRCode qr;
+  if (qrcode_initText(&qr, data, version, ecc, url.c_str()) != 0) {
+    Serial.printf("[QR] Failed to encode len=%u ver=%u ecc=%u\n", (unsigned)len, version, ecc);
+    heading("Demo checkout", "QR could not be displayed");
+    return;
+  }
+
+  Serial.printf("[QR] len=%u ver=%u ecc=%u size=%u\n", (unsigned)len, version, ecc, qr.size);
+
   const int scale = 3;
-  const int side = (qr.size + 8) * scale;
-  const int x = 16;
-  const int y = 57;
-  tft.fillRect(x, y, side, side, ink);
-  for (uint8_t row = 0; row < qr.size; ++row)
-    for (uint8_t col = 0; col < qr.size; ++col)
-      if (qrcode_getModule(&qr, col, row))
-        tft.fillRect(x + (col + 4) * scale, y + (row + 4) * scale, scale, scale, surface);
+  const int qrPx = qr.size * scale;
+  const int quietPx = (version <= 6) ? 12 : 9;
+  const int bannerH = (version <= 6) ? 18 : 15;
+  const int cardW = 4 + quietPx * 2 + qrPx;
+  const int cardH = 4 + bannerH + quietPx * 2 + qrPx;
+  const int cardX = (version == 5) ? 20 : (version == 6 ? 14 : 10);
+  const int cardY = (version <= 6) ? 58 : 55;
+  const int qrX = cardX + 2 + quietPx;
+  const int qrY = cardY + 2 + bannerH + quietPx;
+
+  tft.fillRoundRect(cardX, cardY, cardW, cardH, 8, duitNowPink);
+  tft.fillRoundRect(cardX + 2, cardY + 2, cardW - 4, cardH - 4, 6, ink);
+  tft.fillRoundRect(cardX + 2, cardY + 2, cardW - 4, bannerH, 6, duitNowPink);
+  tft.fillRect(cardX + 2, cardY + bannerH - 4, cardW - 4, 6, duitNowPink);
+
+  tft.setFont(nullptr);
+  tft.setTextSize(1);
+  tft.setTextWrap(false);
+  tft.setTextColor(ink, duitNowPink);
+  const char *bannerLabel = "DUITNOW DEMO";
+  const int labelW = (int)strlen(bannerLabel) * 6;
+  tft.setCursor(cardX + (cardW - labelW) / 2, cardY + 2 + (bannerH - 7) / 2);
+  tft.print(bannerLabel);
+
+  for (uint8_t row = 0; row < qr.size; ++row) {
+    for (uint8_t col = 0; col < qr.size; ++col) {
+      if (qrcode_getModule(&qr, col, row)) {
+        tft.fillRect(qrX + col * scale, qrY + row * scale, scale, scale, 0x0000);
+      }
+    }
+  }
+  tft.setTextWrap(true);
 }
 
 void drawCountdown() {
   tft.fillRect(28, 134, 264, 68, surface);
-  tft.setTextColor(ink, surface);
-  tft.setTextSize(3);
-  tft.setCursor(28, 138);
-  if (remainingSeconds >= 0) {
-    tft.print(String(remainingSeconds) + " sec left");
-  } else {
-    tft.print("-- sec left");
-  }
+  String countdownText = remainingSeconds >= 0 ? String(remainingSeconds) + " sec left" : String("-- sec left");
+  drawFontText(&FreeSansBold12pt7b, 28, 160, ink, countdownText);
   const int barX = 28, barY = 178, barW = 264, barH = 14;
-  tft.drawRoundRect(barX, barY, barW, barH, 4, muted);
+  tft.fillRoundRect(barX, barY, barW, barH, 4, raised);
+  tft.drawRoundRect(barX, barY, barW, barH, 4, line);
   int total = activeCycleDurationSeconds > 0 ? activeCycleDurationSeconds : 60;
   int rem = remainingSeconds >= 0 ? remainingSeconds : 0;
   int elapsed = total - rem;
@@ -281,9 +473,6 @@ void drawDrumCanvas(DrumMode mode, uint8_t phase) {
     if (mode == DRUM_PAUSED) {
       ringColor = washBlueBright;
       hubColor = warning;
-    } else if (mode == DRUM_COMPLETE) {
-      ringColor = positive;
-      hubColor = positive;
     } else if (mode == DRUM_ERROR) {
       ringColor = accent;
       hubColor = accent;
@@ -314,11 +503,6 @@ void drawDrumCanvas(DrumMode mode, uint8_t phase) {
     if (mode == DRUM_PAUSED) {
       drumCanvas.fillRect(cx - 12, cy - 16, 8, 32, warning);
       drumCanvas.fillRect(cx + 4, cy - 16, 8, 32, warning);
-    } else if (mode == DRUM_COMPLETE) {
-      drumCanvas.drawLine(cx - 20, cy + 2, cx - 6, cy + 16, positive);
-      drumCanvas.drawLine(cx - 19, cy + 2, cx - 6, cy + 15, positive);
-      drumCanvas.drawLine(cx - 6, cy + 16, cx + 22, cy - 14, positive);
-      drumCanvas.drawLine(cx - 6, cy + 15, cx + 22, cy - 15, positive);
     } else if (mode == DRUM_ERROR) {
       drumCanvas.fillRect(cx - 3, cy - 18, 6, 22, accent);
       drumCanvas.fillCircle(cx, cy + 14, 4, accent);
@@ -333,7 +517,7 @@ void drawDrumCanvas(DrumMode mode, uint8_t phase) {
     drumCanvas.drawCircle(cx, cy, 64, ringColor);
     }
 
-    drumTft.drawRGBBitmap(80, 48 + yOffset, drumCanvas.getBuffer(), 160, 80);
+    drumTft.drawRGBBitmap(80, 41 + yOffset, drumCanvas.getBuffer(), 160, 80);
   }
 }
 
@@ -344,10 +528,6 @@ DrumMode resolveDrumMode() {
   const char *stateStr = machine.data["state"] | "unknown";
   if (strcmp(stateStr, "error") == 0) return DRUM_ERROR;
   if (strcmp(stateStr, "maintenance") == 0) return DRUM_MAINTENANCE;
-  if ((remoteFinishedAt && millis() - remoteFinishedAt < 5000) ||
-      (checkoutState == "confirmed" && hasFinalOutcome() && cycleOutcome == "completed")) {
-    return DRUM_COMPLETE;
-  }
   if (strcmp(stateStr, "running") == 0) return DRUM_RUNNING;
   if (strcmp(stateStr, "paused") == 0) return DRUM_PAUSED;
   return DRUM_IDLE;
@@ -357,49 +537,24 @@ void drawDrumCabinet(DrumMode mode) {
   drumTft.fillScreen(canvas);
   uint16_t topBar = muted;
   uint16_t border = muted;
-  const char *statusText = "IDLE - DRUM EMPTY";
-  uint16_t textCol = muted;
 
   if (mode == DRUM_RUNNING) {
     topBar = washBlueBright;
     border = washBlueBright;
-    statusText = "WASHING";
-    textCol = bubbleGlow;
-  } else if (mode == DRUM_PAUSED) {
+  } else if (mode == DRUM_PAUSED || mode == DRUM_MAINTENANCE) {
     topBar = warning;
     border = warning;
-    statusText = "PAUSED";
-    textCol = warning;
-  } else if (mode == DRUM_COMPLETE) {
-    topBar = positive;
-    border = positive;
-    statusText = "CYCLE COMPLETE";
-    textCol = positive;
   } else if (mode == DRUM_ERROR) {
     topBar = accent;
     border = accent;
-    statusText = "MACHINE FAULT";
-    textCol = accent;
-  } else if (mode == DRUM_MAINTENANCE) {
-    topBar = warning;
-    border = warning;
-    statusText = "MAINTENANCE";
-    textCol = warning;
   } else if (mode == DRUM_OFFLINE) {
     topBar = 0x4228;
     border = 0x4228;
-    statusText = "STANDBY";
-    textCol = muted;
   }
 
   drumTft.fillRect(0, 0, 320, 6, topBar);
   drumTft.fillRoundRect(46, 14, 228, 214, 12, surface);
   drumTft.drawRoundRect(46, 14, 228, 214, 12, border);
-  drumTft.setTextSize(1);
-  drumTft.setTextColor(textCol, surface);
-  int textWidth = strlen(statusText) * 6;
-  drumTft.setCursor(160 - textWidth / 2, 24);
-  drumTft.print(statusText);
 }
 
 void renderDrumScreen(bool forceRedraw) {
@@ -492,16 +647,16 @@ void drawRunningMachine(const String &progIdOrLabel) {
     activeCycleDurationSeconds = 60;
   }
   heading("Wash in progress", displayProgram + " program");
-  tft.fillRoundRect(16, 68, 288, 146, 8, surface);
-  tft.drawRoundRect(16, 68, 288, 146, 8, washBlueBright);
+  tft.fillRoundRect(16, 66, 288, 150, 6, surface);
+  tft.drawRoundRect(16, 66, 288, 150, 6, line);
+  tft.fillRect(16, 72, 4, 138, washBlueBright);
+  tft.setFont(nullptr);
   tft.setTextSize(1);
   tft.setTextColor(muted, surface);
-  tft.setCursor(28, 82);
+  tft.setCursor(28, 78);
   tft.print("ACTIVE PROGRAM");
-  tft.setTextSize(2);
-  tft.setTextColor(ink, surface);
-  tft.setCursor(28, 96);
-  tft.print(displayProgram.substring(0, 20));
+  drawFontText(&FreeSansBold9pt7b, 28, 105, ink, fitTextToWidth(&FreeSansBold9pt7b, displayProgram, 264));
+  tft.setFont(nullptr);
   tft.setTextSize(1);
   tft.setTextColor(muted, surface);
   tft.setCursor(28, 122);
@@ -562,22 +717,29 @@ void render() {
   if (checkoutState == "ready" && checkoutUrl.length()) {
     heading(programLabel + " checkout", "Scan with phone");
     drawQr(checkoutUrl);
+    tft.setFont(nullptr);
     tft.setTextSize(1);
     tft.setTextColor(muted, canvas);
-    tft.setCursor(202, 82);
-    tft.print("AMOUNT");
-    tft.setTextColor(ink, canvas);
-    tft.setTextSize(2);
-    tft.setCursor(202, 104);
-    tft.print("RM " + priceLabel);
-    tft.drawFastHLine(202, 152, 102, muted);
+    tft.setCursor(190, 72);
+    tft.print("PAY AMOUNT");
+    String amountText = "RM " + priceLabel;
+    const GFXfont *amountFont = measureFontWidth(&FreeSansBold12pt7b, amountText) <= 114
+                                    ? &FreeSansBold12pt7b
+                                    : &FreeSansBold9pt7b;
+    drawFontText(amountFont, 190, 104, ink, fitTextToWidth(amountFont, amountText, 114));
+    tft.drawFastHLine(190, 124, 114, line);
+    tft.setFont(nullptr);
     tft.setTextSize(1);
-    tft.setTextColor(muted, canvas);
-    tft.setCursor(202, 174);
+    tft.setTextColor(duitNowPink, canvas);
+    tft.setCursor(190, 140);
     tft.print("DEMO ONLY");
-    tft.setCursor(202, 191);
+    tft.setTextColor(muted, canvas);
+    tft.setCursor(190, 156);
+    tft.print("Simulated QR");
+    tft.setCursor(190, 172);
     tft.print("No funds taken");
-    tft.setCursor(202, 216);
+    tft.setTextColor(accent, canvas);
+    tft.setCursor(190, 208);
     tft.print("BACK to change");
     return;
   }
@@ -633,17 +795,22 @@ void render() {
   int index = 0;
   for (JsonPairConst entry : programs) {
     if (index >= first && index < first + 4) {
-      int y = 69 + (index - first) * 38;
+      int y = 66 + (index - first) * 39;
       bool active = index == selectedProgramIndex;
-      tft.fillRoundRect(16, y, 288, 34, 4, active ? accent : surface);
-      tft.setTextColor(active ? canvas : ink, active ? accent : surface);
-      tft.setTextSize(1);
+      tft.fillRoundRect(16, y, 288, 35, 5, active ? navy : surface);
+      tft.drawRoundRect(16, y, 288, 35, 5, active ? accent : line);
+      if (active) {
+        tft.fillRect(16, y + 5, 4, 25, accent);
+      }
       String name = entry.value()["name"] | "";
       if (!name.length()) name = String(entry.key().c_str()) == "quick" ? "Quick" :
         String(entry.key().c_str()) == "standard" ? "Standard" : String(entry.key().c_str());
-      tft.setCursor(26, y + 12); tft.print(name.substring(0, 18));
       String amount = "RM " + entry.value()["price_myr"].as<String>();
-      tft.setCursor(298 - amount.length() * 6, y + 12); tft.print(amount);
+      uint16_t priceW = measureFontWidth(&FreeSansBold9pt7b, amount);
+      uint16_t maxNameW = (priceW + 24 < 266) ? (266 - priceW - 14) : 140;
+      String fittedName = fitTextToWidth(&FreeSansBold9pt7b, name, maxNameW);
+      drawFontText(&FreeSansBold9pt7b, 28, y + 23, ink, fittedName);
+      drawFontTextRight(&FreeSansBold9pt7b, 294, y + 23, active ? ink : positive, amount);
     }
     ++index;
   }
@@ -787,6 +954,183 @@ void returnToPrograms() {
   }
 }
 
+bool readButtonPressed(uint8_t pin) {
+  bool high = digitalRead(pin) == HIGH;
+  return TERMINAL_BUTTON_ACTIVE_LOW ? !high : high;
+}
+
+const char *contrastPresetLabel(uint8_t preset) {
+  switch (preset) {
+    case 0: return "stock";
+    case 2: return "high-contrast";
+    case 1:
+    default: return "crisp-dark";
+  }
+}
+
+void printDisplayStatus() {
+  Serial.printf("[TFT] preset=%u (%s) VCOMH=0x%02X VCOML=0x%02X VCOM2=0x%02X bright=%u/255 pin=%d\n",
+                currentDisplay.preset, contrastPresetLabel(currentDisplay.preset),
+                currentDisplay.vcomh, currentDisplay.vcoml, currentDisplay.vcom2,
+                currentDisplay.brightness, TERMINAL_TFT_BACKLIGHT_PIN);
+}
+
+void loadDisplayTuning() {
+  if (!LittleFS.exists(kDisplayTuningPath)) return;
+  File f = LittleFS.open(kDisplayTuningPath, "r");
+  if (!f) return;
+  StaticJsonDocument<256> doc;
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err) return;
+  uint8_t preset = doc["preset"] | currentDisplay.preset;
+  if (preset > 2) preset = 1;
+  uint8_t vcomh = doc["vcomh"] | currentDisplay.vcomh;
+  uint8_t vcoml = doc["vcoml"] | currentDisplay.vcoml;
+  uint8_t vcom2 = doc["vcom2"] | currentDisplay.vcom2;
+  int rawBright = doc["brightness"] | static_cast<int>(currentDisplay.brightness);
+  uint8_t bright = clampBrightness(rawBright);
+  if (vcomh <= 0x7F && vcoml <= 0x7F && vcom2 >= 0x80) {
+    currentDisplay = {preset, vcomh, vcoml, vcom2, bright};
+  }
+}
+
+bool saveDisplayTuning() {
+  File f = LittleFS.open(kDisplayTuningPath, "w");
+  if (!f) return false;
+  StaticJsonDocument<256> doc;
+  doc["preset"] = currentDisplay.preset;
+  doc["vcomh"] = currentDisplay.vcomh;
+  doc["vcoml"] = currentDisplay.vcoml;
+  doc["vcom2"] = currentDisplay.vcom2;
+  doc["brightness"] = currentDisplay.brightness;
+  bool ok = serializeJson(doc, f) > 0;
+  f.close();
+  return ok;
+}
+
+bool parseHexByte(const String &token, uint8_t &out) {
+  if (token.isEmpty()) return false;
+  char *endPtr = nullptr;
+  unsigned long val = strtoul(token.c_str(), &endPtr, 16);
+  if (endPtr == token.c_str() || *endPtr != '\0' || val > 0xFF) return false;
+  out = static_cast<uint8_t>(val);
+  return true;
+}
+
+void handleDisplaySerialCommand(String line) {
+  line.trim();
+  if (line.isEmpty()) return;
+  String upper = line;
+  upper.toUpperCase();
+
+  if (upper == "HELP" || upper == "?") {
+    Serial.println("[TFT] Commands: STATUS | BRIGHT <16..255> | CONTRAST <0|1|2> | VCOM <vcomh_hex> <vcoml_hex> | VCOM2 <vmf_hex> | RESET_DISPLAY");
+    return;
+  }
+  if (upper == "STATUS") {
+    printDisplayStatus();
+    return;
+  }
+  if (upper == "RESET_DISPLAY") {
+    currentDisplay = presetDisplayTuning(TERMINAL_TFT_CONTRAST_PRESET);
+    if (LittleFS.exists(kDisplayTuningPath)) LittleFS.remove(kDisplayTuningPath);
+    tft.applyContrastTuning(currentDisplay);
+    applyBacklightBrightness(currentDisplay.brightness);
+    render();
+    Serial.println("[TFT] Display tuning reset to firmware default");
+    printDisplayStatus();
+    return;
+  }
+  if (upper.startsWith("BRIGHT ")) {
+    if (TERMINAL_TFT_BACKLIGHT_PIN < 0) {
+      Serial.println("[TFT] Backlight PWM disabled (TERMINAL_TFT_BACKLIGHT_PIN=-1)");
+      return;
+    }
+    String arg = upper.substring(7);
+    arg.trim();
+    char *endPtr = nullptr;
+    long val = strtol(arg.c_str(), &endPtr, 10);
+    if (arg.isEmpty() || endPtr == arg.c_str() || *endPtr != '\0' || val < kMinBacklightBrightness || val > 255) {
+      Serial.printf("[TFT] Usage: BRIGHT <%u..255> (e.g. BRIGHT 160)\n", kMinBacklightBrightness);
+      return;
+    }
+    currentDisplay.brightness = static_cast<uint8_t>(val);
+    applyBacklightBrightness(currentDisplay.brightness);
+    saveDisplayTuning();
+    printDisplayStatus();
+    return;
+  }
+  if (upper.startsWith("CONTRAST ")) {
+    String arg = upper.substring(9);
+    arg.trim();
+    if (arg != "0" && arg != "1" && arg != "2") {
+      Serial.println("[TFT] Invalid preset. Use CONTRAST 0 (stock), 1 (crisp-dark), or 2 (high-contrast)");
+      return;
+    }
+    currentDisplay = presetDisplayTuning(static_cast<uint8_t>(arg.toInt()), currentDisplay.brightness);
+    tft.applyContrastTuning(currentDisplay);
+    saveDisplayTuning();
+    render();
+    printDisplayStatus();
+    return;
+  }
+  if (upper.startsWith("VCOM ")) {
+    String rest = upper.substring(5);
+    rest.trim();
+    int spaceIdx = rest.indexOf(' ');
+    if (spaceIdx <= 0) {
+      Serial.println("[TFT] Usage: VCOM <vcomh_hex 00..7F> <vcoml_hex 00..7F> (e.g. VCOM 35 32)");
+      return;
+    }
+    String t1 = rest.substring(0, spaceIdx);
+    String t2 = rest.substring(spaceIdx + 1);
+    t1.trim();
+    t2.trim();
+    uint8_t vh = 0, vl = 0;
+    if (!parseHexByte(t1, vh) || !parseHexByte(t2, vl) || vh > 0x7F || vl > 0x7F) {
+      Serial.println("[TFT] VCOM values must be hex 00..7F");
+      return;
+    }
+    currentDisplay.vcomh = vh;
+    currentDisplay.vcoml = vl;
+    tft.applyContrastTuning(currentDisplay);
+    saveDisplayTuning();
+    printDisplayStatus();
+    return;
+  }
+  if (upper.startsWith("VCOM2 ")) {
+    String arg = upper.substring(6);
+    arg.trim();
+    uint8_t v2 = 0;
+    if (!parseHexByte(arg, v2) || v2 < 0x80) {
+      Serial.println("[TFT] VCOM2 must be hex 80..FF (bit 7 enables override, e.g. VCOM2 8E)");
+      return;
+    }
+    currentDisplay.vcom2 = v2;
+    tft.applyContrastTuning(currentDisplay);
+    saveDisplayTuning();
+    printDisplayStatus();
+    return;
+  }
+  Serial.printf("[TFT] Unknown command '%s' (send HELP for display commands)\n", line.c_str());
+}
+
+void pollSerialDisplayCommands() {
+  static String serialBuf;
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      if (!serialBuf.isEmpty()) {
+        handleDisplaySerialCommand(serialBuf);
+        serialBuf = "";
+      }
+    } else if (serialBuf.length() < 64) {
+      serialBuf += c;
+    }
+  }
+}
+
 void setup() {
   setCpuFrequencyMhz(80);
   btStop();
@@ -799,21 +1143,39 @@ void setup() {
   digitalWrite(TERMINAL_TFT_CS, HIGH);
   pinMode(TERMINAL_DRUM_CS, OUTPUT);
   digitalWrite(TERMINAL_DRUM_CS, HIGH);
-  pinMode(TERMINAL_BUTTON_QUICK, INPUT_PULLUP);
-  pinMode(TERMINAL_BUTTON_STANDARD, INPUT_PULLUP);
-  pinMode(TERMINAL_BUTTON_BACK, INPUT_PULLUP);
-  quickWasHigh = digitalRead(TERMINAL_BUTTON_QUICK);
-  standardWasHigh = digitalRead(TERMINAL_BUTTON_STANDARD);
-  backWasHigh = digitalRead(TERMINAL_BUTTON_BACK);
+  const uint8_t buttonPinMode = TERMINAL_BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN;
+  pinMode(TERMINAL_BUTTON_QUICK, buttonPinMode);
+  pinMode(TERMINAL_BUTTON_STANDARD, buttonPinMode);
+  pinMode(TERMINAL_BUTTON_BACK, buttonPinMode);
+  quickWasPressed = readButtonPressed(TERMINAL_BUTTON_QUICK);
+  standardWasPressed = readButtonPressed(TERMINAL_BUTTON_STANDARD);
+  backWasPressed = readButtonPressed(TERMINAL_BUTTON_BACK);
+  Serial.printf("[Btn] Init (%s) UP(GPIO%d)=%d DOWN(GPIO%d)=%d SELECT(GPIO%d)=%d\n",
+                TERMINAL_BUTTON_ACTIVE_LOW ? "active-LOW" : "active-HIGH",
+                TERMINAL_BUTTON_QUICK, quickWasPressed ? 1 : 0,
+                TERMINAL_BUTTON_STANDARD, standardWasPressed ? 1 : 0,
+                TERMINAL_BUTTON_BACK, backWasPressed ? 1 : 0);
+  if (TERMINAL_TFT_BACKLIGHT_PIN >= 0) {
+    ledcSetup(kBacklightChannel, kBacklightFreqHz, kBacklightResolutionBits);
+    ledcAttachPin(TERMINAL_TFT_BACKLIGHT_PIN, kBacklightChannel);
+    applyBacklightBrightness(currentDisplay.brightness);
+  }
   SPI.begin();
   tft.begin();
   tft.setLandscapeMadctl(MAIN_TFT_LANDSCAPE_MADCTL);
-  Serial.printf("[TFT] 2.8in MADCTL=0x%02X width=%d height=%d\n",
-                MAIN_TFT_LANDSCAPE_MADCTL, tft.width(), tft.height());
+  machine.begin();
+  loadDisplayTuning();
+  tft.applyContrastTuning(currentDisplay);
+  applyBacklightBrightness(currentDisplay.brightness);
+  Serial.printf("[TFT] 2.8in MADCTL=0x%02X width=%d height=%d preset=%u VCOMH=0x%02X VCOML=0x%02X VCOM2=0x%02X bright=%u/255 pin=%d\n",
+                MAIN_TFT_LANDSCAPE_MADCTL, tft.width(), tft.height(),
+                currentDisplay.preset, currentDisplay.vcomh, currentDisplay.vcoml, currentDisplay.vcom2,
+                currentDisplay.brightness, TERMINAL_TFT_BACKLIGHT_PIN);
   drumSpi.begin(TERMINAL_DRUM_SCK, -1, TERMINAL_DRUM_MOSI, TERMINAL_DRUM_CS);
   drumTft.init(240, 320);
-  drumTft.setRotation(3);
-  machine.begin();
+  drumTft.setRotation(DRUM_TFT_ROTATION);
+  Serial.printf("[TFT] 2.0in rotation=%d width=%d height=%d\n",
+                DRUM_TFT_ROTATION, drumTft.width(), drumTft.height());
   renderDrumScreen(true);
   render();
   WiFi.persistent(false);
@@ -833,6 +1195,7 @@ void setup() {
 }
 
 void loop() {
+  pollSerialDisplayCommands();
   if (wifiGotIpLogged) {
     wifiGotIpLogged = false;
     Serial.print("[WiFi] Connected IP=");
@@ -939,11 +1302,20 @@ void loop() {
       }
     }
   }
-  bool quickHigh = digitalRead(TERMINAL_BUTTON_QUICK), standardHigh = digitalRead(TERMINAL_BUTTON_STANDARD);
-  bool backHigh = digitalRead(TERMINAL_BUTTON_BACK);
+  bool quickPressed = readButtonPressed(TERMINAL_BUTTON_QUICK);
+  bool standardPressed = readButtonPressed(TERMINAL_BUTTON_STANDARD);
+  bool backPressed = readButtonPressed(TERMINAL_BUTTON_BACK);
+  if (quickPressed != quickWasPressed || standardPressed != standardWasPressed || backPressed != backWasPressed) {
+    Serial.printf("[Btn] Pressed UP(GPIO%d)=%d DOWN(GPIO%d)=%d SELECT(GPIO%d)=%d state=%s checkout=%s\n",
+                  TERMINAL_BUTTON_QUICK, quickPressed ? 1 : 0,
+                  TERMINAL_BUTTON_STANDARD, standardPressed ? 1 : 0,
+                  TERMINAL_BUTTON_BACK, backPressed ? 1 : 0,
+                  machine.data["state"] | "unknown",
+                  checkoutState.isEmpty() ? "<empty>" : checkoutState.c_str());
+  }
   static unsigned long lastSelect = 0;
-  bool bothLow = !quickHigh && !standardHigh;
-  if (bothLow) {
+  bool bothPressed = quickPressed && standardPressed;
+  if (bothPressed) {
     if (!bothPressedAt) bothPressedAt = millis();
     comboSeen = true;
     pendingMove = 0;
@@ -962,35 +1334,44 @@ void loop() {
       render();
     }
   } else bothPressedAt = 0;
-  if (quickWasHigh && !quickHigh && pendingMove == 1) pendingMove = 0;
-  if (standardWasHigh && !standardHigh && pendingMove == -1) pendingMove = 0;
-  if (!comboSeen && !quickWasHigh && quickHigh && standardHigh) {
+  if (!quickWasPressed && quickPressed && pendingMove == 1) pendingMove = 0;
+  if (!standardWasPressed && standardPressed && pendingMove == -1) pendingMove = 0;
+  if (!comboSeen && quickWasPressed && !quickPressed && !standardPressed) {
     pendingMove = -1;
     pendingMoveAt = millis();
   }
-  if (!comboSeen && !standardWasHigh && standardHigh && quickHigh) {
+  if (!comboSeen && standardWasPressed && !standardPressed && !quickPressed) {
     pendingMove = 1;
     pendingMoveAt = millis();
   }
-  if (quickHigh && standardHigh) {
+  if (!quickPressed && !standardPressed) {
     if (comboSeen) { comboSeen = false; comboTriggered = false; pendingMove = 0; }
     else if (pendingMove && millis() - pendingMoveAt >= 150) {
+      Serial.printf("[Btn] moveProgram(%d)\n", pendingMove);
       moveProgram(pendingMove);
       pendingMove = 0;
     }
   }
-  if (backWasHigh && !backHigh && millis() - lastSelect > 250) {
+  if (!backWasPressed && backPressed && millis() - lastSelect > 250) {
     lastSelect = millis();
-    if (checkoutState == "ready") returnToPrograms();
-    else if (checkoutState.isEmpty() && quickHigh && standardHigh &&
-             strcmp(machine.data["state"] | "unknown", "idle") == 0) {
+    if (checkoutState == "ready") {
+      Serial.println("[Btn] SELECT -> returnToPrograms()");
+      returnToPrograms();
+    } else if (checkoutState.isEmpty() && !quickPressed && !standardPressed &&
+               strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       String id = selectedProgramId();
+      Serial.printf("[Btn] SELECT -> selectProgram(%s)\n", id.c_str());
       if (id.length()) selectProgram(id.c_str());
+    } else {
+      Serial.printf("[Btn] SELECT ignored (state=%s checkout=%s quick=%d std=%d)\n",
+                    machine.data["state"] | "unknown",
+                    checkoutState.isEmpty() ? "<empty>" : checkoutState.c_str(),
+                    quickPressed ? 1 : 0, standardPressed ? 1 : 0);
     }
   }
-  quickWasHigh = quickHigh;
-  standardWasHigh = standardHigh;
-  backWasHigh = backHigh;
+  quickWasPressed = quickPressed;
+  standardWasPressed = standardPressed;
+  backWasPressed = backPressed;
   if (checkoutState == "waiting" && millis() - selectedAt > 10000) {
     checkoutState = "rejected";
     render();

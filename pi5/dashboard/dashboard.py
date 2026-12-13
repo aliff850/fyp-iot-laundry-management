@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 from werkzeug.exceptions import NotFound
+from werkzeug.middleware.proxy_fix import ProxyFix
 try:
     import pymysql
     from pymysql.cursors import DictCursor
@@ -61,6 +62,26 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Strict",
 )
+
+TRUSTED_LOCAL_PROXY_PEERS = frozenset({"127.0.0.1", "::1", "10.42.0.1"})
+
+
+class _TrustedLocalProxyFix:
+    """Honor X-Forwarded-* headers only from a co-located proxy (e.g., Tailscale Serve)."""
+
+    def __init__(self, wsgi_app):
+        self._raw_app = wsgi_app
+        self._proxy_app = ProxyFix(wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    def __call__(self, environ, start_response):
+        peer = str(environ.get("REMOTE_ADDR") or "").strip()
+        if peer in TRUSTED_LOCAL_PROXY_PEERS:
+            return self._proxy_app(environ, start_response)
+        return self._raw_app(environ, start_response)
+
+
+if os.getenv("SPINSENSE_TRUST_LOCAL_PROXY", "").strip() == "1":
+    app.wsgi_app = _TrustedLocalProxyFix(app.wsgi_app)
 
 # --- Configuration ---
 DB_HOST = os.getenv("SPINSENSE_DB_HOST", "localhost")
@@ -315,8 +336,8 @@ def _local_gateway_binding(conn) -> Dict[str, Any]:
 
 def _demo_binding(conn):
     binding = _local_gateway_binding(conn)
-    if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced", "expired"):
-        raise ValueError("Gateway is not active")
+    if not binding.get("gateway_id"):
+        raise ValueError("Gateway is not initialized")
     return binding
 
 
@@ -713,6 +734,58 @@ def reset_local_passwords():
     }), 200
 
 
+def _sync_cloud_gateway_status(
+    conn, gw_id: str, cred: Optional[str], state: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Best-effort cloud status refresh when local state is active or awaiting confirmation."""
+    if (
+        state.get("status") not in ("active", "awaiting_confirmation")
+        or not cred
+        or not CLOUD_API_BASE.startswith("https://")
+    ):
+        return state
+    try:
+        resp = requests.get(
+            f"{CLOUD_API_BASE}/edge/claim-status",
+            headers={"Authorization": f"Bearer {cred}"},
+            timeout=3,
+        )
+        if resp.status_code == 200:
+            cloud_data = resp.json()
+            cloud_status = cloud_data.get("status")
+            if cloud_status == "active":
+                if state.get("status") != "active":
+                    logger.info("Gateway confirmed active in cloud! Updating local DB.")
+                gateway_config.save_gateway_db_state(
+                    conn,
+                    gw_id,
+                    cloud_data.get("organization_id"),
+                    cloud_data.get("branch_id"),
+                    "active",
+                    cloud_data.get("config_revision", state.get("config_revision", 1)),
+                )
+                state = gateway_config.load_gateway_db_state(conn, gw_id)
+            elif cloud_status in ("expired", "revoked", "replaced"):
+                if state.get("status") != cloud_status:
+                    logger.warning("Gateway is %s in cloud; updating local setup status.", cloud_status)
+                gateway_config.save_gateway_db_state(
+                    conn,
+                    gw_id,
+                    cloud_data.get("organization_id") or state.get("organization_id"),
+                    cloud_data.get("branch_id") or state.get("branch_id"),
+                    cloud_status,
+                    state.get("config_revision", 1),
+                )
+                if cloud_status in ("revoked", "replaced"):
+                    _CLAIM_CACHE["fingerprint"] = None
+                state = gateway_config.load_gateway_db_state(conn, gw_id)
+            if cloud_data.get("verification_fingerprint"):
+                _CLAIM_CACHE["fingerprint"] = cloud_data["verification_fingerprint"]
+    except Exception as e:
+        logger.debug("Could not reach cloud for claim status check: %s", e)
+    return state
+
+
 @app.route("/api/setup/gateway", methods=["GET"])
 @_setup_auth_required
 def get_gateway_setup_status():
@@ -726,36 +799,7 @@ def get_gateway_setup_status():
     try:
         gw_id, cred = gateway_config.get_or_create_gateway_credentials()
         state = gateway_config.load_gateway_db_state(conn, gw_id)
-
-        # If awaiting confirmation, poll cloud to check if owner confirmed
-        if state["status"] == "awaiting_confirmation" and cred and CLOUD_API_BASE.startswith("https://"):
-            try:
-                resp = requests.get(
-                    f"{CLOUD_API_BASE}/edge/claim-status",
-                    headers={"Authorization": f"Bearer {cred}"},
-                    timeout=4,
-                )
-                if resp.status_code == 200:
-                    cloud_data = resp.json()
-                    if cloud_data.get("status") == "active":
-                        logger.info("Gateway confirmed active in cloud! Updating local DB.")
-                        gateway_config.save_gateway_db_state(
-                            conn,
-                            gw_id,
-                            cloud_data.get("organization_id"),
-                            cloud_data.get("branch_id"),
-                            "active",
-                            cloud_data.get("config_revision", 1),
-                        )
-                        state = gateway_config.load_gateway_db_state(conn, gw_id)
-                    elif cloud_data.get("status") == "expired":
-                        gateway_config.save_gateway_db_state(conn, gw_id, state.get("organization_id"),
-                                                             state.get("branch_id"), "expired")
-                        state = gateway_config.load_gateway_db_state(conn, gw_id)
-                    if cloud_data.get("verification_fingerprint"):
-                        _CLAIM_CACHE["fingerprint"] = cloud_data["verification_fingerprint"]
-            except Exception as e:
-                logger.debug("Could not reach cloud for claim status check: %s", e)
+        state = _sync_cloud_gateway_status(conn, gw_id, cred, state)
 
         return jsonify({
             "status": state.get("status", "unpaired"),
@@ -767,6 +811,57 @@ def get_gateway_setup_status():
             "cloud_base": CLOUD_API_BASE,
             "csrf_token": _csrf_token(),
         })
+    finally:
+        conn.close()
+
+
+@app.route("/api/setup/reset-gateway", methods=["POST"])
+@_setup_auth_required
+def reset_gateway_identity():
+    """Rotate local gateway_id/credential to unpair cleanly for re-pairing to another branch."""
+    if not _valid_csrf():
+        return jsonify({"error": "Invalid setup request"}), 403
+    data = request.get_json(silent=True) or {}
+    clear_devices = bool(data.get("clear_devices", False))
+    force = bool(data.get("force", False))
+
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        logger.error("Gateway reset database connection failed: %s", e)
+        return jsonify({"error": "Local database unavailable"}), 503
+
+    try:
+        gw_id, cred = gateway_config.get_or_create_gateway_credentials()
+        state = gateway_config.load_gateway_db_state(conn, gw_id)
+        if state.get("status") in ("active", "awaiting_confirmation"):
+            state = _sync_cloud_gateway_status(conn, gw_id, cred, state)
+        if state.get("status") == "active" and not force:
+            return jsonify({
+                "error": "This gateway is still active on SpinSense Cloud. Revoke it on the branch Hardware Setup page first, or confirm Force Local Unpair.",
+                "requires_force": True,
+            }), 409
+
+        reset_res = gateway_config.reset_local_gateway_identity(
+            conn,
+            keep_devices=not clear_devices,
+        )
+        _CLAIM_CACHE["fingerprint"] = None
+        return jsonify({
+            "status": "unpaired",
+            "gateway_id": reset_res["gateway_id"],
+            "branch_id": None,
+            "organization_id": None,
+            "keep_devices": reset_res["keep_devices"],
+            "message": (
+                "Gateway identity reset. Local devices were cleared and will reappear on discovery."
+                if clear_devices
+                else "Gateway identity reset. Local devices remain active and ready for the next branch."
+            ),
+        })
+    except Exception:
+        logger.exception("Gateway identity reset failed")
+        return jsonify({"error": "Could not reset gateway identity"}), 500
     finally:
         conn.close()
 
@@ -793,6 +888,20 @@ def pair_gateway():
         return jsonify({"error": "Local database unavailable"}), 503
 
     try:
+        state = gateway_config.load_gateway_db_state(conn, gw_id)
+        if state.get("status") == "active":
+            state = _sync_cloud_gateway_status(conn, gw_id, cred, state)
+            if state.get("status") == "active":
+                return jsonify({
+                    "error": "This gateway is still active on a branch. Revoke it on the SpinSense web app first.",
+                }), 409
+
+        if state.get("status") in ("revoked", "replaced", "expired"):
+            reset_res = gateway_config.reset_local_gateway_identity(conn, keep_devices=True)
+            gw_id = reset_res["gateway_id"]
+            cred = reset_res["credential"]
+            _CLAIM_CACHE["fingerprint"] = None
+
         # Submit claim to cloud
         claim_payload = {
             "code": code,
@@ -1471,7 +1580,7 @@ def _dashboard_snapshot() -> Dict[str, Any]:
             "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "devices": [], "discoveries": [], "sync": None,
         }
-        if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
+        if not gateway.get("gateway_id"):
             return result
         gateway_id = gateway["gateway_id"]
         gateway_alert_settings = _load_gateway_alert_settings(conn, gateway_id)
@@ -1875,8 +1984,8 @@ def dashboard_overview_analytics():
         conn = get_db_connection()
         try:
             binding = _local_gateway_binding(conn)
-            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
-                return jsonify({"error": "Gateway is not active"}), 409
+            if not binding.get("gateway_id"):
+                return jsonify({"error": "Gateway is not initialized"}), 409
             gateway_id = binding["gateway_id"]
             with conn.cursor() as cursor:
                 cursor.execute(
@@ -1958,8 +2067,8 @@ def machine_statistics(source_id):
         conn = get_db_connection()
         try:
             binding = _local_gateway_binding(conn)
-            if not binding.get("gateway_id") or binding.get("status") in ("revoked", "replaced"):
-                return jsonify({"error": "Gateway is not active"}), 409
+            if not binding.get("gateway_id"):
+                return jsonify({"error": "Gateway is not initialized"}), 409
             with conn.cursor() as cursor:
                 cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s AND source_id=%s
                     AND status IN ('active', 'maintenance') AND source_kind='simulated'
@@ -2090,6 +2199,7 @@ def _recent_machine_cycles(gateway_id: str, limit: int = 30) -> list[Dict[str, A
 def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
     obs = device.get("observation")
     fresh = bool(obs and obs.get("freshness") == "fresh")
+    quality = (obs or {}).get("quality") or {}
     values = (obs or {}).get("values") or {}
     settings = (obs or {}).get("settings") or {}
     gas_info = device.get("gas_interpretation") or {}
@@ -2104,6 +2214,9 @@ def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
         "state": obs.get("state") if fresh else "UNKNOWN",
         "fault_code": obs.get("fault_code") if fresh else None,
         "program_id": settings.get("program_id") if fresh and isinstance(settings, dict) else None,
+        "weight_valid": bool(quality.get("weight_valid") is not False) if fresh else True,
+        "scale_fault": bool(fresh and (quality.get("weight_valid") is False or quality.get("scale_fault") is True)),
+        "scale_fault_reason": quality.get("scale_fault_reason") if fresh else None,
         "lpg_percent": values.get("lpg_percent") if fresh else None,
         "lpg_weight_kg": values.get("lpg_weight_kg") if fresh else None,
         "lpg_config": device.get("lpg_config"),
@@ -2247,6 +2360,24 @@ def _build_notification_events(snapshot: Dict[str, Any], cycles: list[Dict[str, 
                         "occurred_at": sample_at,
                         "active": True,
                     })
+                if device.get("weight_valid") is False or device.get("scale_fault"):
+                    scale_detail = (
+                        f"{label} reported negative scale reading; check tare or load cell"
+                        if device.get("scale_fault_reason") == "negative_weight"
+                        else f"{label} reported an invalid scale reading; check wiring or tare"
+                    )
+                    events.append({
+                        "id": f"live:lpg:{source_id}:scale_fault",
+                        "category": "lpg",
+                        "kind": "lpg_scale_fault",
+                        "severity": "warning",
+                        "title": "LPG scale fault",
+                        "detail": scale_detail,
+                        "source_id": source_id,
+                        "device_label": label,
+                        "occurred_at": sample_at,
+                        "active": True,
+                    })
 
     for row in cycles:
         outcome = str(row.get("outcome") or "").strip().lower()
@@ -2303,13 +2434,6 @@ def dashboard_notifications():
     try:
         snapshot = _dashboard_snapshot()
         gateway = snapshot.get("gateway") or {}
-        if gateway.get("status") in ("revoked", "replaced"):
-            return jsonify({
-                "gateway": gateway,
-                "checked_at": snapshot.get("checked_at"),
-                "devices": [],
-                "events": [],
-            })
         stored = gateway_config.get_stored_gateway_credentials()
         gateway_id = stored[0] if stored else None
         if not gateway_id:
@@ -2356,7 +2480,7 @@ def dashboard_history():
         conn = get_db_connection()
         try:
             gateway = _local_gateway_binding(conn)
-            if not gateway.get("gateway_id") or gateway.get("status") in ("revoked", "replaced"):
+            if not gateway.get("gateway_id"):
                 return jsonify({
                     "category": category,
                     "period": period,
@@ -2457,7 +2581,7 @@ def get_history():
         snapshot = _dashboard_snapshot()
         stored = gateway_config.get_stored_gateway_credentials()
         gateway_id = stored[0] if stored else None
-        if not gateway_id or snapshot["gateway"]["status"] in ("revoked", "replaced"):
+        if not gateway_id:
             return jsonify([])
         conn = get_db_connection()
         try:
@@ -2498,6 +2622,28 @@ def prevent_private_cache(response):
     return response
 
 
+def _waitress_serve_kwargs() -> Dict[str, Any]:
+    bind_host = os.getenv("SPINSENSE_DASHBOARD_BIND", "127.0.0.1")
+    kwargs: Dict[str, Any] = {
+        "host": bind_host,
+        "port": 5000,
+        "threads": 4,
+    }
+    if (
+        os.getenv("SPINSENSE_TRUST_LOCAL_PROXY", "").strip() == "1"
+        and bind_host in TRUSTED_LOCAL_PROXY_PEERS
+    ):
+        kwargs["trusted_proxy"] = bind_host
+        kwargs["trusted_proxy_headers"] = {
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+        }
+        kwargs["trusted_proxy_count"] = 1
+        kwargs["clear_untrusted_proxy_headers"] = True
+    return kwargs
+
+
 if __name__ == "__main__":
     from waitress import serve
-    serve(app, host=os.getenv("SPINSENSE_DASHBOARD_BIND", "127.0.0.1"), port=5000, threads=4)
+    serve(app, **_waitress_serve_kwargs())
