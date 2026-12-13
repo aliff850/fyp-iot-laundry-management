@@ -557,3 +557,60 @@ def test_weight_based_low_lpg_thresholds_and_hysteresis():
     assert overlaid["gas_crit_ppm"] == 160.0
     assert overlaid["low_lpg_warn_kg"] == 5.0
     assert overlaid["low_lpg_crit_kg"] == 1.5
+
+
+def test_negative_scale_clears_legacy_incident_and_marks_weight_invalid():
+    from unittest.mock import MagicMock
+    import ingestion_worker
+
+    tracker = lpg_interpreter.HysteresisStateTracker()
+    base = datetime(2026, 12, 13, 9, 0, 0, tzinfo=timezone.utc)
+    legacy_state = lpg_interpreter.ConditionTrackerState(
+        gateway_id="gw-1",
+        source_id="lpg-node-01",
+        condition_key="lpg_scale_fault",
+        active_episode_id="ep-scale-legacy",
+        active_severity="warning",
+        active_fault_code="SCALE_FAULT",
+    )
+    cleared_state, clear_tr = tracker.clear_legacy_scale_fault_episode(
+        legacy_state,
+        sample_identity="neg:1",
+        sample_at=base,
+    )
+    assert cleared_state.active_episode_id is None
+    assert clear_tr is not None
+    assert clear_tr["transition_type"] == "cleared"
+
+    # Never opens new lpg_scale_fault episode once cleared
+    same_state, no_tr = tracker.clear_legacy_scale_fault_episode(
+        cleared_state,
+        sample_identity="neg:2",
+        sample_at=base + timedelta(seconds=5),
+    )
+    assert same_state.active_episode_id is None
+    assert no_tr is None
+
+    # Ingestion marks negative weight invalid so it surfaces as scale fault without 0% low-fuel alert
+    worker = ingestion_worker.EdgeIngestionWorker.__new__(ingestion_worker.EdgeIngestionWorker)
+    worker.gateway_id = "gw-1"
+    worker.branch_id = "br-1"
+    worker.client = None
+    worker._last_lpg_mode_by_source = {}
+    conn = MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [
+        {"cylinder_tare_kg": 14.0, "rated_capacity_kg": 14.0, "gas_warn_ppm": 20.0, "gas_crit_ppm": 80.0},
+        None,
+        None,
+        {"capacity_kg": 14.0},
+    ]
+    sensor_data = {"gross_weight_kg": -0.45, "lpg_weight_kg": 0.0, "lpg_percent": 0.0, "voltage": 0.8}
+    quality = {"weight_valid": True}
+    _gas_info, _cfg = worker.apply_lpg_edge_state(conn, "lpg-node-01", sensor_data, quality)
+    assert quality["weight_valid"] is False
+    assert quality["scale_fault"] is True
+    assert quality["scale_fault_reason"] == "negative_weight"
+    assert quality["operating_mode"] == "online"
+    assert "lpg_weight_kg" not in sensor_data
+    assert "lpg_percent" not in sensor_data

@@ -2922,6 +2922,7 @@ function notificationVisuals(item) {
   else if (item.kind === "lpg_maintenance") icon = iconWrench("size-4 shrink-0 text-warning");
   else if (item.kind === "lpg_critical" || item.kind === "lpg_gas_critical") icon = iconFlame("size-4 shrink-0 text-negative");
   else if (item.kind === "lpg_low" || item.kind === "lpg_gas_warning") icon = iconFlame("size-4 shrink-0 text-warning");
+  else if (item.kind === "lpg_scale_fault") icon = iconAlertTriangle("size-4 shrink-0 text-warning");
 
   const kindLabel = item.kind === "machine_running" ? "Running"
     : item.kind === "machine_fault" ? "Fault"
@@ -2932,7 +2933,8 @@ function notificationVisuals(item) {
               : item.kind === "lpg_gas_warning" ? "Elevated Gas"
                 : item.kind === "lpg_critical" ? "Critical Low"
                   : item.kind === "lpg_low" ? "Low LPG"
-                    : "Activity";
+                    : item.kind === "lpg_scale_fault" ? "Scale Fault"
+                      : "Activity";
 
   return { badgeClass, borderClass, icon, kindLabel };
 }
@@ -2951,6 +2953,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
     const currGasCond = (isLpg && dev.ppm_calibrated && dev.freshness === "fresh")
       ? (dev.gas_condition || null)
       : null;
+    const currScaleFault = Boolean(isLpg && !dev.maintenance_mode && dev.freshness === "fresh" && (dev.weight_valid === false || dev.scale_fault === true));
     const occurredAt = dev.sample_at || checkedAt || new Date().toISOString();
 
     nextMap[dev.source_id] = {
@@ -2958,6 +2961,7 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
       fault_code: dev.fault_code || null,
       lpg_band: currBand,
       gas_condition: currGasCond,
+      scale_fault: currScaleFault,
       maintenance_mode: Boolean(dev.maintenance_mode),
     };
 
@@ -3083,6 +3087,20 @@ function detectNotificationTransitions(prevMap, devices, checkedAt) {
             active: true,
           });
         }
+      }
+      if (!dev.maintenance_mode && currScaleFault && !prev?.scale_fault) {
+        triggeredEvents.push({
+          id: `tx:lpg:${dev.source_id}:scale_fault:${occurredAt}`,
+          category: "lpg",
+          kind: "lpg_scale_fault",
+          severity: "warning",
+          title: "LPG scale fault",
+          detail: `${dev.label || dev.source_id} reported negative or invalid scale reading; check tare or load cell`,
+          source_id: dev.source_id,
+          device_label: dev.label || dev.source_id,
+          occurred_at: occurredAt,
+          active: true,
+        });
       }
     }
   }

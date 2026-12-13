@@ -351,6 +351,11 @@ def _build_lpg_summaries_and_events(
         sample_at_iso = (obs or {}).get("sample_at") or checked_at_iso
         pct = values.get("lpg_percent") if live_ok else None
         weight_kg = values.get("lpg_weight_kg") if live_ok else None
+        scale_fault = bool(
+            fresh
+            and not is_maint
+            and (quality.get("weight_valid") is False or quality.get("scale_fault") is True)
+        )
         low_band = _resolve_low_lpg_band(values, lpg_cfg) if (live_ok and not is_maint) else None
 
         devices.append({
@@ -365,6 +370,7 @@ def _build_lpg_summaries_and_events(
             "state": "UNKNOWN",
             "fault_code": None,
             "program_id": None,
+            "weight_valid": not scale_fault and quality.get("weight_valid") is not False,
             "lpg_percent": pct,
             "ppm_calibrated": ppm_calibrated,
             "gas_condition": gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None,
@@ -470,6 +476,27 @@ def _build_lpg_summaries_and_events(
                     "occurred_at": sample_at_iso,
                     "active": True,
                 })
+
+        if scale_fault:
+            scale_detail = (
+                f"{label} reported negative scale reading; check tare or load cell"
+                if quality.get("scale_fault_reason") == "negative_weight"
+                else f"{label} reported an invalid scale reading; check wiring or tare"
+            )
+            events.append({
+                "id": f"live:{branch_id_str}:lpg:{source_id}:scale_fault",
+                "branch_id": branch_id_str,
+                "branch_name": branch_name,
+                "category": "lpg",
+                "kind": "lpg_scale_fault",
+                "severity": "warning",
+                "title": "LPG scale fault",
+                "detail": scale_detail,
+                "source_id": source_id,
+                "device_label": label,
+                "occurred_at": sample_at_iso,
+                "active": True,
+            })
 
     return devices, events
 
@@ -634,6 +661,9 @@ def _build_incident_events(
             if condition_key == "gas_concentration":
                 kind = "lpg_gas_critical" if sev_raw == "critical" else "lpg_gas_warning"
                 title = "LPG gas leak critical" if sev_raw == "critical" else "LPG gas elevated"
+            elif condition_key == "lpg_scale_fault":
+                kind = "lpg_scale_fault"
+                title = "LPG scale fault"
             else:
                 kind = "lpg_critical" if sev_raw == "critical" else "lpg_low"
                 title = "LPG gas critically low" if sev_raw == "critical" else "LPG gas level low"

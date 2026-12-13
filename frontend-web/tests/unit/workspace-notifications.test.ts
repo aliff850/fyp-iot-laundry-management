@@ -456,6 +456,7 @@ describe("Push-only service worker & Web Push helpers", () => {
       "maintenance_schedule",
       "lpg_gas_leak",
       "lpg_low_tank",
+      "lpg_scale_fault",
       "maintenance_activity",
     ]);
 
@@ -464,9 +465,10 @@ describe("Push-only service worker & Web Push helpers", () => {
     expect(machineKeys).toContain("customer_reports");
     expect(machineKeys).not.toContain("lpg_gas_leak");
     expect(machineKeys).not.toContain("lpg_low_tank");
+    expect(machineKeys).not.toContain("lpg_scale_fault");
 
     const lpgKeys = getPushCategoryOptionsForRole("lpg_maintenance").map((c) => c.key);
-    expect(lpgKeys).toEqual(["lpg_gas_leak", "lpg_low_tank", "maintenance_activity"]);
+    expect(lpgKeys).toEqual(["lpg_gas_leak", "lpg_low_tank", "lpg_scale_fault", "maintenance_activity"]);
   });
 
   it("includes a Settings LinkButton to /account#push-notifications in the inline notification bar", () => {
@@ -484,5 +486,39 @@ describe("Push-only service worker & Web Push helpers", () => {
       "utf8",
     );
     expect(centerSrc).toContain("onOpenSettings={() => setIsModalOpen(false)}");
+  });
+
+  it("emits lpg_scale_fault transition notifications and routes to branch LPG workspace", () => {
+    const seeded = detectNotificationTransitions(
+      null,
+      [
+        makeDevice({
+          source_id: "lpg-01",
+          label: "Main LPG Bank",
+          type: "lpg_edge_node",
+          weight_valid: true,
+        }),
+      ],
+      "2026-12-13T09:00:00Z",
+    );
+    const faultStep = detectNotificationTransitions(
+      seeded.nextMap,
+      [
+        makeDevice({
+          source_id: "lpg-01",
+          label: "Main LPG Bank",
+          type: "lpg_edge_node",
+          weight_valid: false,
+          sample_at: "2026-12-13T09:00:10Z",
+        }),
+      ],
+      "2026-12-13T09:00:10Z",
+    );
+    expect(faultStep.triggeredEvents).toHaveLength(1);
+    const ev = faultStep.triggeredEvents[0];
+    expect(ev.kind).toBe("lpg_scale_fault");
+    expect(ev.severity).toBe("warning");
+    expect(notificationVisuals(ev).kindLabel).toBe("Scale Fault");
+    expect(notificationHref(ev)).toBe(`/branches/${BRANCH_A}/lpg`);
   });
 });

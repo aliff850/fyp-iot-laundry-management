@@ -1922,6 +1922,8 @@ export interface NotificationDeviceSummary {
   state: string;
   fault_code: string | null;
   program_id: string | null;
+  weight_valid?: boolean;
+  scale_fault?: boolean;
   lpg_percent: number | null;
   ppm_calibrated: boolean;
   gas_condition: string | null;
@@ -2139,6 +2141,7 @@ export type PushAlertPreferenceKey =
   | "maintenance_schedule"
   | "lpg_gas_leak"
   | "lpg_low_tank"
+  | "lpg_scale_fault"
   | "maintenance_activity";
 
 export type PushAlertPreferencesMap = Partial<Record<PushAlertPreferenceKey, boolean>>;

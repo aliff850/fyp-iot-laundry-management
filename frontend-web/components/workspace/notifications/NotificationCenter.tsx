@@ -80,6 +80,9 @@ function NotificationKindIcon({
   if (kind === "machine_fault") {
     return <AlertTriangle className={`${className} text-negative`} aria-hidden="true" />;
   }
+  if (kind === "lpg_scale_fault") {
+    return <AlertTriangle className={`${className} text-warning`} aria-hidden="true" />;
+  }
   if (kind === "customer_report") {
     const tone =
       severity === "positive"

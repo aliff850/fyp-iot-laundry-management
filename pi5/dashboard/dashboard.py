@@ -2090,6 +2090,7 @@ def _recent_machine_cycles(gateway_id: str, limit: int = 30) -> list[Dict[str, A
 def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
     obs = device.get("observation")
     fresh = bool(obs and obs.get("freshness") == "fresh")
+    quality = (obs or {}).get("quality") or {}
     values = (obs or {}).get("values") or {}
     settings = (obs or {}).get("settings") or {}
     gas_info = device.get("gas_interpretation") or {}
@@ -2104,6 +2105,9 @@ def _notification_device_summary(device: Dict[str, Any]) -> Dict[str, Any]:
         "state": obs.get("state") if fresh else "UNKNOWN",
         "fault_code": obs.get("fault_code") if fresh else None,
         "program_id": settings.get("program_id") if fresh and isinstance(settings, dict) else None,
+        "weight_valid": bool(quality.get("weight_valid") is not False) if fresh else True,
+        "scale_fault": bool(fresh and (quality.get("weight_valid") is False or quality.get("scale_fault") is True)),
+        "scale_fault_reason": quality.get("scale_fault_reason") if fresh else None,
         "lpg_percent": values.get("lpg_percent") if fresh else None,
         "lpg_weight_kg": values.get("lpg_weight_kg") if fresh else None,
         "lpg_config": device.get("lpg_config"),
@@ -2242,6 +2246,24 @@ def _build_notification_events(snapshot: Dict[str, Any], cycles: list[Dict[str, 
                         "severity": "warning",
                         "title": "LPG gas elevated",
                         "detail": f"{label} estimated {est_ppm:.0f} ppm (MQ-6)",
+                        "source_id": source_id,
+                        "device_label": label,
+                        "occurred_at": sample_at,
+                        "active": True,
+                    })
+                if device.get("weight_valid") is False or device.get("scale_fault"):
+                    scale_detail = (
+                        f"{label} reported negative scale reading; check tare or load cell"
+                        if device.get("scale_fault_reason") == "negative_weight"
+                        else f"{label} reported an invalid scale reading; check wiring or tare"
+                    )
+                    events.append({
+                        "id": f"live:lpg:{source_id}:scale_fault",
+                        "category": "lpg",
+                        "kind": "lpg_scale_fault",
+                        "severity": "warning",
+                        "title": "LPG scale fault",
+                        "detail": scale_detail,
                         "source_id": source_id,
                         "device_label": label,
                         "occurred_at": sample_at,

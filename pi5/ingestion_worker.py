@@ -408,6 +408,36 @@ class EdgeIngestionWorker:
         effective_cap_kg = norm_cfg.get("rated_capacity_kg")
         if effective_cap_kg is None and device_capacity_kg is not None and device_capacity_kg > 0:
             effective_cap_kg = device_capacity_kg
+        has_weight_field = (
+            "gross_weight_kg" in sensor_data
+            or "weight_valid" in quality
+            or "weight_valid" in sensor_data
+        )
+        if has_weight_field and not quality.get("maintenance_mode"):
+            raw_weight_valid = (
+                quality.get("weight_valid") is not False
+                and sensor_data.get("weight_valid") is not False
+            )
+            gross_val = lpg_interpreter.finite_float(sensor_data.get("gross_weight_kg"))
+            is_fault = (
+                lpg_interpreter.HysteresisStateTracker.is_scale_reading_fault(gross_val, raw_weight_valid)
+                if "gross_weight_kg" in sensor_data
+                else (not raw_weight_valid)
+            )
+            if is_fault:
+                quality["weight_valid"] = False
+                quality["scale_fault"] = True
+                quality["scale_fault_reason"] = (
+                    "negative_weight"
+                    if gross_val is not None and gross_val < -0.20
+                    else "sensor_unavailable"
+                )
+                sensor_data.pop("lpg_weight_kg", None)
+                sensor_data.pop("lpg_percent", None)
+            else:
+                quality["weight_valid"] = True
+                quality["scale_fault"] = False
+                quality.pop("scale_fault_reason", None)
         if quality.get("weight_valid") is not False:
             recomputed = lpg_interpreter.recompute_fuel_metrics(
                 sensor_data.get("gross_weight_kg"),
@@ -630,28 +660,17 @@ class EdgeIngestionWorker:
                     maintenance_mode=maint_mode,
                 ),
             )
-        if (
-            "gross_weight_kg" in sensor_data
-            or "weight_valid" in quality
-            or "weight_valid" in sensor_data
-        ):
-            weight_valid = (
-                quality.get("weight_valid") is not False
-                and sensor_data.get("weight_valid") is not False
-            )
-            self._persist_condition_step(
-                conn,
-                source_id,
-                "lpg_scale_fault",
-                lambda st: self.hysteresis_tracker.evaluate_scale_health(
-                    st,
-                    gross_weight_kg=sensor_data.get("gross_weight_kg"),
-                    weight_valid=weight_valid,
-                    sample_identity=sample_identity,
-                    sample_at=sample_at,
-                    maintenance_mode=maint_mode,
-                ),
-            )
+        # Scale fault serves as an operator notification only, never an incident.
+        self._persist_condition_step(
+            conn,
+            source_id,
+            "lpg_scale_fault",
+            lambda st: self.hysteresis_tracker.clear_legacy_scale_fault_episode(
+                st,
+                sample_identity=sample_identity,
+                sample_at=sample_at,
+            ),
+        )
 
     def _record_machine_condition(
         self,

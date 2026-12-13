@@ -11,6 +11,7 @@ export interface DeviceTransitionSnapshot {
   fault_code: string | null;
   lpg_band: "critical" | "low" | "normal" | null;
   gas_condition: string | null;
+  scale_fault?: boolean;
   maintenance_mode: boolean;
 }
 
@@ -125,7 +126,9 @@ export function notificationVisuals(item: Pick<WorkspaceNotificationEvent, "seve
                     ? "Critical Low"
                     : item.kind === "lpg_low"
                       ? "Low LPG"
-                      : "Activity";
+                      : item.kind === "lpg_scale_fault"
+                        ? "Scale Fault"
+                        : "Activity";
 
   return { badgeClass, borderClass, kindLabel };
 }
@@ -196,12 +199,19 @@ export function detectNotificationTransitions(
 
     const stateUpper = String(dev.state || "UNKNOWN").trim().toUpperCase();
     const isMaintMode = Boolean(dev.maintenance_mode) || stateUpper === "MAINTENANCE";
+    const currScaleFault = Boolean(
+      isLpg &&
+        !isMaintMode &&
+        dev.freshness === "fresh" &&
+        (dev.weight_valid === false || dev.scale_fault === true),
+    );
 
     nextMap[stateKey] = {
       state: stateUpper,
       fault_code: dev.fault_code || null,
       lpg_band: currBand,
       gas_condition: currGasCond,
+      scale_fault: currScaleFault,
       maintenance_mode: isMaintMode,
     };
 
@@ -398,6 +408,22 @@ export function detectNotificationTransitions(
             active: true,
           });
         }
+      }
+      if (!dev.maintenance_mode && currScaleFault && !prev?.scale_fault) {
+        triggeredEvents.push({
+          id: `tx:${dev.branch_id}:lpg:${dev.source_id}:scale_fault:${occurredAt}`,
+          branch_id: dev.branch_id,
+          branch_name: branchName,
+          category: "lpg",
+          kind: "lpg_scale_fault",
+          severity: "warning",
+          title: "LPG scale fault",
+          detail: `${label} reported negative or invalid scale reading; check tare or load cell`,
+          source_id: dev.source_id,
+          device_label: label,
+          occurred_at: occurredAt,
+          active: true,
+        });
       }
     }
   }

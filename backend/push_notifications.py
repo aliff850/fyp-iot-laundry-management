@@ -60,6 +60,7 @@ PUSH_ALERT_PREF_KEYS: tuple[str, ...] = (
     "maintenance_schedule",
     "lpg_gas_leak",
     "lpg_low_tank",
+    "lpg_scale_fault",
     "maintenance_activity",
 )
 
@@ -70,6 +71,7 @@ PUSH_PREF_KEY_TO_KINDS: dict[str, tuple[str, ...]] = {
     "maintenance_schedule": ("machine_maintenance_due",),
     "lpg_gas_leak": ("lpg_gas_warning", "lpg_gas_critical"),
     "lpg_low_tank": ("lpg_low", "lpg_critical"),
+    "lpg_scale_fault": ("lpg_scale_fault",),
     "maintenance_activity": ("machine_maintenance", "machine_online", "lpg_maintenance", "lpg_online"),
 }
 
@@ -194,6 +196,7 @@ def _allowed_pref_keys_for_role(role: str | None) -> tuple[str, ...]:
         return (
             "lpg_gas_leak",
             "lpg_low_tank",
+            "lpg_scale_fault",
             "maintenance_activity",
         )
     return PUSH_ALERT_PREF_KEYS
@@ -1207,9 +1210,14 @@ def evaluate_and_dispatch_lpg_observation(
     ppm_calibrated = bool(effective_gas_info.get("ppm_calibrated"))
     raw_gas_cond = effective_gas_info.get("gas_condition") if (fresh and ppm_calibrated) else None
     curr_gas = str(raw_gas_cond) if raw_gas_cond in ("normal", "warning", "critical") else None
+    curr_scale_fault = bool(
+        fresh
+        and not is_maint
+        and (quality.get("weight_valid") is False or quality.get("scale_fault") is True)
+    )
 
     prev = conn.execute(
-        """select last_lpg_band, last_gas_condition, last_maintenance_mode, last_sample_at
+        """select last_lpg_band, last_gas_condition, last_maintenance_mode, last_scale_fault, last_sample_at
            from public.device_notification_states
            where device_id = %s
            for update""",
@@ -1223,15 +1231,17 @@ def evaluate_and_dispatch_lpg_observation(
     prev_band = prev["last_lpg_band"] if prev else None
     prev_gas = prev["last_gas_condition"] if prev else None
     prev_maint = bool(prev["last_maintenance_mode"]) if prev else False
+    prev_scale_fault = bool(prev.get("last_scale_fault")) if isinstance(prev, dict) else False
 
     conn.execute(
         """insert into public.device_notification_states
-           (device_id, organization_id, branch_id, last_lpg_band, last_gas_condition, last_maintenance_mode, last_sample_at, updated_at)
-           values (%s, %s, %s, %s, %s, %s, %s, now())
+           (device_id, organization_id, branch_id, last_lpg_band, last_gas_condition, last_maintenance_mode, last_scale_fault, last_sample_at, updated_at)
+           values (%s, %s, %s, %s, %s, %s, %s, %s, now())
            on conflict (device_id) do update set
                last_lpg_band = excluded.last_lpg_band,
                last_gas_condition = excluded.last_gas_condition,
                last_maintenance_mode = excluded.last_maintenance_mode,
+               last_scale_fault = excluded.last_scale_fault,
                last_sample_at = excluded.last_sample_at,
                updated_at = now()""",
         (
@@ -1241,6 +1251,7 @@ def evaluate_and_dispatch_lpg_observation(
             curr_band if curr_band is not None else prev_band,
             curr_gas if curr_gas is not None else prev_gas,
             is_maint,
+            curr_scale_fault if live_ok else prev_scale_fault,
             sample_utc,
         ),
     )
@@ -1347,6 +1358,24 @@ def evaluate_and_dispatch_lpg_observation(
                 "severity": "warning",
                 "title": "LPG gas elevated",
                 "detail": detail,
+                "occurred_at": sample_iso,
+            }
+        )
+
+    if curr_scale_fault and not prev_scale_fault:
+        scale_detail = (
+            f"{label} reported negative scale reading; check tare or load cell"
+            if quality.get("scale_fault_reason") == "negative_weight"
+            else f"{label} reported an invalid scale reading; check wiring or tare"
+        )
+        alerts.append(
+            {
+                "device_id": str(device["id"]),
+                "source_id": device["source_id"],
+                "kind": "lpg_scale_fault",
+                "severity": "warning",
+                "title": "LPG scale fault",
+                "detail": scale_detail,
                 "occurred_at": sample_iso,
             }
         )

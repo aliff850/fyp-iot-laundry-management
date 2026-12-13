@@ -148,6 +148,12 @@ def _project_safety_observation(row: dict[str, Any], now: datetime) -> dict[str,
         freshness = "fresh"
 
     values = {key: _finite_number(payload.get(key)) for key in TELEMETRY_KEYS}
+    gross_val = values.get("gross_weight_kg")
+    if gross_val is not None and gross_val < -0.20 and quality.get("maintenance_mode") is not True:
+        quality = dict(quality)
+        quality["weight_valid"] = False
+        quality["scale_fault"] = True
+        quality.setdefault("scale_fault_reason", "negative_weight")
 
     for field, flag in (
         ("lpg_weight_kg", "weight_valid"),
