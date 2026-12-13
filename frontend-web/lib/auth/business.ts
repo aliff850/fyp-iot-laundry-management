@@ -1036,6 +1036,11 @@ export interface LpgTareWeightPayload {
   updated_by?: string;
 }
 
+export interface LpgZeroEmptyScalePayload {
+  request_id: string;
+  updated_by?: string;
+}
+
 export interface LpgAlertSettingsPayload {
   gas_warn_ppm: number;
   gas_crit_ppm: number;
@@ -1129,6 +1134,21 @@ export async function setLpgTareWeight(
 ): Promise<Result<LpgCommandDispatchResponse>> {
   const result = await businessRequest<LpgCommandDispatchResponse>(
     `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/tare-weight`,
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.command_id !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function zeroLpgEmptyScale(
+  branchId: string,
+  sourceId: string,
+  payload: LpgZeroEmptyScalePayload,
+): Promise<Result<LpgCommandDispatchResponse>> {
+  const result = await businessRequest<LpgCommandDispatchResponse>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/zero-empty-scale`,
     "POST",
     payload,
   );

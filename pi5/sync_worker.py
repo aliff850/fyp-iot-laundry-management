@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,10 @@ try:
 except ImportError:
     pymysql = None
     DictCursor = None
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:
+    mqtt = None
 try:
     import requests
     from requests.adapters import HTTPAdapter
@@ -60,6 +65,7 @@ CLOUD_BASE_URL = os.getenv("SPINSENSE_CLOUD_BASE", "").rstrip("/")
 API_TIMEOUT_SECONDS = 10
 BATCH_SIZE = 50
 BASE_INTERVAL_SECONDS = 2.0
+EMPTY_SYNC_HEARTBEAT_SECONDS = max(5.0, float(os.getenv("EMPTY_SYNC_HEARTBEAT_SECONDS", "10.0")))
 MAX_BACKOFF_SECONDS = 60.0
 
 RUNNING = True
@@ -91,6 +97,7 @@ class EdgeSyncWorker:
         self.reported_machine_results: Dict[str, str] = {}
         self.last_lpg_state_digest: Optional[str] = None
         self.last_lpg_presence_push: Dict[str, Dict[str, Any]] = {}
+        self.last_empty_sync_heartbeat_at: Optional[float] = None
 
     def sync_machine_operations(self):
         """Exchange current state and durable commands through the gateway identity."""
@@ -535,6 +542,96 @@ class EdgeSyncWorker:
             logger.warning("LPG presence sync failed: %s", type(error).__name__)
             return 0
 
+    def _dispatch_zero_empty_scale_mqtt(
+        self, source_id: str, command_id: str, timeout_seconds: float = 6.0
+    ) -> Tuple[str, Optional[str], Dict[str, Any]]:
+        """Publish non-retained zero-tare request and wait for correlated ESP32 telemetry ACK."""
+        if mqtt is None:
+            return "failed", "MQTT client unavailable on gateway", {}
+
+        broker = os.getenv("MQTT_BROKER", os.getenv("SPINSENSE_MQTT_HOST", "10.42.0.1"))
+        port = int(os.getenv("MQTT_PORT", "1883"))
+        username = os.getenv("MQTT_USERNAME", "")
+        password = os.getenv("MQTT_PASSWORD", "")
+
+        ack_event = threading.Event()
+        ack_payload: Dict[str, Any] = {}
+        connected_event = threading.Event()
+        sub_topic = f"local/devices/{source_id}/telemetry"
+        pub_topic = f"local/devices/{source_id}/mode"
+
+        try:
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        except AttributeError:
+            client = mqtt.Client()
+
+        if username:
+            client.username_pw_set(username, password)
+
+        def on_connect(cli, userdata, flags, rc, *args):
+            code = getattr(rc, "value", rc)
+            if code == 0:
+                cli.subscribe(sub_topic, qos=1)
+                connected_event.set()
+
+        def on_message(cli, userdata, msg):
+            if msg.topic != sub_topic:
+                return
+            try:
+                parsed = json.loads(msg.payload.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return
+            if not isinstance(parsed, dict) or parsed.get("tare_ack") != command_id:
+                return
+            data = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+            ack_payload.clear()
+            if "scale_offset" in parsed:
+                ack_payload["scale_offset"] = parsed.get("scale_offset")
+            elif "scale_offset" in data:
+                ack_payload["scale_offset"] = data.get("scale_offset")
+            gross = lpg_interpreter.finite_float(data.get("gross_weight_kg"))
+            if gross is not None:
+                ack_payload["gross_weight_kg"] = gross
+            ack_event.set()
+
+        client.on_connect = on_connect
+        client.on_message = on_message
+
+        try:
+            client.connect(broker, port, keepalive=15)
+            client.loop_start()
+            if not connected_event.wait(timeout=2.0):
+                return "failed", "Could not connect to gateway MQTT broker", {}
+            wire_cmd = json.dumps({"tare": True, "tare_request_id": command_id}, separators=(",", ":"))
+            info = client.publish(pub_topic, wire_cmd, qos=1, retain=False)
+            info.wait_for_publish(timeout=2.0)
+            if self.branch_id:
+                client.publish(
+                    f"branches/{self.branch_id}/devices/{source_id}/mode",
+                    wire_cmd,
+                    qos=1,
+                    retain=False,
+                )
+            if ack_event.wait(timeout=max(1.0, float(timeout_seconds))):
+                return "succeeded", None, ack_payload
+            return (
+                "failed",
+                "LPG node did not confirm zero-scale tare; verify Wi-Fi, MQTT, and HX711 connection.",
+                {},
+            )
+        except Exception as err:
+            logger.warning("Zero-scale MQTT dispatch error: %s", type(err).__name__)
+            return "failed", f"Zero-scale MQTT error ({type(err).__name__})", {}
+        finally:
+            try:
+                client.loop_stop()
+            except Exception:
+                pass
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+
     def _execute_lpg_command(
         self, command: Dict[str, Any]
     ) -> Tuple[str, Optional[str], Dict[str, Any]]:
@@ -936,6 +1033,13 @@ class EdgeSyncWorker:
                         },
                     )
 
+                if action == "zero_empty_scale":
+                    if not active:
+                        conn.rollback()
+                        return "failed", "Put the LPG node into maintenance mode before zeroing the empty scale", {}
+                    conn.rollback()
+                    return self._dispatch_zero_empty_scale_mqtt(source_id, str(command["command_id"]))
+
                 conn.rollback()
                 return "failed", f"Unsupported LPG action: {action}", {}
         except Exception as err:
@@ -1048,6 +1152,7 @@ class EdgeSyncWorker:
                         "complete_tank_swap",
                         "calibrate_gas_baseline",
                         "set_tare_weight",
+                        "zero_empty_scale",
                         "start_maintenance",
                         "complete_maintenance",
                     }
@@ -1514,22 +1619,29 @@ class EdgeSyncWorker:
         # Sync telemetry
         records = self.fetch_pending_telemetry(limit=BATCH_SIZE)
         if not records:
-            try:
-                response = self.session.post(
-                    f"{CLOUD_BASE_URL}/edge/sync",
-                    json={"schema_version": 1, "gateway_id": self.gateway_id,
-                          "batch_id": str(uuid.uuid4()), "heartbeat": True, "records": []},
-                    headers={"Authorization": f"Bearer {self.credential}"},
-                    timeout=API_TIMEOUT_SECONDS,
-                )
-                response.raise_for_status()
-                revision = response.json().get("config_revision", self.config_revision)
-                if isinstance(revision, int) and revision > self.config_revision:
-                    self.sync_device_config()
-            except requests.exceptions.RequestException as error:
-                logger.warning("Heartbeat failed: %s", error)
-                if getattr(error.response, "status_code", None) == 403:
-                    self.refresh_cloud_gateway_status()
+            now_mono = time.monotonic()
+            heartbeat_due = (
+                self.last_empty_sync_heartbeat_at is None
+                or (now_mono - self.last_empty_sync_heartbeat_at) >= EMPTY_SYNC_HEARTBEAT_SECONDS
+            )
+            if heartbeat_due:
+                try:
+                    response = self.session.post(
+                        f"{CLOUD_BASE_URL}/edge/sync",
+                        json={"schema_version": 1, "gateway_id": self.gateway_id,
+                              "batch_id": str(uuid.uuid4()), "heartbeat": True, "records": []},
+                        headers={"Authorization": f"Bearer {self.credential}"},
+                        timeout=API_TIMEOUT_SECONDS,
+                    )
+                    response.raise_for_status()
+                    self.last_empty_sync_heartbeat_at = now_mono
+                    revision = response.json().get("config_revision", self.config_revision)
+                    if isinstance(revision, int) and revision > self.config_revision:
+                        self.sync_device_config()
+                except requests.exceptions.RequestException as error:
+                    logger.warning("Heartbeat failed: %s", error)
+                    if getattr(error.response, "status_code", None) == 403:
+                        self.refresh_cloud_gateway_status()
             self.backoff_delay = BASE_INTERVAL_SECONDS
             return 0
 
@@ -1610,6 +1722,7 @@ class EdgeSyncWorker:
                     len(rejected),
                 )
 
+                self.last_empty_sync_heartbeat_at = time.monotonic()
                 new_rev = body.get("config_revision", self.config_revision)
                 if new_rev > self.config_revision:
                     self.sync_device_config()

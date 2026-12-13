@@ -427,6 +427,77 @@ def test_set_lpg_tare_weight_requires_maintenance_and_reconciles_result(monkeypa
     assert "insert into public.machine_maintenance_logs" not in sql_log
 
 
+def test_zero_empty_scale_requires_maintenance_and_enqueues(monkeypatch):
+    conn_blocked = MagicMock()
+    conn_blocked.execute.return_value.fetchone.side_effect = [
+        _member("owner", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"id": DEVICE, "gateway_id": GW, "source_id": "lpg-01", "label": "Tank 01", "capacity_kg": 14.0, "status": "active", "gateway_status": "active"},
+        {"full_name": "Owner"},
+        None,  # no existing command
+        None,  # no active session
+        None,  # no maintenance telemetry
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_blocked))
+    with pytest.raises(HTTPException) as exc:
+        lpg.zero_lpg_empty_scale(
+            BRANCH,
+            "lpg-01",
+            lpg.LpgZeroEmptyScaleRequest(request_id=REQ_1),
+            {"id": USER},
+        )
+    assert exc.value.status_code == 409
+
+    conn_ok = MagicMock()
+    conn_ok.execute.return_value.fetchone.side_effect = [
+        _member("owner", "active"),
+        {"id": BRANCH, "name": "MSU Shah Alam", "organization_id": ORG},
+        {"id": DEVICE, "gateway_id": GW, "source_id": "lpg-01", "label": "Tank 01", "capacity_kg": 14.0, "status": "active", "gateway_status": "active"},
+        {"full_name": "Aliff"},
+        None,
+        {"id": SESS_1},
+        None,
+        None,
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_ok))
+    queued = lpg.zero_lpg_empty_scale(
+        BRANCH,
+        "lpg-01",
+        lpg.LpgZeroEmptyScaleRequest(request_id=REQ_1),
+        {"id": USER},
+    )
+    assert queued["command_id"] == str(REQ_1)
+    assert queued["status"] == "queued"
+
+    conn_res = MagicMock()
+    conn_res.execute.return_value.fetchone.side_effect = [
+        {
+            "id": REQ_1,
+            "device_id": DEVICE,
+            "gateway_id": GW,
+            "branch_id": BRANCH,
+            "organization_id": ORG,
+            "action": "zero_empty_scale",
+            "arguments": {"updated_by": "Aliff"},
+            "status": "dispatched",
+            "actor_user_id": USER,
+            "actor_label": "Aliff",
+            "source_id": "lpg-01",
+            "label": "Tank 01",
+        },
+    ]
+    monkeypatch.setattr(lpg, "_database", _mock_db(conn_res))
+    ack = lpg.report_edge_lpg_command_result(
+        lpg.EdgeLpgCommandResult(
+            command_id=REQ_1,
+            status="succeeded",
+            result_payload={"scale_offset": -255100, "gross_weight_kg": 0.0},
+        ),
+        gateway={"id": GW, "status": "active", "organization_id": ORG, "branch_id": BRANCH},
+    )
+    assert ack == {"accepted": True}
+
+
 def test_latest_sql_migrations_permit_all_runtime_lpg_actions_and_log_kinds():
     from pathlib import Path
     import re
@@ -461,6 +532,7 @@ def test_latest_sql_migrations_permit_all_runtime_lpg_actions_and_log_kinds():
         "complete_tank_swap",
         "calibrate_gas_baseline",
         "set_tare_weight",
+        "zero_empty_scale",
         "start_maintenance",
         "complete_maintenance",
     }

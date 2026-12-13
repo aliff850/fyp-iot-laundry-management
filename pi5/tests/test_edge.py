@@ -415,3 +415,68 @@ def test_cloud_revocation_stops_local_gateway_sync(monkeypatch):
     assert worker.status == "revoked"
     save.assert_called_once_with(conn, "gateway-1", "org-1", "branch-1", "revoked", 1)
 
+
+def test_zero_empty_scale_requires_maintenance_and_dispatches_mqtt(monkeypatch):
+    worker = EdgeSyncWorker()
+    worker.gateway_id = "gateway-1"
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchone.side_effect = [
+        {"source_id": "lpg-node-01", "capacity_kg": 14.0, "status": "active"},
+        {"cylinder_tare_kg": 15.2, "rated_capacity_kg": 14.0},
+        None,
+    ]
+    monkeypatch.setattr(worker, "get_db_connection", lambda: conn)
+    status, reason, payload = worker._execute_lpg_command(
+        {"command_id": "cmd-1", "source_id": "lpg-node-01", "action": "zero_empty_scale", "arguments": {}}
+    )
+    assert status == "failed"
+    assert "maintenance" in (reason or "").lower()
+    assert payload == {}
+
+    cursor.fetchone.side_effect = [
+        {"source_id": "lpg-node-01", "capacity_kg": 14.0, "status": "maintenance"},
+        {"cylinder_tare_kg": 15.2, "rated_capacity_kg": 14.0},
+        {"session_id": "sess-1", "session_kind": "maintenance"},
+    ]
+    dispatched = MagicMock(return_value=("succeeded", None, {"scale_offset": -255100, "gross_weight_kg": 0.0}))
+    monkeypatch.setattr(worker, "_dispatch_zero_empty_scale_mqtt", dispatched)
+    status_ok, reason_ok, payload_ok = worker._execute_lpg_command(
+        {"command_id": "cmd-2", "source_id": "lpg-node-01", "action": "zero_empty_scale", "arguments": {}}
+    )
+    assert status_ok == "succeeded"
+    assert reason_ok is None
+    assert payload_ok == {"scale_offset": -255100, "gross_weight_kg": 0.0}
+    dispatched.assert_called_once_with("lpg-node-01", "cmd-2")
+
+
+def test_empty_sync_heartbeat_is_throttled(monkeypatch):
+    import sync_worker
+
+    worker = EdgeSyncWorker()
+    worker.status = "active"
+    worker.gateway_id = "gateway-1"
+    worker.credential = "token"
+    worker.session = MagicMock()
+    worker.session.post.return_value = MagicMock(status_code=200, json=lambda: {"config_revision": 1})
+    monkeypatch.setattr(sync_worker, "DB_PASSWORD", "pw")
+    monkeypatch.setattr(sync_worker, "CLOUD_BASE_URL", "https://example.invalid")
+    monkeypatch.setattr(sync_worker, "EMPTY_SYNC_HEARTBEAT_SECONDS", 10.0)
+    monkeypatch.setattr(worker, "refresh_gateway_state", lambda: None)
+    monkeypatch.setattr(worker, "sync_discoveries", lambda: None)
+    monkeypatch.setattr(worker, "fetch_pending_telemetry", lambda limit=50: [])
+
+    clock = {"t": 100.0}
+    monkeypatch.setattr(sync_worker.time, "monotonic", lambda: clock["t"])
+
+    worker.run_sync_cycle()
+    assert worker.session.post.call_count == 1
+
+    clock["t"] = 104.0
+    worker.run_sync_cycle()
+    assert worker.session.post.call_count == 1  # suppressed within 10s
+
+    clock["t"] = 111.0
+    worker.run_sync_cycle()
+    assert worker.session.post.call_count == 2  # sent after 10s elapsed
+

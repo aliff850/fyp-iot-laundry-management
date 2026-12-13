@@ -641,6 +641,11 @@ class LpgTareWeightRequest(BaseModel):
     updated_by: str | None = Field(default=None, max_length=80)
 
 
+class LpgZeroEmptyScaleRequest(BaseModel):
+    request_id: UUID
+    updated_by: str | None = Field(default=None, max_length=80)
+
+
 class LpgGasBaselineRequest(BaseModel):
     request_id: UUID
     reset: bool = False
@@ -1296,6 +1301,32 @@ def update_branch_lpg_alert_settings(branch_id: UUID, body: LpgAlertSettingsRequ
     }
 
 
+def _ensure_lpg_maintenance_active(conn, device: dict[str, Any], message: str) -> None:
+    """Require an active maintenance session or fresh maintenance-mode telemetry."""
+    active_session = conn.execute(
+        """select id from public.lpg_maintenance_sessions
+           where device_id=%s and status='active' limit 1""",
+        (device["id"],),
+    ).fetchone()
+    if active_session or str(device.get("status") or "").lower() == "maintenance":
+        return
+    latest = conn.execute(
+        """select gateway_receipt_at, quality
+           from public.lpg_latest
+           where device_id=%s""",
+        (device["id"],),
+    ).fetchone()
+    if latest and isinstance(latest.get("quality"), dict):
+        receipt = _utc_dt(latest.get("gateway_receipt_at"))
+        if (
+            latest["quality"].get("maintenance_mode") is True
+            and receipt is not None
+            and (datetime.now(timezone.utc) - receipt).total_seconds() <= STALE_WINDOW_SECONDS
+        ):
+            return
+    raise HTTPException(409, message)
+
+
 @router.post("/branches/{branch_id}/lpg/{source_id}/tare-weight", status_code=202)
 def set_lpg_tare_weight(branch_id: UUID, source_id: str, body: LpgTareWeightRequest, user=Depends(_user)):
     source_id = _validate_source_id(source_id)
@@ -1312,29 +1343,9 @@ def set_lpg_tare_weight(branch_id: UUID, source_id: str, body: LpgTareWeightRequ
             (body.request_id,),
         ).fetchone()
         if not existing:
-            active_session = conn.execute(
-                """select id from public.lpg_maintenance_sessions
-                   where device_id=%s and status='active' limit 1""",
-                (device["id"],),
-            ).fetchone()
-            has_maint_telemetry = False
-            if not active_session and str(device.get("status") or "").lower() != "maintenance":
-                latest = conn.execute(
-                    """select gateway_receipt_at, quality
-                       from public.lpg_latest
-                       where device_id=%s""",
-                    (device["id"],),
-                ).fetchone()
-                if latest and isinstance(latest.get("quality"), dict):
-                    receipt = _utc_dt(latest.get("gateway_receipt_at"))
-                    if (
-                        latest["quality"].get("maintenance_mode") is True
-                        and receipt is not None
-                        and (datetime.now(timezone.utc) - receipt).total_seconds() <= STALE_WINDOW_SECONDS
-                    ):
-                        has_maint_telemetry = True
-                if not has_maint_telemetry:
-                    raise HTTPException(409, "Put the LPG node into maintenance mode before updating tare weight")
+            _ensure_lpg_maintenance_active(
+                conn, device, "Put the LPG node into maintenance mode before updating tare weight"
+            )
 
         args = {
             "tare_kg": round(body.tare_kg, 3),
@@ -1348,6 +1359,43 @@ def set_lpg_tare_weight(branch_id: UUID, source_id: str, body: LpgTareWeightRequ
             organization_id=organization_id,
             branch_id=branch_id,
             action="set_tare_weight",
+            arguments=args,
+            actor_user_id=user["id"],
+            actor_label=actor_label,
+        )
+    return resp
+
+
+@router.post("/branches/{branch_id}/lpg/{source_id}/zero-empty-scale", status_code=202)
+def zero_lpg_empty_scale(branch_id: UUID, source_id: str, body: LpgZeroEmptyScaleRequest, user=Depends(_user)):
+    source_id = _validate_source_id(source_id)
+    with _database() as conn:
+        member, _ = _authorize_lpg_access(
+            conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
+        )
+        organization_id = member["organization_id"]
+        device = _load_lpg_device_for_branch(conn, organization_id, branch_id, source_id, for_update=True)
+        actor_label = _actor_label(conn, user["id"], body.updated_by)
+
+        existing = conn.execute(
+            "select id from public.lpg_commands where id=%s",
+            (body.request_id,),
+        ).fetchone()
+        if not existing:
+            _ensure_lpg_maintenance_active(
+                conn, device, "Put the LPG node into maintenance mode before zeroing the empty scale"
+            )
+
+        args = {
+            "updated_by": actor_label,
+        }
+        resp, _created = _enqueue_lpg_command(
+            conn,
+            request_id=body.request_id,
+            device=device,
+            organization_id=organization_id,
+            branch_id=branch_id,
+            action="zero_empty_scale",
             arguments=args,
             actor_user_id=user["id"],
             actor_label=actor_label,
