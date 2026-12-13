@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { AlertTriangle, Cpu, Loader2, PowerOff } from "lucide-react";
+import { Cpu, PowerOff } from "lucide-react";
 import { revokeGatewayAction } from "@/app/branches/[branchId]/hardware-setup/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { GatewayItem } from "@/lib/auth/business";
 import { formatMytTime } from "@/lib/formatDate";
-import { Button } from "@/components/ui";
+import { Button, ConfirmDialog } from "@/components/ui";
 
 interface GatewayStatusCardProps {
   branchId: string;
@@ -146,7 +146,7 @@ export function GatewayStatusCard({
           </span>
         </div>
 
-        {isOwner && gateway.status === "active" && !confirmingRevoke && (
+        {isOwner && gateway.status === "active" && (
           <Button variant="destructive-subtle" size="sm"
             onClick={() => setConfirmingRevoke(true)}
           >
@@ -155,35 +155,6 @@ export function GatewayStatusCard({
           </Button>
         )}
       </div>
-
-      {confirmingRevoke && (
-        <div className="mt-4 rounded-lg border border-negative/40 bg-negative/5 p-4" role="alert">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 text-negative flex-none stroke-current fill-none" aria-hidden="true" />
-            <div className="flex-1 space-y-2">
-              <p className="text-sm font-semibold text-ink">Revoke Gateway Authorization?</p>
-              <p className="text-xs text-muted">
-                Revoking this gateway immediately cuts cloud telemetry sync and remote controls for this branch. Local Pi 5 hardware keeps running, and prior branch records and analytics remain conserved until the branch is deleted.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <Button variant="destructive-subtle" size="sm"
-                  onClick={handleRevoke}
-                  disabled={loading}
-                >
-                  {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                  <span>Confirm Revocation</span>
-                </Button>
-                <Button variant="subtle" size="sm"
-                  onClick={() => setConfirmingRevoke(false)}
-                  disabled={loading}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
         <div className="rounded-lg border border-rule bg-raised p-3">
@@ -209,6 +180,27 @@ export function GatewayStatusCard({
           </span>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmingRevoke}
+        tone="destructive"
+        title="Revoke Gateway Authorization?"
+        description="Revoking this gateway immediately cuts cloud telemetry sync and remote controls for this branch. Local Pi 5 hardware keeps running, and prior branch records and analytics remain conserved until the branch is deleted."
+        details={[
+          { label: "Gateway ID", value: gateway.id, mono: true },
+          { label: "Config Revision", value: `Rev ${gateway.config_revision}` },
+        ]}
+        confirmLabel="Confirm Revocation"
+        cancelLabel="Cancel"
+        loading={loading}
+        loadingLabel="Revoking..."
+        onConfirm={handleRevoke}
+        onCancel={() => {
+          if (!loading) {
+            setConfirmingRevoke(false);
+          }
+        }}
+      />
     </section>
   );
 }
