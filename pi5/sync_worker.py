@@ -99,6 +99,19 @@ class EdgeSyncWorker:
         self.last_lpg_presence_push: Dict[str, Dict[str, Any]] = {}
         self.last_empty_sync_heartbeat_at: Optional[float] = None
 
+    def _clear_sync_caches(self) -> None:
+        self.last_machine_state.clear()
+        self.reported_machine_results.clear()
+        self.last_lpg_state_digest = None
+        self.last_lpg_presence_push.clear()
+        self.last_empty_sync_heartbeat_at = None
+
+    def _handle_http_forbidden(self, status_code: Optional[int]) -> bool:
+        if status_code == 403:
+            self.refresh_cloud_gateway_status()
+            return True
+        return False
+
     def sync_machine_operations(self):
         """Exchange current state and durable commands through the gateway identity."""
         if self.status != "active" or not self.credential:
@@ -133,6 +146,8 @@ class EdgeSyncWorker:
                         response.status_code,
                         (response.text or "")[:160],
                     )
+                    if self._handle_http_forbidden(response.status_code):
+                        return
             except (requests.exceptions.RequestException, ValueError) as error:
                 logger.warning("Machine state sync failed: %s", type(error).__name__)
 
@@ -199,6 +214,8 @@ class EdgeSyncWorker:
                     logger.warning("Rejected invalid cloud command envelope")
         except (requests.exceptions.RequestException, ValueError) as error:
             logger.warning("Cloud machine-command polling failed: %s", type(error).__name__)
+            if self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None)):
+                return
 
         with read_conn.cursor() as cursor:
             cursor.execute("""SELECT command_id,status,reason FROM machine_commands
@@ -537,6 +554,7 @@ class EdgeSyncWorker:
                     self.last_lpg_presence_push[src] = meta
                 return len(to_send)
             logger.warning("LPG presence sync returned HTTP %s", response.status_code)
+            self._handle_http_forbidden(response.status_code)
             return 0
         except (requests.exceptions.RequestException, ValueError) as error:
             logger.warning("LPG presence sync failed: %s", type(error).__name__)
@@ -1131,6 +1149,7 @@ class EdgeSyncWorker:
                 raise ValueError("Invalid cloud LPG command batch")
         except (requests.exceptions.RequestException, ValueError) as error:
             logger.warning("Cloud LPG command polling failed: %s", type(error).__name__)
+            self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None))
             return
 
         if isinstance(payload, dict) and payload.get("alert_settings"):
@@ -1235,6 +1254,8 @@ class EdgeSyncWorker:
 
     def refresh_gateway_state(self):
         """Loads credentials from disk and pairing state from MariaDB."""
+        prev_gw_id = self.gateway_id
+        prev_status = self.status
         creds = gateway_config.get_stored_gateway_credentials()
         if creds:
             self.gateway_id, self.credential = creds
@@ -1246,6 +1267,8 @@ class EdgeSyncWorker:
         self.status = state.get("status", "unpaired")
         self.branch_id = state.get("branch_id")
         self.config_revision = state.get("config_revision", 1)
+        if self.gateway_id != prev_gw_id or (prev_status == "active" and self.status != "active"):
+            self._clear_sync_caches()
         if self.status == "active" and not self.credential:
             raise RuntimeError("Active gateway credential file is missing")
 
@@ -1288,6 +1311,7 @@ class EdgeSyncWorker:
                         data.get("branch_id"), data["status"], self.config_revision
                     )
                     self.status = data["status"]
+                    self._clear_sync_caches()
                     logger.warning("Gateway is %s in cloud; stopping operational sync.", self.status)
         except Exception as e:
             logger.debug("Claim status poll failed: %s", e)
@@ -1351,6 +1375,7 @@ class EdgeSyncWorker:
                     "Local device sync returned HTTP %s; retaining pending_sync devices.",
                     res.status_code,
                 )
+                self._handle_http_forbidden(res.status_code)
                 return 0
             body = res.json()
             synced_rows = body.get("devices")
@@ -1555,6 +1580,8 @@ class EdgeSyncWorker:
                             )
                 write_conn.commit()
                 logger.info("Cloud acknowledged %d discovery candidate(s).", len(accepted))
+            else:
+                self._handle_http_forbidden(res.status_code)
         except Exception as e:
             logger.warning("Failed to sync discoveries to cloud: %s", e)
 
@@ -1835,6 +1862,7 @@ class EdgeSyncWorker:
             return len(accepted)
         except (requests.exceptions.RequestException, ValueError) as error:
             logger.warning("Machine cycle sync failed: %s", type(error).__name__)
+            self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None))
             return 0
 
     def sync_incidents(self) -> int:
@@ -1911,6 +1939,7 @@ class EdgeSyncWorker:
             )
             if resp.status_code != 200:
                 logger.warning("Edge incident sync returned HTTP %d", resp.status_code)
+                self._handle_http_forbidden(resp.status_code)
                 return 0
             body = resp.json()
             accepted = body.get("accepted_ids", [])

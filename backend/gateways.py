@@ -377,14 +377,56 @@ def revoke_gateway(branch_id: UUID, gateway_id: UUID, user=Depends(_user)):
         _assert_branch_access(conn, branch_id, user, require_owner=True)
 
         gw = conn.execute(
-            "select id, status from public.gateways where id=%s and branch_id=%s",
+            "select id, status from public.gateways where id=%s and branch_id=%s for update",
             (gateway_id, branch_id),
         ).fetchone()
         if not gw:
             raise HTTPException(404, "Gateway not found")
+        if gw["status"] == "revoked":
+            return {"message": "Gateway already revoked.", "already_revoked": True}
+        if gw["status"] == "replaced":
+            raise HTTPException(409, "Gateway has already been replaced")
 
         conn.execute(
             "update public.gateways set status='revoked', revoked_at=now(), updated_at=now() where id=%s",
+            (gateway_id,),
+        )
+        conn.execute(
+            """update public.machine_commands
+               set status='failed', reason='Gateway revoked', result_at=now()
+               where gateway_id=%s and status in ('queued', 'dispatched')""",
+            (gateway_id,),
+        )
+        conn.execute(
+            """update public.lpg_commands
+               set status='failed', reason='Gateway revoked', result_at=now()
+               where gateway_id=%s and status in ('queued', 'dispatched')""",
+            (gateway_id,),
+        )
+        conn.execute(
+            """update public.gateway_claims
+               set status='cancelled', updated_at=now()
+               where gateway_id=%s and status='redeemed_pending'""",
+            (gateway_id,),
+        )
+        conn.execute(
+            """update public.gateway_claims
+               set replace_gateway_id=null, updated_at=now()
+               where replace_gateway_id=%s and status='issued'""",
+            (gateway_id,),
+        )
+        conn.execute(
+            """update public.lpg_maintenance_sessions
+               set status='cancelled', completed_at=coalesce(completed_at, now())
+               where gateway_id=%s and status='active'""",
+            (gateway_id,),
+        )
+        # Retire bound devices without deleting rows so historical cycles, telemetry,
+        # incidents, and maintenance logs stay conserved on the branch until branch deletion.
+        conn.execute(
+            """update public.devices
+               set status='retired', updated_at=now()
+               where gateway_id=%s and status in ('active', 'maintenance')""",
             (gateway_id,),
         )
 

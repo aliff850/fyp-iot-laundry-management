@@ -3686,10 +3686,17 @@ if (page === "overview") {
       const statusText = result.status || "unknown";
       const setupStateEl = byId("setupState");
       if (setupStateEl) {
-        setupStateEl.textContent = result.branch_id
-          ? `Pairing status: ${statusText} (Branch ${result.branch_id})`
-          : `Pairing status: ${statusText}`;
+        if (statusText === "revoked" || statusText === "replaced") {
+          setupStateEl.textContent = result.branch_id
+            ? `Pairing status: ${statusText} (Branch ${result.branch_id}) — Local monitoring active. Enter a new pairing code below or reset gateway identity.`
+            : `Pairing status: ${statusText} — Local monitoring active. Enter a new pairing code below or reset gateway identity.`;
+        } else {
+          setupStateEl.textContent = result.branch_id
+            ? `Pairing status: ${statusText} (Branch ${result.branch_id})`
+            : `Pairing status: ${statusText}`;
+        }
       }
+      byId("openResetGatewayBtn")?.classList.toggle("hidden", statusText === "unpaired");
       byId("pairingFormWrap")?.classList.toggle(
         "hidden",
         result.status === "active" || result.status === "awaiting_confirmation",
@@ -4244,6 +4251,100 @@ if (page === "overview") {
       updateSetup();
     } catch (error) {
       notice.textContent = error instanceof Error ? error.message : "Pairing failed";
+    }
+  });
+
+  const resetGatewayModal = byId("resetGatewayModal");
+  const resetGatewayForm = byId("resetGatewayForm");
+  const resetGatewayNotice = byId("resetGatewayNotice");
+  const resetGatewayClear = byId("resetGatewayClearDevices");
+  const submitResetGatewayBtn = byId("submitResetGatewayBtn");
+  const openResetGatewayBtn = byId("openResetGatewayBtn");
+  const closeResetGatewayBtn = byId("closeResetGatewayBtn");
+  const cancelResetGatewayBtn = byId("cancelResetGatewayBtn");
+  let resetGatewayRequiresForce = false;
+
+  function showResetGatewayNotice(msg, isError) {
+    if (!resetGatewayNotice) return;
+    resetGatewayNotice.textContent = msg;
+    resetGatewayNotice.className = isError
+      ? "rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2.5 text-sm font-medium text-negative"
+      : "rounded-lg border border-positive/40 bg-positive/10 px-3.5 py-2.5 text-sm font-medium text-positive";
+    resetGatewayNotice.classList.remove("hidden");
+  }
+
+  openResetGatewayBtn?.addEventListener("click", () => {
+    resetGatewayRequiresForce = false;
+    resetGatewayNotice?.classList.add("hidden");
+    if (resetGatewayClear) resetGatewayClear.checked = false;
+    if (submitResetGatewayBtn) {
+      submitResetGatewayBtn.disabled = false;
+      submitResetGatewayBtn.textContent = "Reset Gateway";
+    }
+    if (resetGatewayModal && !resetGatewayModal.open) resetGatewayModal.showModal();
+  });
+
+  const closeResetGateway = () => {
+    resetGatewayRequiresForce = false;
+    if (resetGatewayModal?.open) resetGatewayModal.close();
+  };
+  closeResetGatewayBtn?.addEventListener("click", closeResetGateway);
+  cancelResetGatewayBtn?.addEventListener("click", closeResetGateway);
+  resetGatewayModal?.addEventListener("click", event => {
+    if (event.target === resetGatewayModal) closeResetGateway();
+  });
+
+  resetGatewayForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requireInstallerUnlocked()) return;
+    const clearDevices = Boolean(resetGatewayClear?.checked);
+    if (submitResetGatewayBtn) {
+      submitResetGatewayBtn.disabled = true;
+      submitResetGatewayBtn.textContent = "Resetting…";
+    }
+    try {
+      const response = await fetch("/api/setup/reset-gateway", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "fetch",
+          "X-Setup-CSRF": setupCsrf,
+        },
+        body: JSON.stringify({
+          clear_devices: clearDevices,
+          force: resetGatewayRequiresForce,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (response.status === 409 && result.requires_force) {
+          resetGatewayRequiresForce = true;
+          showResetGatewayNotice(result.error || "Gateway is still active in cloud.", true);
+          if (submitResetGatewayBtn) {
+            submitResetGatewayBtn.disabled = false;
+            submitResetGatewayBtn.textContent = "Force Local Unpair";
+          }
+          return;
+        }
+        showResetGatewayNotice(result.error || "Could not reset gateway identity.", true);
+        if (submitResetGatewayBtn) {
+          submitResetGatewayBtn.disabled = false;
+          submitResetGatewayBtn.textContent = resetGatewayRequiresForce ? "Force Local Unpair" : "Reset Gateway";
+        }
+        return;
+      }
+      resetGatewayRequiresForce = false;
+      closeResetGateway();
+      const pairingNotice = byId("pairingNotice");
+      if (pairingNotice) pairingNotice.textContent = result.message || "Gateway identity reset.";
+      await updateSetup();
+    } catch {
+      showResetGatewayNotice("Could not reach the Pi dashboard server.", true);
+      if (submitResetGatewayBtn) {
+        submitResetGatewayBtn.disabled = false;
+        submitResetGatewayBtn.textContent = resetGatewayRequiresForce ? "Force Local Unpair" : "Reset Gateway";
+      }
     }
   });
 

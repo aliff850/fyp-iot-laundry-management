@@ -11,6 +11,7 @@ import { Button } from "@/components/ui";
 interface GatewayStatusCardProps {
   branchId: string;
   gateway: GatewayItem | null;
+  lastRevokedGateway?: GatewayItem | null;
   isOwner: boolean;
   onRevoked?: () => void;
 }
@@ -18,27 +19,32 @@ interface GatewayStatusCardProps {
 export function GatewayStatusCard({
   branchId,
   gateway,
+  lastRevokedGateway = null,
   isOwner,
   onRevoked,
 }: GatewayStatusCardProps) {
   const { notify } = useActionToast();
   const [loading, setLoading] = useState(false);
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
-  const [isOnline, setIsOnline] = useState(false);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   useEffect(() => {
     if (!gateway?.last_contact_at) {
-      setIsOnline(false);
       return;
     }
-    const check = () => {
-      const diff = Date.now() - new Date(gateway.last_contact_at!).getTime();
-      setIsOnline(diff < 30000);
+    const tick = () => setNowMs(Date.now());
+    const initial = setTimeout(tick, 0);
+    const interval = setInterval(tick, 5000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(interval);
     };
-    check();
-    const interval = setInterval(check, 5000);
-    return () => clearInterval(interval);
   }, [gateway?.last_contact_at]);
+
+  const isOnline =
+    Boolean(gateway?.last_contact_at) &&
+    nowMs !== null &&
+    nowMs - new Date(gateway!.last_contact_at!).getTime() < 30000;
 
   const handleRevoke = async () => {
     if (!gateway) return;
@@ -84,15 +90,36 @@ export function GatewayStatusCard({
   if (!gateway) {
     return (
       <section className="rounded-xl border border-line bg-surface p-4 sm:p-6" aria-labelledby="gatewayStatusHeading">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Cpu className="h-5 w-5 text-muted stroke-current fill-none" aria-hidden="true" />
           <h2 id="gatewayStatusHeading" className="text-base font-semibold leading-normal text-ink">
             Edge Gateway Status
           </h2>
+          {lastRevokedGateway && (
+            <span className="inline-flex items-center rounded-lg border border-negative/30 bg-negative/10 px-2 py-0.5 text-xs font-medium text-negative">
+              Revoked
+            </span>
+          )}
         </div>
         <p className="mt-3 text-sm text-muted">
           No edge gateway is currently bound to this branch. Generate a pairing code above to connect your Raspberry Pi 5.
         </p>
+        {lastRevokedGateway && (
+          <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+            <div className="rounded-lg border border-rule bg-raised p-3">
+              <span className="mb-1 block text-muted">Previous Gateway ID</span>
+              <span className="block truncate font-mono text-xs text-ink" title={lastRevokedGateway.id}>
+                {lastRevokedGateway.id}
+              </span>
+            </div>
+            <div className="rounded-lg border border-rule bg-raised p-3">
+              <span className="mb-1 block text-muted">Revoked At</span>
+              <span className="text-ink">
+                {formatMytTime(lastRevokedGateway.revoked_at, "Unknown")}
+              </span>
+            </div>
+          </div>
+        )}
       </section>
     );
   }
@@ -136,7 +163,7 @@ export function GatewayStatusCard({
             <div className="flex-1 space-y-2">
               <p className="text-sm font-semibold text-ink">Revoke Gateway Authorization?</p>
               <p className="text-xs text-muted">
-                Revoking this gateway will immediately block future telemetry ingestion and edge configuration updates. Physical machines will remain running locally.
+                Revoking this gateway immediately cuts cloud telemetry sync and remote controls for this branch. Local Pi 5 hardware keeps running, and prior branch records and analytics remain conserved until the branch is deleted.
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button variant="destructive-subtle" size="sm"

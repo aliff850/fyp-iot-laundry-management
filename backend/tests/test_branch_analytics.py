@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -674,3 +674,94 @@ def test_branch_analytics_merges_pre_aggregated_sql_gas_buckets():
     assert [pt["bucket"] for pt in result["gas_series"]["series"]] == ["2026-12-03", "2026-12-04"]
     assert result["gas_series"]["series"][0]["avg_ppm"] == 10.0
     assert result["gas_series"]["series"][1]["avg_ppm"] == 18.0
+
+
+def test_fetch_analytics_conserves_cycles_and_lpg_readings_for_revoked_retired_devices():
+    conn = MagicMock()
+    now_utc = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    retired_lpg_id = uuid4()
+    gw_id = uuid4()
+
+    def _exec(sql, params=None):
+        cursor = MagicMock()
+        low = " ".join(sql.lower().split())
+        if "from public.devices d" in low and "washer_dryer" in low:
+            cursor.fetchall.return_value = [
+                {
+                    "source_id": "washer-sim-01",
+                    "label": "Washer 01",
+                    "device_type": "washer",
+                    "branch_id": BRANCH_A,
+                    "branch_name": "MSU Shah Alam",
+                    "status": "retired",
+                    "state_payload": None,
+                }
+            ]
+        elif "from public.devices d" in low and "lpg_edge_node" in low:
+            cursor.fetchall.return_value = [
+                {
+                    "id": retired_lpg_id,
+                    "source_id": "lpg-node-01",
+                    "label": "Main LPG",
+                    "branch_id": BRANCH_A,
+                    "branch_name": "MSU Shah Alam",
+                    "status": "retired",
+                    "calibrated": True,
+                }
+            ]
+        elif "from public.machine_cycles c" in low:
+            cursor.fetchall.return_value = [
+                {
+                    "cycle_id": "cyc-1",
+                    "gateway_id": gw_id,
+                    "branch_id": BRANCH_A,
+                    "source_id": "washer-sim-01",
+                    "program_id": "standard",
+                    "price_myr": Decimal("6.00"),
+                    "running_seconds": 1800,
+                    "outcome": "completed",
+                    "started_at": datetime(2026, 12, 4, 2, 0, tzinfo=timezone.utc),
+                    "finished_at": datetime(2026, 12, 4, 2, 30, tzinfo=timezone.utc),
+                }
+            ]
+        elif "from public.machine_cycle_daily_runtime r" in low:
+            cursor.fetchall.return_value = [
+                {
+                    "gateway_id": gw_id,
+                    "cycle_id": "cyc-1",
+                    "local_date": datetime(2026, 12, 4, 10, 0).date(),
+                    "running_seconds": 1800,
+                }
+            ]
+        elif "from public.telemetry_observations o" in low:
+            assert retired_lpg_id in params[3]
+            cursor.fetchall.return_value = [
+                {
+                    "source_id": "lpg-node-01",
+                    "branch_id": BRANCH_A,
+                    "effective_at": datetime(2026, 12, 3, 16, 0, tzinfo=timezone.utc),
+                    "sample_count": 2,
+                    "sum_ppm": 24.0,
+                }
+            ]
+        else:
+            cursor.fetchall.return_value = []
+        return cursor
+
+    conn.execute.side_effect = _exec
+
+    res = branch_analytics._fetch_analytics_for_branches(
+        conn=conn,
+        org_id=ORG_ID,
+        branch_ids=[BRANCH_A],
+        branch_id_label=str(BRANCH_A),
+        period="week",
+        now_utc=now_utc,
+        branch_count=1,
+        branches=[{"id": str(BRANCH_A), "name": "MSU Shah Alam"}],
+    )
+    assert res["summary"]["completed_cycles"] == 1
+    assert res["summary"]["estimated_revenue_myr"] == "6.00"
+    assert res["summary"]["avg_gas_ppm"] == 12.0
+    assert len(res["machines"]) == 1
+    assert res["machines"][0]["source_id"] == "washer-sim-01"

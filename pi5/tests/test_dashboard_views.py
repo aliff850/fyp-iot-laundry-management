@@ -675,14 +675,14 @@ def test_dashboard_history_requires_staff_and_validates_filters(staff_client):
         assert resp.status_code == 400
 
 
-def test_dashboard_history_inactive_gateway_returns_empty_paged_response(monkeypatch, staff_client):
+def test_dashboard_history_uninitialized_gateway_returns_empty_paged_response(monkeypatch, staff_client):
     class FakeConn:
         def close(self):
             pass
 
     monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
-    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
-    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "revoked"})
+    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: None)
+    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": None, "status": "unpaired"})
 
     resp = staff_client.get("/api/dashboard/history?category=machine&period=week&delivery=pending&page=2")
     assert resp.status_code == 200
@@ -697,6 +697,65 @@ def test_dashboard_history_inactive_gateway_returns_empty_paged_response(monkeyp
         "total_pages": 1,
         "records": [],
     }
+
+
+def test_dashboard_history_revoked_cloud_gateway_keeps_serving_local_records(monkeypatch, staff_client):
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    sample_row = {
+        "id": 10,
+        "record_id": "rec-revoked-1",
+        "source_id": "lpg-node-01",
+        "recorded_at": now_naive,
+        "gateway_receipt_at": now_naive,
+        "source_time_quality": "device_reported",
+        "source_kind": "physical",
+        "quality_metadata": json.dumps({"weight_valid": True}),
+        "data_payload": json.dumps({"lpg_weight_kg": 11.2, "estimated_ppm": 5.0}),
+        "is_synced": -2,
+        "quarantine_reason": "pre_pairing_local",
+    }
+
+    class FakeCursor:
+        def __init__(self):
+            self._rows = []
+            self._one = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=()):
+            if "FROM device_registry" in sql:
+                self._rows = [{"source_id": "lpg-node-01", "device_type": "lpg_edge_node"}]
+            elif "SELECT COUNT(*) AS total" in sql:
+                self._one = {"total": 1}
+            else:
+                self._rows = [sample_row]
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return self._one
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dashboard, "get_db_connection", lambda: FakeConn())
+    monkeypatch.setattr(dashboard.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok"))
+    monkeypatch.setattr(dashboard.gateway_config, "load_gateway_db_state", lambda conn, gw_id: {"gateway_id": "gw-1", "status": "revoked"})
+
+    resp = staff_client.get("/api/dashboard/history?category=lpg&period=all&delivery=all&page=1")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["total"] == 1
+    assert body["records"][0]["source_id"] == "lpg-node-01"
 
 
 def test_dashboard_history_filters_by_category_period_delivery_and_paginates(monkeypatch, staff_client):

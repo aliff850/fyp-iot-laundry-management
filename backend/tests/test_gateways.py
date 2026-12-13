@@ -587,3 +587,105 @@ def test_list_branch_devices_and_dismiss_discovery(monkeypatch):
     conn.execute.return_value.fetchone.return_value = {"id": uuid4()}
     dismissed = gateways.dismiss_device_discovery(BRANCH_ID, uuid4(), {"id": owner_id})
     assert "dismissed" in dismissed["message"].lower()
+
+
+def test_revoke_gateway_retires_devices_fails_pending_commands_and_is_idempotent(monkeypatch):
+    conn = MagicMock()
+    owner_id = uuid4()
+
+    def _exec(sql, params=None):
+        cursor = MagicMock()
+        low = " ".join(sql.lower().split())
+        if "from public.gateways where id=%s and branch_id=%s" in low:
+            cursor.fetchone.return_value = {"id": GATEWAY_ID, "status": "active"}
+        else:
+            cursor.fetchone.return_value = None
+        return cursor
+
+    conn.execute.side_effect = _exec
+    monkeypatch.setattr(gateways, "_database", mock_db(conn))
+    monkeypatch.setattr(gateways, "_assert_branch_access", lambda *a, **kw: ({"organization_id": ORG_ID}, {"id": BRANCH_ID}))
+
+    res = gateways.revoke_gateway(BRANCH_ID, GATEWAY_ID, {"id": owner_id})
+    assert res == {"message": "Gateway revoked."}
+
+    sqls = [" ".join(c.args[0].lower().split()) for c in conn.execute.call_args_list]
+    assert any("update public.gateways set status='revoked'" in s for s in sqls)
+    assert any("update public.machine_commands set status='failed'" in s for s in sqls)
+    assert any("update public.lpg_commands set status='failed'" in s for s in sqls)
+    assert any("update public.lpg_maintenance_sessions set status='cancelled'" in s for s in sqls)
+    assert any("update public.devices set status='retired'" in s for s in sqls)
+    assert not any("delete from public.devices" in s or "delete from public.telemetry_observations" in s for s in sqls)
+
+    # Idempotent repeat revoke does not overwrite revoked_at
+    conn.execute.reset_mock()
+    conn.execute.side_effect = lambda sql, params=None: MagicMock(
+        fetchone=MagicMock(return_value={"id": GATEWAY_ID, "status": "revoked"})
+    )
+    res_again = gateways.revoke_gateway(BRANCH_ID, GATEWAY_ID, {"id": owner_id})
+    assert res_again.get("already_revoked") is True
+    assert len(conn.execute.call_args_list) == 1
+
+    # Already-replaced gateway returns 409
+    conn.execute.side_effect = lambda sql, params=None: MagicMock(
+        fetchone=MagicMock(return_value={"id": GATEWAY_ID, "status": "replaced"})
+    )
+    with pytest.raises(HTTPException) as exc:
+        gateways.revoke_gateway(BRANCH_ID, GATEWAY_ID, {"id": owner_id})
+    assert exc.value.status_code == 409
+
+
+def test_edge_devices_sync_inherits_capabilities_from_prior_retired_device_on_same_branch(monkeypatch):
+    conn = MagicMock()
+    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,
+          "status": "active", "config_revision": 1}
+    owner_id = uuid4()
+    new_dev_id = uuid4()
+    captured_caps = []
+
+    def _exec(sql, params=None):
+        cursor = MagicMock()
+        low = " ".join(sql.lower().split())
+        if "from public.gateway_claims" in low:
+            cursor.fetchone.return_value = {"confirmed_by": owner_id}
+        elif "from public.devices d join public.gateways g" in low:
+            cursor.fetchone.return_value = None
+        elif "select capabilities from public.devices" in low and "status='retired'" in low:
+            cursor.fetchone.return_value = {"capabilities": {"image_url": "https://cdn/washer1.jpg"}}
+        elif "insert into public.devices" in low:
+            captured_caps.append(params[8].obj)
+            cursor.fetchone.return_value = {
+                "id": new_dev_id,
+                "source_id": params[3],
+                "device_type": params[4],
+                "source_kind": params[5],
+                "label": params[6],
+                "status": "active",
+                "capacity_kg": params[7],
+                "capabilities": params[8].obj,
+            }
+        elif "set config_revision = config_revision + 1" in low:
+            cursor.fetchone.return_value = {"config_revision": 2}
+        else:
+            cursor.fetchone.return_value = None
+        return cursor
+
+    conn.execute.side_effect = _exec
+    monkeypatch.setattr(edge, "_database", mock_db(conn))
+
+    res = edge.sync_local_commissioned_devices(
+        edge.EdgeDevicesSyncRequest(
+            devices=[
+                edge.EdgeCommissionedDevice(
+                    source_id="washer-sim-01",
+                    device_type="washer",
+                    source_kind="simulated",
+                    label="Washer 01",
+                    capacity_kg=10.0,
+                )
+            ]
+        ),
+        gw,
+    )
+    assert captured_caps == [{"image_url": "https://cdn/washer1.jpg"}]
+    assert res["devices"][0]["capabilities"] == {"image_url": "https://cdn/washer1.jpg"}

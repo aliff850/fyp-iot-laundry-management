@@ -140,7 +140,8 @@ class EdgeIngestionWorker:
             self.branch_id = state.get("branch_id")
             gw_status = state.get("status", "unpaired")
             self.is_active = (gw_status == "active")
-            local_allowed = bool(self.gateway_id and gw_status not in ("revoked", "replaced"))
+            # Revoking cloud uplink must never disconnect local ESP32s or machines from the Pi 5.
+            local_allowed = bool(self.gateway_id)
             if self.client and self._subscribed_branch and (
                 not self.is_active or self._subscribed_branch != self.branch_id
             ):
@@ -335,6 +336,10 @@ class EdgeIngestionWorker:
                    (candidate_id, gateway_id, source_id, proposed_type, evidence_quality, is_synced, decision)
                    VALUES (%s, %s, %s, %s, %s, 0, 'pending')
                    ON DUPLICATE KEY UPDATE
+                       candidate_id = IF(gateway_id <> VALUES(gateway_id), VALUES(candidate_id), candidate_id),
+                       is_synced = IF(gateway_id <> VALUES(gateway_id), 0, is_synced),
+                       decision = IF(gateway_id <> VALUES(gateway_id), 'pending', decision),
+                       gateway_id = VALUES(gateway_id),
                        last_seen_at = CURRENT_TIMESTAMP,
                        proposed_type = VALUES(proposed_type),
                        evidence_quality = VALUES(evidence_quality)""",

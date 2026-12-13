@@ -2287,9 +2287,9 @@ def get_lpg_device_statistics(
         num_re = r"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"
         time_filter = "" if start_utc is None else "and o.effective_at >= %s"
         sql_params: tuple[Any, ...] = (
-            (trunc_unit, member["organization_id"], branch_id, device["id"])
+            (trunc_unit, member["organization_id"], branch_id, member["organization_id"], branch_id, source_id)
             if start_utc is None
-            else (trunc_unit, member["organization_id"], branch_id, device["id"], start_utc)
+            else (trunc_unit, member["organization_id"], branch_id, member["organization_id"], branch_id, source_id, start_utc)
         )
         rows = conn.execute(
             f"""with parsed as materialized (
@@ -2332,9 +2332,13 @@ def get_lpg_device_statistics(
                             then (o.payload->>'humidity')::double precision
                         end as humidity
                     from public.telemetry_observations o
+                    join public.devices d_hist on d_hist.id = o.device_id
                     where o.organization_id = %s
                       and o.branch_id = %s
-                      and o.device_id = %s
+                      and d_hist.organization_id = %s
+                      and d_hist.branch_id = %s
+                      and d_hist.source_id = %s
+                      and d_hist.device_type = 'lpg_edge_node'
                       {time_filter}
                 )
                 select

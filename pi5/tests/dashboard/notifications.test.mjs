@@ -610,3 +610,13 @@ test('negative/invalid LPG scale reading emits lpg_scale_fault transition toast 
   assert.equal(faultRes.triggeredEvents[0].kind, 'lpg_scale_fault');
   assert.equal(faultRes.triggeredEvents[0].title, 'LPG scale fault');
 });
+
+test('Pi dashboard HTML templates use pipe (|) instead of em-dash (—) inside <title> tags', () => {
+  for (const filename of ['index.html', 'login.html', 'setup.html', 'demo_checkout.html', 'demo_new.html']) {
+    const content = readFileSync(new URL(`../../dashboard/${filename}`, import.meta.url), 'utf8');
+    const titleMatch = content.match(/<title>([^<]*)<\/title>/i);
+    assert.ok(titleMatch, `expected <title> tag in ${filename}`);
+    assert.ok(!titleMatch[1].includes('\u2014'), `${filename} <title> must not contain em-dash`);
+    assert.ok(titleMatch[1].includes('|'), `${filename} <title> should use pipe separator`);
+  }
+});

@@ -958,21 +958,22 @@ def _fetch_analytics_for_branches(
     _granularity, start_utc, buckets, _zone = _analytics_time_buckets(period, now_utc=effective_now)
     first_local_date = buckets[0]["bucket"][:10]
 
-    machines = conn.execute(
-        """select d.source_id, d.label, d.device_type, d.branch_id, b.name as branch_name, m.state_payload
+    raw_machines = conn.execute(
+        """select d.source_id, d.label, d.device_type, d.branch_id, b.name as branch_name,
+                  d.status, m.state_payload
            from public.devices d
            join public.branches b on b.id = d.branch_id and b.organization_id = d.organization_id
            left join public.machine_latest m on m.device_id = d.id
            where d.branch_id = any(%s)
              and d.organization_id = %s
              and d.device_type in ('washer', 'dryer', 'washer_dryer')
-             and d.status in ('active', 'maintenance')
-           order by b.name, d.label, d.source_id, d.id""",
+           order by case when d.status='active' then 0 when d.status='maintenance' then 1 else 2 end,
+                    d.updated_at desc, b.name, d.label, d.source_id, d.id""",
         (branch_ids, org_id),
     ).fetchall()
 
-    lpg_nodes = conn.execute(
-        """select d.id, d.source_id, d.label, d.branch_id, b.name as branch_name,
+    raw_lpg_nodes = conn.execute(
+        """select d.id, d.source_id, d.label, d.branch_id, b.name as branch_name, d.status,
                   coalesce((latest_obs.quality->>'ppm_calibrated')::boolean, false) as calibrated
            from public.devices d
            join public.branches b on b.id = d.branch_id and b.organization_id = d.organization_id
@@ -980,8 +981,8 @@ def _fetch_analytics_for_branches(
            where d.branch_id = any(%s)
              and d.organization_id = %s
              and d.device_type = 'lpg_edge_node'
-             and d.status in ('active', 'maintenance')
-           order by b.name, d.label, d.source_id, d.id""",
+           order by case when d.status='active' then 0 when d.status='maintenance' then 1 else 2 end,
+                    d.updated_at desc, b.name, d.label, d.source_id, d.id""",
         (branch_ids, org_id),
     ).fetchall()
 
@@ -1050,7 +1051,7 @@ def _fetch_analytics_for_branches(
     else:
         daily_runtime_rows = []
 
-    lpg_device_ids = [row["id"] for row in lpg_nodes]
+    lpg_device_ids = [row["id"] for row in raw_lpg_nodes]
     if lpg_device_ids:
         trunc_unit = "hour" if period == "day" else "day"
         ppm_filter = """
@@ -1150,11 +1151,45 @@ def _fetch_analytics_for_branches(
             (org_id, branch_ids, start_utc, effective_now),
         ).fetchall()
 
+    cycle_keys = {
+        (str(row.get("branch_id") or branch_id_label), str(row.get("source_id") or ""))
+        for row in cycle_rows
+        if row.get("source_id")
+    }
+    machines: list[dict[str, Any]] = []
+    seen_machine_keys: set[tuple[str, str]] = set()
+    for m in raw_machines:
+        key = (str(m.get("branch_id") or branch_id_label), str(m.get("source_id") or ""))
+        if not key[1] or key in seen_machine_keys:
+            continue
+        m_status = str(m.get("status") or "active").strip().lower()
+        if m_status == "retired" and key not in cycle_keys:
+            continue
+        seen_machine_keys.add(key)
+        machines.append(dict(m))
+
+    telemetry_keys = {
+        (str(row.get("branch_id") or branch_id_label), str(row.get("source_id") or ""))
+        for row in telemetry_rows
+        if row.get("source_id")
+    }
+    lpg_nodes: list[dict[str, Any]] = []
+    seen_lpg_keys: set[tuple[str, str]] = set()
+    for n in raw_lpg_nodes:
+        key = (str(n.get("branch_id") or branch_id_label), str(n.get("source_id") or ""))
+        if not key[1] or key in seen_lpg_keys:
+            continue
+        n_status = str(n.get("status") or "active").strip().lower()
+        if n_status == "retired" and key not in telemetry_keys:
+            continue
+        seen_lpg_keys.add(key)
+        lpg_nodes.append(dict(n))
+
     return aggregate_branch_overview_analytics(
         branch_id=branch_id_label,
         period=period,
-        machines=[dict(m) for m in machines],
-        lpg_nodes=[dict(n) for n in lpg_nodes],
+        machines=machines,
+        lpg_nodes=lpg_nodes,
         cycle_rows=[dict(c) for c in cycle_rows],
         daily_runtime_rows=[dict(r) for r in daily_runtime_rows],
         telemetry_rows=[dict(t) for t in telemetry_rows],

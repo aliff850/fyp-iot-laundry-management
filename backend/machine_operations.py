@@ -226,31 +226,41 @@ def machine_statistics(
             raise HTTPException(404, "Approved simulator not found")
         if start is None or first is None:
             rows = conn.execute(
-                """select cycle_id,program_id,price_myr,running_seconds,outcome,finished_at
-                   from public.machine_cycles where device_id=%s
-                   order by finished_at,cycle_id""",
-                (device["id"],),
+                """select c.cycle_id,c.program_id,c.price_myr,c.running_seconds,c.outcome,c.finished_at
+                   from public.machine_cycles c
+                   join public.devices d on d.id=c.device_id
+                   where d.branch_id=%s and d.organization_id=%s and d.source_id=%s
+                     and c.organization_id=%s
+                   order by c.finished_at,c.cycle_id""",
+                (branch_id, member["organization_id"], source_id, member["organization_id"]),
             ).fetchall()
             daily = conn.execute(
                 """select r.cycle_id,r.local_date,r.running_seconds
                    from public.machine_cycle_daily_runtime r join public.machine_cycles c
                    on c.gateway_id=r.gateway_id and c.cycle_id=r.cycle_id
-                   where c.device_id=%s""",
-                (device["id"],),
+                   join public.devices d on d.id=c.device_id
+                   where d.branch_id=%s and d.organization_id=%s and d.source_id=%s
+                     and c.organization_id=%s""",
+                (branch_id, member["organization_id"], source_id, member["organization_id"]),
             ).fetchall()
         else:
             rows = conn.execute(
-                """select cycle_id,program_id,price_myr,running_seconds,outcome,finished_at
-                   from public.machine_cycles where device_id=%s and finished_at >= %s
-                   order by finished_at,cycle_id""",
-                (device["id"], start),
+                """select c.cycle_id,c.program_id,c.price_myr,c.running_seconds,c.outcome,c.finished_at
+                   from public.machine_cycles c
+                   join public.devices d on d.id=c.device_id
+                   where d.branch_id=%s and d.organization_id=%s and d.source_id=%s
+                     and c.organization_id=%s and c.finished_at >= %s
+                   order by c.finished_at,c.cycle_id""",
+                (branch_id, member["organization_id"], source_id, member["organization_id"], start),
             ).fetchall()
             daily = conn.execute(
                 """select r.cycle_id,r.local_date,r.running_seconds
                    from public.machine_cycle_daily_runtime r join public.machine_cycles c
                    on c.gateway_id=r.gateway_id and c.cycle_id=r.cycle_id
-                   where c.device_id=%s and r.local_date >= %s""",
-                (device["id"], first),
+                   join public.devices d on d.id=c.device_id
+                   where d.branch_id=%s and d.organization_id=%s and d.source_id=%s
+                     and c.organization_id=%s and r.local_date >= %s""",
+                (branch_id, member["organization_id"], source_id, member["organization_id"], first),
             ).fetchall()
     buckets = {}
     def bucket(day):
@@ -478,7 +488,10 @@ def list_machine_state(branch_id: UUID, user=Depends(_user)):
                 select count(*) filter (where mc.outcome = 'completed')::int as completed_cycles,
                        coalesce(sum(mc.running_seconds), 0)::bigint as total_running_seconds
                 from public.machine_cycles mc
-                where mc.device_id = d.id
+                join public.devices d2 on d2.id = mc.device_id
+                where d2.branch_id = d.branch_id
+                  and d2.organization_id = d.organization_id
+                  and d2.source_id = d.source_id
                   and mc.organization_id = d.organization_id
             ) cyc on true
             where d.branch_id=%s and d.organization_id=%s and d.status='active'
