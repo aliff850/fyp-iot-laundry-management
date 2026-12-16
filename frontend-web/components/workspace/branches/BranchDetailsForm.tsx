@@ -92,9 +92,7 @@ function buildDefaultSchedule(is24h: boolean, open: string, close: string): Week
 }
 
 function roleLabel(role: ManagerOption["role"]) {
-  if (role === "owner") return "Owner";
-  if (role === "branch_manager") return "Branch manager";
-  return "Unassigned — promote to Branch manager";
+  return role === "owner" ? "Owner" : "Branch manager";
 }
 
 export interface BranchDetailsFormProps {

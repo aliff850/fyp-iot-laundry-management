@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import {
   businessRequest,
-  getBranchPersonnel,
   updateOrganizationDetails,
 } from "@/lib/auth/business";
 
@@ -129,9 +128,7 @@ export async function removePersonnelFromBranch(
 
   return {
     success: true,
-    message:
-      result.value?.message ??
-      "Personnel unassigned from branch and role cleared.",
+    message: result.value?.message ?? "Personnel removed from branch.",
   };
 }
 
@@ -175,26 +172,19 @@ export async function updatePersonnelBranches(
 export interface AssignPersonnelToBranchInput {
   branchId: string;
   userId: string;
-  role: "branch_manager" | "machine_maintenance" | "lpg_maintenance";
   existingBranchIds: string[];
-  currentRole: string | null;
 }
 
 export async function assignPersonnelToBranch(
   input: AssignPersonnelToBranchInput,
 ): Promise<{ success: boolean; message: string }> {
-  const { branchId, userId, role, existingBranchIds, currentRole } = input;
+  const { branchId, userId, existingBranchIds } = input;
 
   if (!branchId || !/^[0-9a-fA-F-]{36}$/.test(branchId)) {
     return { success: false, message: "Invalid branch identifier." };
   }
   if (!userId || !/^[0-9a-fA-F-]{36}$/.test(userId)) {
     return { success: false, message: "Invalid personnel identifier." };
-  }
-  if (
-    !["branch_manager", "machine_maintenance", "lpg_maintenance"].includes(role)
-  ) {
-    return { success: false, message: "Select a valid operational role." };
   }
 
   for (const bid of existingBranchIds) {
@@ -203,39 +193,7 @@ export async function assignPersonnelToBranch(
     }
   }
 
-  // Enforce single non-owner branch manager per branch
-  if (role === "branch_manager") {
-    const branchRoster = await getBranchPersonnel(branchId);
-    if (!branchRoster.ok) {
-      return {
-        success: false,
-        message: branchRoster.message || "Unable to verify branch manager status.",
-      };
-    }
-    const existingManager = branchRoster.value.find(
-      (person) => person.role === "branch_manager" && person.user_id !== userId,
-    );
-    if (existingManager) {
-      return {
-        success: false,
-        message: `${existingManager.full_name} is already assigned as Branch Manager for this branch.`,
-      };
-    }
-  }
-
-  // Step 1: Update role first so approved_unassigned members transition to active when assigned
-  if (currentRole !== role) {
-    const roleResult = await businessRequest<{ success: boolean; message: string }>(
-      `/personnel/${userId}/role`,
-      "PATCH",
-      { role },
-    );
-    if (!roleResult.ok) {
-      return { success: false, message: roleResult.message };
-    }
-  }
-
-  // Step 2: Merge target branch into the member's branch assignments
+  // Assign the branch using the member's predefined directory role (validated on backend)
   const mergedBranchIds = Array.from(new Set([...existingBranchIds, branchId]));
   const branchResult = await businessRequest<{
     success: boolean;
@@ -249,6 +207,7 @@ export async function assignPersonnelToBranch(
 
   revalidatePath("/personnel");
   revalidatePath("/branches");
+  revalidatePath("/branches/new");
   revalidatePath(`/branches/${branchId}/personnel`);
   revalidatePath(`/branches/${branchId}/overview`);
 

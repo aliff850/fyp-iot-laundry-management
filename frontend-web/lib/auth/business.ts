@@ -23,7 +23,7 @@ export type WeekdayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 export type WeeklyHoursInterval = { open: string; close: string };
 export type WeeklyHoursSchedule = Record<WeekdayKey, WeeklyHoursInterval[]>;
 export type WorkspaceBranch = { id: string; name: string; address: string; city: string; region: string; postal_code: string; contact_phone: string; opening_hours: string; latitude: number | null; longitude: number | null; service_status: "open" | "closed"; is_published?: boolean; weekly_hours?: WeeklyHoursSchedule | null; primary_manager_user_id: string; primary_manager_name?: string | null; washer_count?: number; dryer_count?: number; created_at: string };
-export type ManagerOption = { user_id: string; full_name: string; role: "owner" | "branch_manager" | null };
+export type ManagerOption = { user_id: string; full_name: string; role: "owner" | "branch_manager" };
 export type OrganizationPersonnel = { user_id: string; full_name: string; phone: string; role: "owner" | "branch_manager" | "machine_maintenance" | "lpg_maintenance" | null; state: "active" | "approved_unassigned"; created_at: string; assigned_branches: string[]; assigned_branch_ids?: string[]; is_primary_manager?: boolean };
 export type BranchDirectory = { branches: WorkspaceBranch[]; summary: { branch_count: number; personnel_count: number; pending_request_count: number } | null };
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; message: string };
@@ -262,7 +262,7 @@ export async function getManagerOptions(): Promise<Result<ManagerOption[]>> {
   const body = result.value as Record<string, unknown> | null;
   if (!body || !Array.isArray(body.managers) || !body.managers.every((m: unknown) => m && typeof m === "object" &&
     typeof (m as ManagerOption).user_id === "string" && typeof (m as ManagerOption).full_name === "string" &&
-    ((m as ManagerOption).role === null || ["owner", "branch_manager"].includes((m as ManagerOption).role as string)))) return invalid();
+    ["owner", "branch_manager"].includes((m as ManagerOption).role as string))) return invalid();
   return { ok: true, value: body.managers };
 }
 

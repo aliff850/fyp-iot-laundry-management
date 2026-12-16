@@ -195,9 +195,8 @@ def manager_options(user=Depends(_user)):
                  join public.profiles p on p.user_id=m.user_id
                where m.organization_id=%s and m.active and
                  ((m.role='owner' and m.state='active') or
-                  (m.role='branch_manager' and m.state in ('approved_unassigned', 'active')) or
-                  (m.role is null and m.state in ('approved_unassigned', 'active')))
-               order by case when m.role='owner' then 0 when m.role='branch_manager' then 1 else 2 end, p.full_name""",
+                  (m.role='branch_manager' and m.state in ('approved_unassigned', 'active')))
+               order by case when m.role='owner' then 0 else 1 end, p.full_name""",
             (member["organization_id"],),
         ).fetchall()
     return {"managers": [{"user_id": str(r["user_id"]), "full_name": r["full_name"], "role": r["role"]} for r in rows]}
@@ -224,12 +223,14 @@ def create_branch(payload: BranchCreate, user=Depends(_user)):
         manager = conn.execute(
             """select role, state from public.memberships where user_id=%s and organization_id=%s and active
                  and ((role='owner' and state='active') or
-                      (role='branch_manager' and state in ('approved_unassigned', 'active')) or
-                      (role is null and state in ('approved_unassigned', 'active')))""",
+                      (role='branch_manager' and state in ('approved_unassigned', 'active')))""",
             (payload.primary_manager_user_id, organization),
         ).fetchone()
         if not manager:
-            raise HTTPException(422, "Select an active owner, branch manager, or unassigned personnel in this organization")
+            raise HTTPException(
+                422,
+                "Select the owner or a personnel member with the Branch manager role in this organization",
+            )
         duplicate = conn.execute(
             "select 1 from public.branches where organization_id=%s and lower(name)=lower(%s)",
             (organization, payload.name),
@@ -257,16 +258,6 @@ def create_branch(payload: BranchCreate, user=Depends(_user)):
                      and state='approved_unassigned' and active""",
                 (payload.primary_manager_user_id, organization),
             )
-        elif manager["role"] is None:
-            conn.execute(
-                """update public.memberships set state='active', role='branch_manager', updated_at=now()
-                   where user_id=%s and organization_id=%s and role is null and active""",
-                (payload.primary_manager_user_id, organization),
-            )
-    if manager["role"] is None:
-        target = _admin_user(str(payload.primary_manager_user_id))
-        _assert_confirmed_active(target)
-        _role_metadata(str(payload.primary_manager_user_id), "branch_manager", target)
     return {"branch": _branch(row)}
 
 
@@ -313,7 +304,6 @@ def get_branch(branch_id: UUID, user=Depends(_user)):
 
 @router.patch("/branches/{branch_id}")
 def update_branch(branch_id: UUID, payload: BranchUpdate, user=Depends(_user)):
-    promoted_from_unassigned = False
     with _database() as conn:
         member = _membership(conn, user["id"])
         owner = member["state"] == "active" and member["role"] == "owner"
@@ -358,15 +348,48 @@ def update_branch(branch_id: UUID, payload: BranchUpdate, user=Depends(_user)):
             manager = conn.execute(
                 """select role, state from public.memberships where user_id=%s and organization_id=%s and active
                      and ((role='owner' and state='active') or
-                          (role='branch_manager' and state in ('approved_unassigned', 'active')) or
-                          (role is null and state in ('approved_unassigned', 'active')))""",
+                          (role='branch_manager' and state in ('approved_unassigned', 'active')))""",
                 (new_manager_id, organization),
             ).fetchone()
             if not manager:
                 raise HTTPException(
                     422,
-                    "Select an active owner, branch manager, or unassigned personnel in this organization",
+                    "Select the owner or a personnel member with the Branch manager role in this organization",
                 )
+            if manager["role"] == "branch_manager":
+                other_mgr = conn.execute(
+                    """select m.user_id
+                       from public.branch_assignments a
+                       join public.memberships m on m.user_id = a.user_id and m.organization_id = a.organization_id
+                       where a.branch_id=%s and a.organization_id=%s and m.active and m.role='branch_manager'
+                         and m.user_id <> %s
+                       limit 1""",
+                    (branch_id, organization, new_manager_id),
+                ).fetchone()
+                if other_mgr:
+                    if str(other_mgr["user_id"]) == str(current_manager_id):
+                        conn.execute(
+                            "delete from public.branch_assignments where branch_id=%s and user_id=%s and organization_id=%s",
+                            (branch_id, current_manager_id, organization),
+                        )
+                        rem = conn.execute(
+                            "select count(*) as cnt from public.branch_assignments where user_id=%s and organization_id=%s",
+                            (current_manager_id, organization),
+                        ).fetchone()
+                        if not rem or int(rem["cnt"]) == 0:
+                            conn.execute(
+                                """update public.memberships set state='approved_unassigned', updated_at=now()
+                                   where user_id=%s and organization_id=%s and active""",
+                                (current_manager_id, organization),
+                            )
+                            from push_notifications import revoke_user_push_subscriptions
+
+                            revoke_user_push_subscriptions(conn, current_manager_id, organization)
+                    else:
+                        raise HTTPException(
+                            409,
+                            f"{existing['name']} already has an assigned branch manager; remove them from Branch Personnel first",
+                        )
             conn.execute(
                 """insert into public.branch_assignments(branch_id, organization_id, user_id)
                    values (%s, %s, %s)
@@ -378,13 +401,6 @@ def update_branch(branch_id: UUID, payload: BranchUpdate, user=Depends(_user)):
                     """update public.memberships set state='active', updated_at=now()
                        where user_id=%s and organization_id=%s and role='branch_manager'
                          and state='approved_unassigned' and active""",
-                    (new_manager_id, organization),
-                )
-            elif manager["role"] is None:
-                promoted_from_unassigned = True
-                conn.execute(
-                    """update public.memberships set state='active', role='branch_manager', updated_at=now()
-                       where user_id=%s and organization_id=%s and role is null and active""",
                     (new_manager_id, organization),
                 )
 
@@ -428,11 +444,6 @@ def update_branch(branch_id: UUID, payload: BranchUpdate, user=Depends(_user)):
                 organization,
             ),
         ).fetchone()
-
-    if promoted_from_unassigned:
-        target = _admin_user(str(new_manager_id))
-        _assert_confirmed_active(target)
-        _role_metadata(str(new_manager_id), "branch_manager", target)
 
     return {"branch": _branch(row)}
 
@@ -872,7 +883,33 @@ def update_personnel_role(user_id: UUID, payload: PersonnelRoleUpdate, user=Depe
             if assigned:
                 raise HTTPException(409, "Cannot reassign a primary branch manager while branches are assigned; reassign the branch manager first")
 
-        new_state = "approved_unassigned" if payload.role is None else target["state"]
+        if payload.role == "branch_manager" and target["role"] != "branch_manager":
+            conflict_branch = conn.execute(
+                """select b.name
+                   from public.branch_assignments a
+                   join public.branches b on b.id = a.branch_id and b.organization_id = a.organization_id
+                   join public.memberships m2 on m2.organization_id = a.organization_id and m2.active and m2.role = 'branch_manager' and m2.user_id <> a.user_id
+                   left join public.branch_assignments a2 on a2.branch_id = b.id and a2.user_id = m2.user_id and a2.organization_id = a.organization_id
+                   where a.user_id = %s and a.organization_id = %s
+                     and (a2.user_id is not null or b.primary_manager_user_id = m2.user_id)
+                   limit 1""",
+                (user_id, organization),
+            ).fetchone()
+            if conflict_branch:
+                raise HTTPException(
+                    409,
+                    f"{conflict_branch['name']} already has an assigned branch manager; remove them from that branch before assigning this role",
+                )
+
+        if payload.role is None:
+            conn.execute(
+                "delete from public.branch_assignments where user_id=%s and organization_id=%s",
+                (user_id, organization),
+            )
+            new_state = "approved_unassigned"
+        else:
+            new_state = target["state"]
+
         conn.execute(
             """update public.memberships
                set role=%s, state=%s, updated_at=now()
@@ -892,7 +929,12 @@ def update_personnel_role(user_id: UUID, payload: PersonnelRoleUpdate, user=Depe
         "success": True,
         "user_id": str(user_id),
         "role": payload.role,
-        "message": f"Personnel role updated to {payload.role.replace('_', ' ') if payload.role else 'Unassigned'}",
+        "state": new_state,
+        "message": (
+            "Personnel role cleared to Unassigned and branch assignments removed"
+            if payload.role is None
+            else f"Personnel role updated to {payload.role.replace('_', ' ')}"
+        ),
     }
 
 
@@ -920,6 +962,11 @@ def update_personnel_branches(user_id: UUID, payload: PersonnelBranchesUpdate, u
             raise HTTPException(403, "Owner branch assignments are organization-wide and cannot be modified")
 
         target_branch_ids = list(set(payload.branch_ids))
+        if target_branch_ids and target["role"] is None:
+            raise HTTPException(
+                422,
+                "Assign a role in the Approved Personnel Directory before assigning branches",
+            )
         if target_branch_ids:
             found_row = conn.execute(
                 "select count(*) as count from public.branches where organization_id=%s and id = any(%s)",
@@ -943,6 +990,22 @@ def update_personnel_branches(user_id: UUID, payload: PersonnelBranchesUpdate, u
                     409,
                     f"Cannot unassign from {assigned_primary['name']}: this person is the primary manager; reassign the primary manager first",
                 )
+            if target_branch_ids:
+                conflict_branch = conn.execute(
+                    """select b.name
+                       from public.branches b
+                       join public.memberships m2 on m2.organization_id = b.organization_id and m2.active and m2.role = 'branch_manager' and m2.user_id <> %s
+                       left join public.branch_assignments a2 on a2.branch_id = b.id and a2.user_id = m2.user_id and a2.organization_id = b.organization_id
+                       where b.organization_id = %s and b.id = any(%s)
+                         and (a2.user_id is not null or b.primary_manager_user_id = m2.user_id)
+                       limit 1""",
+                    (user_id, organization, target_branch_ids),
+                ).fetchone()
+                if conflict_branch:
+                    raise HTTPException(
+                        409,
+                        f"{conflict_branch['name']} already has an assigned branch manager",
+                    )
 
         conn.execute(
             "delete from public.branch_assignments where user_id=%s and organization_id=%s",
@@ -1080,27 +1143,32 @@ def remove_personnel_from_branch(branch_id: UUID, user_id: UUID, user=Depends(_u
             "delete from public.branch_assignments where branch_id=%s and user_id=%s and organization_id=%s",
             (branch_id, user_id, organization),
         )
+        remaining_row = conn.execute(
+            """select count(*) as cnt from public.branch_assignments
+               where user_id=%s and organization_id=%s""",
+            (user_id, organization),
+        ).fetchone()
+        remaining_count = int(remaining_row["cnt"]) if remaining_row else 0
+        new_state = "active" if remaining_count > 0 else "approved_unassigned"
         conn.execute(
             """update public.memberships
-               set role=null, state='approved_unassigned', updated_at=now()
+               set state=%s, updated_at=now()
                where user_id=%s and organization_id=%s and active""",
-            (user_id, organization),
+            (new_state, user_id, organization),
         )
-        from push_notifications import revoke_user_push_subscriptions
+        if new_state != "active":
+            from push_notifications import revoke_user_push_subscriptions
 
-        revoke_user_push_subscriptions(conn, user_id, organization)
-
-    admin_target = _admin_user(str(user_id))
-    _assert_confirmed_active(admin_target)
-    _role_metadata(str(user_id), None, admin_target)
+            revoke_user_push_subscriptions(conn, user_id, organization)
 
     return {
         "success": True,
         "user_id": str(user_id),
         "branch_id": str(branch_id),
-        "role": None,
-        "state": "approved_unassigned",
-        "message": f"Personnel unassigned from {branch['name']} and role cleared.",
+        "role": target["role"],
+        "state": new_state,
+        "remaining_branch_count": remaining_count,
+        "message": f"Personnel removed from {branch['name']}.",
     }
 
 

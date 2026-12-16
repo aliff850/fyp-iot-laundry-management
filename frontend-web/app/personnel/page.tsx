@@ -167,7 +167,7 @@ export default async function PersonnelPage() {
           <PersonnelDirectoryTable
             variant="organization"
             personnel={personnel}
-            canManage={false}
+            canManage={true}
           />
         </section>
 

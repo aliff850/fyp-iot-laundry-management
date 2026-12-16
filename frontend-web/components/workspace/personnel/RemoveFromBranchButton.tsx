@@ -54,8 +54,8 @@ export function RemoveFromBranchButton({
       notify({
         id: toastId,
         kind: "success",
-        title: "Staff removed",
-        message: `${fullName} removed from branch.`,
+        title: "Removed from branch",
+        message: res.message || `${fullName} removed from branch.`,
       });
     });
   };

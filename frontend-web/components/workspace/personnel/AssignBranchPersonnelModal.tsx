@@ -1,24 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import React, { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { UserPlus, X } from "lucide-react";
 import { assignPersonnelToBranch } from "@/app/personnel/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
-import { Button, FormField, Select } from "@/components/ui";
+import { Button, FormField, LinkButton, Select } from "@/components/ui";
 import { formatRoleBadge } from "@/components/workspace/personnel/PersonnelDirectoryTable";
 import type { OrganizationPersonnel } from "@/lib/auth/business";
-
-export type AssignableRole =
-  | "branch_manager"
-  | "machine_maintenance"
-  | "lpg_maintenance";
-
-const ALL_ASSIGNABLE_ROLES: { value: AssignableRole; label: string }[] = [
-  { value: "branch_manager", label: "Branch Manager" },
-  { value: "machine_maintenance", label: "Machine Maintenance" },
-  { value: "lpg_maintenance", label: "LPG Maintenance" },
-];
 
 export interface AssignBranchPersonnelModalProps {
   branchId: string;
@@ -27,18 +16,21 @@ export interface AssignBranchPersonnelModalProps {
   hasAssignedBranchManager: boolean;
 }
 
-function resolveDefaultRole(
+function isBlockedBranchManager(
   person: OrganizationPersonnel | undefined,
-  availableRoles: { value: AssignableRole; label: string }[],
-): AssignableRole {
-  const existing = person?.role;
-  if (
-    existing &&
-    availableRoles.some((opt) => opt.value === existing)
-  ) {
-    return existing as AssignableRole;
-  }
-  return availableRoles[0]?.value ?? "machine_maintenance";
+  hasAssignedBranchManager: boolean,
+): boolean {
+  return Boolean(hasAssignedBranchManager && person?.role === "branch_manager");
+}
+
+function pickInitialUserId(
+  eligiblePersonnel: OrganizationPersonnel[],
+  hasAssignedBranchManager: boolean,
+): string {
+  const firstSelectable = eligiblePersonnel.find(
+    (person) => !isBlockedBranchManager(person, hasAssignedBranchManager),
+  );
+  return (firstSelectable ?? eligiblePersonnel[0])?.user_id ?? "";
 }
 
 export function AssignBranchPersonnelModal({
@@ -51,20 +43,9 @@ export function AssignBranchPersonnelModal({
   const { notify } = useActionToast();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  const availableRoles = useMemo(
-    () =>
-      hasAssignedBranchManager
-        ? ALL_ASSIGNABLE_ROLES.filter((opt) => opt.value !== "branch_manager")
-        : ALL_ASSIGNABLE_ROLES,
-    [hasAssignedBranchManager],
-  );
-
   const [open, setOpen] = useState(false);
-  const [selectedUserId, setSelectedUserId] = useState<string>(
-    eligiblePersonnel[0]?.user_id ?? "",
-  );
-  const [selectedRole, setSelectedRole] = useState<AssignableRole>(() =>
-    resolveDefaultRole(eligiblePersonnel[0], availableRoles),
+  const [selectedUserId, setSelectedUserId] = useState<string>(() =>
+    pickInitialUserId(eligiblePersonnel, hasAssignedBranchManager),
   );
   const [isPending, startTransition] = useTransition();
 
@@ -81,9 +62,9 @@ export function AssignBranchPersonnelModal({
   }, [open]);
 
   const handleOpen = () => {
-    const firstPerson = eligiblePersonnel[0];
-    setSelectedUserId(firstPerson?.user_id ?? "");
-    setSelectedRole(resolveDefaultRole(firstPerson, availableRoles));
+    setSelectedUserId(
+      pickInitialUserId(eligiblePersonnel, hasAssignedBranchManager),
+    );
     setOpen(true);
   };
 
@@ -92,19 +73,20 @@ export function AssignBranchPersonnelModal({
     setOpen(false);
   };
 
-  const handlePersonChange = (nextUserId: string) => {
-    setSelectedUserId(nextUserId);
-    const nextPerson = eligiblePersonnel.find((p) => p.user_id === nextUserId);
-    setSelectedRole(resolveDefaultRole(nextPerson, availableRoles));
-  };
-
   const selectedPerson = eligiblePersonnel.find(
     (person) => person.user_id === selectedUserId,
+  );
+  const selectedRoleBadge = selectedPerson
+    ? formatRoleBadge(selectedPerson.role)
+    : null;
+  const selectedManagerBlocked = isBlockedBranchManager(
+    selectedPerson,
+    hasAssignedBranchManager,
   );
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedPerson || isPending) return;
+    if (!selectedPerson || selectedManagerBlocked || isPending) return;
 
     const toastId = `personnel-assign-${branchId}-${selectedPerson.user_id}`;
     notify({
@@ -118,9 +100,7 @@ export function AssignBranchPersonnelModal({
       const result = await assignPersonnelToBranch({
         branchId,
         userId: selectedPerson.user_id,
-        role: selectedRole,
         existingBranchIds: selectedPerson.assigned_branch_ids ?? [],
-        currentRole: selectedPerson.role,
       });
 
       if (!result.success) {
@@ -175,7 +155,9 @@ export function AssignBranchPersonnelModal({
             </h3>
             <p className="mt-0.5 truncate text-xs text-muted">{branchName}</p>
           </div>
-          <Button variant="ghost" size="icon"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={handleClose}
             disabled={isPending}
             aria-label="Close modal"
@@ -187,15 +169,16 @@ export function AssignBranchPersonnelModal({
         {eligiblePersonnel.length === 0 ? (
           <div className="space-y-4 p-5">
             <p className="text-sm text-muted">
-              All approved organization personnel are already assigned to this
-              branch.
+              No unassigned personnel with a predefined role are available. Set
+              a member&apos;s role in the Approved Personnel Directory first.
             </p>
-            <div className="flex justify-end">
-              <Button variant="subtle"
-                onClick={handleClose}
-              >
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="subtle" onClick={handleClose} fullWidthOnMobile>
                 Close
               </Button>
+              <LinkButton href="/personnel" variant="primary" fullWidthOnMobile>
+                Open Personnel Directory
+              </LinkButton>
             </div>
           </div>
         ) : (
@@ -205,47 +188,48 @@ export function AssignBranchPersonnelModal({
                 id="assign-personnel-member"
                 name="userId"
                 value={selectedUserId}
-                onChange={(event) => handlePersonChange(event.target.value)}
+                onChange={(event) => setSelectedUserId(event.target.value)}
                 disabled={isPending}
                 required
               >
                 {eligiblePersonnel.map((person) => {
                   const roleLabel = formatRoleBadge(person.role).label;
+                  const blocked = isBlockedBranchManager(
+                    person,
+                    hasAssignedBranchManager,
+                  );
                   return (
-                    <option key={person.user_id} value={person.user_id}>
+                    <option
+                      key={person.user_id}
+                      value={person.user_id}
+                      disabled={blocked}
+                    >
                       {person.full_name} — {roleLabel}
+                      {blocked ? " (Manager already assigned)" : ""}
                     </option>
                   );
                 })}
               </Select>
             </FormField>
 
-            <FormField
-              label="Assigned Role"
-              htmlFor="assign-personnel-role"
-              helpText={
-                hasAssignedBranchManager
-                  ? "A Branch Manager is already assigned to this branch."
-                  : undefined
-              }
-            >
-              <Select
-                id="assign-personnel-role"
-                name="role"
-                value={selectedRole}
-                onChange={(event) =>
-                  setSelectedRole(event.target.value as AssignableRole)
-                }
-                disabled={isPending}
-                required
-              >
-                {availableRoles.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
+            {selectedRoleBadge && (
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-muted">
+                  Directory Role
+                </span>
+                <div className="flex min-h-11 items-center rounded-lg border border-rule bg-canvas px-3 text-sm">
+                  <span className={selectedRoleBadge.className}>
+                    {selectedRoleBadge.label}
+                  </span>
+                </div>
+                {selectedManagerBlocked ? (
+                  <p className="text-xs text-warning">
+                    This branch already has an assigned branch manager. Only one
+                    non-owner branch manager can be assigned per branch.
+                  </p>
+                ) : null}
+              </div>
+            )}
 
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <Button
@@ -259,7 +243,7 @@ export function AssignBranchPersonnelModal({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!selectedPerson}
+                disabled={!selectedPerson || selectedManagerBlocked}
                 loading={isPending}
                 loadingLabel="Assigning…"
                 fullWidthOnMobile

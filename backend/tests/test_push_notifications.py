@@ -293,6 +293,7 @@ def test_branch_membership_revocation_clears_push_subscriptions(monkeypatch):
         {"user_id": TARGET_USER, "role": "lpg_maintenance", "state": "active", "active": True},
         {"name": "MSU Shah Alam", "primary_manager_user_id": None},
         {"user_id": TARGET_USER, "role": "lpg_maintenance", "state": "active", "active": True},
+        {"cnt": 0},
     ]
     monkeypatch.setattr(branches, "_database", _mock_db(conn))
     monkeypatch.setattr(branches, "_membership", lambda _c, _u: _member("owner"))
