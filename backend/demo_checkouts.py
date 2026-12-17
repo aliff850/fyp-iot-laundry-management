@@ -227,19 +227,18 @@ def upsert_edge_demo_checkout(body: EdgeDemoCheckoutCreate, gateway=Depends(_gat
         if body.expires_at <= now:
             raise HTTPException(422, "Checkout expiry must be in the future")
 
-        # Cancel any stale unconfirmed cloud checkouts on the same device if superseded.
-        active_other = conn.execute(
-            """select id from public.demo_checkouts
+        # Supersede any prior unconfirmed, uncancelled cloud checkouts on this device.
+        conn.execute(
+            """update public.demo_checkouts
+               set cancelled_at = %s
                where device_id = %s
+                 and request_id <> %s
                  and confirmed_at is null
                  and cancelled_at is null
-                 and expires_at > now()
-               limit 1
-               for update""",
-            (device["id"],),
-        ).fetchone()
-        if active_other:
-            raise HTTPException(409, "A checkout is already active for this machine")
+                 and command_id is null
+                 and expires_at > %s""",
+            (now, device["id"], body.request_id, now),
+        )
 
         conn.execute(
             """insert into public.demo_checkouts

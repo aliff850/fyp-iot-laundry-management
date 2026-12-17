@@ -24,13 +24,27 @@ log = logging.getLogger("spinsense.demo_terminal")
 SOURCE = "washer-sim-01"
 TERMINAL_TOPIC_SOURCE = "washer-sim-01"
 _HTTP_SESSION: requests.Session | None = None
+_HTTP_LOCK = threading.Lock()
+_SELECTION_LOCK = threading.Lock()
 
 
 def _http_session() -> requests.Session:
     global _HTTP_SESSION
-    if _HTTP_SESSION is None:
-        _HTTP_SESSION = requests.Session()
-    return _HTTP_SESSION
+    with _HTTP_LOCK:
+        if _HTTP_SESSION is None:
+            _HTTP_SESSION = requests.Session()
+        return _HTTP_SESSION
+
+
+def _reset_http_session() -> None:
+    global _HTTP_SESSION
+    with _HTTP_LOCK:
+        if _HTTP_SESSION is not None:
+            try:
+                _HTTP_SESSION.close()
+            except Exception:
+                pass
+            _HTTP_SESSION = None
 
 
 def public_checkout_base_url() -> str:
@@ -106,17 +120,37 @@ def _cloud_register_checkout(row: dict, token: str, program_name: str) -> None:
         "settings_hash": row["settings_hash"],
         "expires_at": row["expires_at"].isoformat() + "Z",
     }
-    try:
-        response = _http_session().post(
-            f"{cloud_base}/edge/demo-checkouts",
-            headers={"Authorization": f"Bearer {creds[1]}"},
-            json=payload,
-            timeout=(3, 5),
-        )
-        if response.status_code != 200:
-            raise ValueError("Cloud checkout unavailable")
-    except requests.exceptions.RequestException as err:
-        raise ValueError("Cloud checkout unavailable") from err
+    for attempt in range(2):
+        try:
+            response = _http_session().post(
+                f"{cloud_base}/edge/demo-checkouts",
+                headers={
+                    "Authorization": f"Bearer {creds[1]}",
+                    **({"Connection": "close"} if attempt > 0 else {}),
+                },
+                json=payload,
+                timeout=(4, 7),
+            )
+            if response.status_code == 200:
+                return
+            log.warning(
+                "Cloud checkout registration rejected (status=%s attempt=%s body=%s)",
+                response.status_code,
+                attempt + 1,
+                (response.text or "")[:160],
+            )
+            if response.status_code not in (502, 503, 504) or attempt == 1:
+                raise ValueError("Cloud checkout unavailable")
+        except requests.exceptions.RequestException as err:
+            log.warning(
+                "Cloud checkout registration request error (attempt=%s): %s",
+                attempt + 1,
+                err,
+            )
+            _reset_http_session()
+            if attempt == 1:
+                raise ValueError("Cloud checkout unavailable") from err
+        time.sleep(0.5)
 
 
 def _cloud_cancel_checkout(request_id: str) -> str | None:
@@ -131,12 +165,18 @@ def _cloud_cancel_checkout(request_id: str) -> str | None:
         response = _http_session().post(
             f"{cloud_base}/edge/demo-checkouts/{request_id}/cancel",
             headers={"Authorization": f"Bearer {creds[1]}"},
-            timeout=(2, 4),
+            timeout=(3, 5),
         )
         if response.status_code == 200:
             return response.json().get("status")
-    except (requests.exceptions.RequestException, ValueError):
-        log.warning("Could not cancel demo checkout in cloud (%s)", request_id)
+        log.warning(
+            "Cloud checkout cancel failed (%s): status=%s",
+            request_id,
+            response.status_code,
+        )
+    except (requests.exceptions.RequestException, ValueError) as err:
+        _reset_http_session()
+        log.warning("Could not cancel demo checkout in cloud (%s): %s", request_id, err)
     return None
 
 
@@ -322,6 +362,14 @@ def publish_status(client, current, secret):
         conn.close()
 
 
+def dispatch_selection(client, message, secret):
+    def _run():
+        with _SELECTION_LOCK:
+            handle_selection(client, message, secret)
+
+    threading.Thread(target=_run, daemon=True, name="terminal-select").start()
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     secret = os.environ["SPINSENSE_TERMINAL_TOKEN_SECRET"]
@@ -365,7 +413,7 @@ def main():
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
-    client.on_message = lambda _c, _u, msg: handle_selection(client, msg, secret)
+    client.on_message = lambda _c, _u, msg: dispatch_selection(client, msg, secret)
     client.connect(os.getenv("MQTT_BROKER", "10.42.0.1"), int(os.getenv("MQTT_PORT", "1883")), 60)
     client.loop_start()
     try:

@@ -239,3 +239,39 @@ def test_public_checkout_bridge_uses_32_hex_token_and_fails_closed_when_cloud_of
             1,
         )
     ]
+
+
+def test_cloud_register_checkout_retries_once_on_transient_socket_drop(monkeypatch):
+    monkeypatch.setenv("SPINSENSE_PUBLIC_CHECKOUT_BASE_URL", "https://spinsense.vercel.app")
+    monkeypatch.setenv("SPINSENSE_CLOUD_BASE", "https://api.spinsense.test")
+    monkeypatch.setattr(demo_terminal_bridge.gateway_config, "get_stored_gateway_credentials", lambda: ("gw-1", "tok-1"))
+    monkeypatch.setattr(demo_terminal_bridge.time, "sleep", lambda _s: None)
+
+    calls = []
+
+    class SessionStub:
+        def post(self, url, headers=None, json=None, timeout=None):
+            calls.append((url, headers, timeout))
+            if len(calls) == 1:
+                raise demo_terminal_bridge.requests.exceptions.ConnectionError("stale keep-alive dropped")
+            return SimpleNamespace(status_code=200, text="ok")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(demo_terminal_bridge, "_HTTP_SESSION", None)
+    monkeypatch.setattr(demo_terminal_bridge, "_http_session", lambda: SessionStub())
+
+    demo_terminal_bridge._cloud_register_checkout(
+        {
+            "request_id": str(uuid.uuid4()),
+            "program_id": "quick",
+            "price_myr": "4.00",
+            "settings_hash": "b" * 64,
+            "expires_at": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5),
+        },
+        "a" * 32,
+        "Quick",
+    )
+    assert len(calls) == 2
+    assert calls[1][1].get("Connection") == "close"

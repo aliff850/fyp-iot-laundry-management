@@ -56,7 +56,7 @@ def test_edge_demo_checkout_create_and_idempotency(monkeypatch):
     expires = datetime.now(timezone.utc) + timedelta(minutes=5)
 
     conn.execute.return_value.fetchone.side_effect = [
-        # 1st call: active device -> existing request -> active_other
+        # 1st call: active device -> existing request
         {
             "id": DEVICE_ID,
             "organization_id": ORG_ID,
@@ -66,7 +66,6 @@ def test_edge_demo_checkout_create_and_idempotency(monkeypatch):
             "device_type": "washer",
             "source_kind": "simulated",
         },
-        None,
         None,
         # 2nd call (idempotent retry): active device -> matching existing row
         {
@@ -117,6 +116,14 @@ def test_edge_demo_checkout_create_and_idempotency(monkeypatch):
             "request_id": str(req_id),
             "status": "awaiting_demo_payment",
         }
+        supersede_calls = [
+            call for call in conn.execute.call_args_list
+            if "update public.demo_checkouts" in str(call.args[0]).lower()
+            and "set cancelled_at" in str(call.args[0]).lower()
+        ]
+        assert len(supersede_calls) == 1
+        assert "confirmed_at is null" in str(supersede_calls[0].args[0]).lower()
+        assert "command_id is null" in str(supersede_calls[0].args[0]).lower()
 
         res2 = client.post("/edge/demo-checkouts", json=body)
         assert res2.status_code == 200
