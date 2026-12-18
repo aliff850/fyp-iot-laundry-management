@@ -103,7 +103,7 @@ export interface MachineStatisticsEvent {
 
 export interface MachineStatisticsPayload {
   source_id: string;
-  period: "day" | "week" | "month" | "all";
+  period: "day" | "week" | "biweek" | "month" | "all";
   summary: MachineStatisticsSummary;
   series: MachineStatisticsSeriesRow[];
   events: MachineStatisticsEvent[];
@@ -120,7 +120,7 @@ export interface MachineDetailModalProps {
   schedules?: MaintenanceScheduleItem[];
   onFetchStatistics?: (
     sourceId: string,
-    period: "day" | "week" | "month" | "all",
+    period: "day" | "week" | "biweek" | "month" | "all",
   ) => Promise<MachineStatisticsPayload | null>;
   onOpenServiceModal?: (machine: RemoteMachine) => void;
   onClose: () => void;
@@ -141,9 +141,9 @@ const COMMAND_ACTIONS = [
   "stop",
 ] as const;
 
-type HistoryPeriod = "today" | "week" | "month" | "all";
+type HistoryPeriod = "today" | "week" | "biweek" | "month" | "all";
 type StatsMetric = "cycles" | "running" | "revenue";
-type StatsPeriod = "day" | "week" | "month" | "all";
+type StatsPeriod = "day" | "week" | "biweek" | "month" | "all";
 
 type PendingMachineConfirm =
   | { kind: "start"; programId: string }
@@ -250,6 +250,8 @@ function filterCommandsByPeriod(
     cutoffMs = startOfDay.getTime();
   } else if (period === "week") {
     cutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  } else if (period === "biweek") {
+    cutoffMs = now.getTime() - 14 * 24 * 60 * 60 * 1000;
   } else {
     cutoffMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
   }
@@ -1690,6 +1692,7 @@ export function MachineDetailModal({
                 >
                   <option value="today">Today</option>
                   <option value="week">Past 7 days</option>
+                  <option value="biweek">Past 14 days</option>
                   <option value="month">Past 30 days</option>
                   <option value="all">All time</option>
                 </Select>
@@ -1798,6 +1801,7 @@ export function MachineDetailModal({
               >
                 <option value="day">Today</option>
                 <option value="week">Past 7 days</option>
+                <option value="biweek">Past 14 days</option>
                 <option value="month">Past 30 days</option>
                 <option value="all">All time</option>
               </Select>
@@ -2243,6 +2247,7 @@ const LPG_METRIC_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsMetric>> = [
 const LPG_PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsPeriod>> = [
   { value: "day", label: "Today" },
   { value: "week", label: "Past 7 days" },
+  { value: "biweek", label: "Past 14 days" },
   { value: "month", label: "Past 30 days" },
   { value: "all", label: "All time" },
 ];

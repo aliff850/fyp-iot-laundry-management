@@ -23,8 +23,8 @@ import {
   ProgramMixSection,
 } from "@/components/workspace/branches/BusinessInsightsSections";
 import {
+  STANDARD_TIMEFRAME_OPTIONS,
   TimeframeSelect,
-  type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
 import { BranchReportModal } from "@/components/workspace/branches/report/BranchReportModal";
 import { Button, Select } from "@/components/ui";
@@ -48,13 +48,6 @@ export interface PerformanceChartProps {
     period: OverviewAnalyticsPeriod
   ) => Promise<FetchOverviewAnalyticsResult>;
 }
-
-const PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<OverviewAnalyticsPeriod>> = [
-  { value: "day", label: "Today" },
-  { value: "week", label: "7 days" },
-  { value: "month", label: "30 days" },
-  { value: "all", label: "All-Time" },
-];
 
 const METRIC_OPTIONS: { key: MachineMetricView; label: string }[] = [
   { key: "cycles", label: "Completed cycles" },
@@ -689,7 +682,7 @@ export function PerformanceChart({
     multiBranchMode ? branchId || "all" : branchId
   );
   const [period, setPeriod] = useState<OverviewAnalyticsPeriod>(
-    initialAnalytics?.period ?? "day"
+    initialAnalytics?.period ?? "week"
   );
   const [metricView, setMetricView] = useState<MachineMetricView>("cycles");
   const [analytics, setAnalytics] = useState<BranchOverviewAnalytics | null>(initialAnalytics);
@@ -992,7 +985,7 @@ export function PerformanceChart({
           <TimeframeSelect
             ariaLabel="Analytics timeframe"
             value={period}
-            options={PERIOD_OPTIONS}
+            options={STANDARD_TIMEFRAME_OPTIONS}
             disabled={isPending}
             onChange={handleSelectPeriod}
           />
@@ -1058,7 +1051,7 @@ export function PerformanceChart({
           <TimeframeSelect
             ariaLabel="Analytics timeframe"
             value={period}
-            options={PERIOD_OPTIONS}
+            options={STANDARD_TIMEFRAME_OPTIONS}
             disabled={isPending}
             onChange={handleSelectPeriod}
           />

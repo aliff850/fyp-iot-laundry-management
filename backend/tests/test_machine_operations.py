@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import HTTPException
@@ -402,3 +403,46 @@ def test_machine_statistics_supports_all_time_range(monkeypatch):
 
     cycle_sql = conn.execute.call_args_list[1].args[0]
     assert "finished_at >=" not in cycle_sql
+
+
+def test_machine_statistics_supports_biweek_14_day_range(monkeypatch):
+    conn = MagicMock()
+    monkeypatch.setattr(machines, "_database", mock_db(conn))
+    monkeypatch.setattr(
+        machines,
+        "_authorize_branch_access",
+        lambda *_args, **_kwargs: ({"organization_id": ORG, "role": "owner"}, {}),
+    )
+    now_myt = datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
+    recent_utc = (now_myt - timedelta(days=10)).astimezone(timezone.utc)
+    stale_utc = (now_myt - timedelta(days=20)).astimezone(timezone.utc)
+    cycle_recent = uuid4()
+    cycle_stale = uuid4()
+    conn.execute.return_value.fetchone.return_value = {"id": DEVICE}
+    conn.execute.return_value.fetchall.side_effect = [
+        [
+            {
+                "cycle_id": cycle_stale,
+                "program_id": "quick",
+                "price_myr": Decimal("4.00"),
+                "running_seconds": 600,
+                "outcome": "completed",
+                "finished_at": stale_utc,
+            },
+            {
+                "cycle_id": cycle_recent,
+                "program_id": "standard",
+                "price_myr": Decimal("6.00"),
+                "running_seconds": 900,
+                "outcome": "completed",
+                "finished_at": recent_utc,
+            },
+        ],
+        [{"cycle_id": cycle_recent, "local_date": (now_myt - timedelta(days=10)).date(), "running_seconds": 900}],
+    ]
+
+    result = machines.machine_statistics(BRANCH, "washer-sim-02", "biweek", {"id": uuid4()})
+    assert result["period"] == "biweek"
+    assert result["summary"]["completed_cycles"] == 1
+    assert result["summary"]["estimated_revenue_myr"] == "6.00"
+    assert [row["timestamp"] for row in result["series"]] == [str((now_myt - timedelta(days=10)).date())]

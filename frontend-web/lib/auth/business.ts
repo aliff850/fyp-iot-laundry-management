@@ -571,7 +571,7 @@ export async function getRemoteMachines(branchId: string): Promise<Result<Remote
 export async function getRemoteMachineStatistics<T>(
   branchId: string,
   sourceId: string,
-  period: "day" | "week" | "month" | "all",
+  period: "day" | "week" | "biweek" | "month" | "all",
 ): Promise<Result<T>> {
   return businessRequest<T>(`/branches/${branchId}/machines/${encodeURIComponent(sourceId)}/statistics?period=${period}`);
 }
@@ -915,7 +915,7 @@ export interface LpgSafetySnapshot {
   summary: LpgSafetySummary;
 }
 
-export type LpgStatisticsPeriod = "day" | "week" | "month" | "all";
+export type LpgStatisticsPeriod = "day" | "week" | "biweek" | "month" | "all";
 
 export interface LpgStatisticsSeriesRow {
   bucket: string;
@@ -957,7 +957,7 @@ export async function getBranchLpgDeviceStatistics(
   period: LpgStatisticsPeriod = "day",
 ): Promise<Result<LpgStatisticsPayload>> {
   const safePeriod: LpgStatisticsPeriod =
-    period === "day" || period === "week" || period === "month" || period === "all"
+    period === "day" || period === "week" || period === "biweek" || period === "month" || period === "all"
       ? period
       : "day";
   const result = await businessRequest<LpgStatisticsPayload>(
@@ -1445,7 +1445,7 @@ export async function getBranchDevices(branchId: string): Promise<Result<BranchD
 }
 
 
-export type OverviewAnalyticsPeriod = "day" | "week" | "month" | "all";
+export type OverviewAnalyticsPeriod = "day" | "week" | "biweek" | "month" | "all";
 
 export interface OverviewAnalyticsSummary {
   completed_cycles: number;
@@ -1640,12 +1640,12 @@ export interface BranchOverviewAnalytics {
 }
 
 export async function getOrganizationAnalytics(
-  period: OverviewAnalyticsPeriod = "day"
+  period: OverviewAnalyticsPeriod = "week"
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
-    period === "day" || period === "week" || period === "month" || period === "all"
+    period === "day" || period === "week" || period === "biweek" || period === "month" || period === "all"
       ? period
-      : "day";
+      : "week";
   const result = await businessRequest<BranchOverviewAnalytics>(
     `/organization/analytics?period=${encodeURIComponent(safePeriod)}`
   );
@@ -1658,12 +1658,12 @@ export async function getOrganizationAnalytics(
 
 export async function getBranchOverviewAnalytics(
   branchId: string,
-  period: OverviewAnalyticsPeriod = "day"
+  period: OverviewAnalyticsPeriod = "week"
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
-    period === "day" || period === "week" || period === "month" || period === "all"
+    period === "day" || period === "week" || period === "biweek" || period === "month" || period === "all"
       ? period
-      : "day";
+      : "week";
   const result = await businessRequest<BranchOverviewAnalytics>(
     `/branches/${branchId}/overview/analytics?period=${encodeURIComponent(safePeriod)}`
   );
@@ -1808,7 +1808,7 @@ export async function sendReportEmailNow(payload: {
 }
 
 export type BranchRecordsScope = "lpg" | "env" | "machines";
-export type BranchRecordsPeriod = "all" | "today" | "week" | "month";
+export type BranchRecordsPeriod = "all" | "today" | "week" | "biweek" | "month";
 
 export interface LpgTelemetryRecordItem {
   record_id: string;
@@ -1882,7 +1882,7 @@ export async function getBranchRecords(
   const safeScope: BranchRecordsScope =
     scope === "lpg" || scope === "env" || scope === "machines" ? scope : "lpg";
   const safePeriod: BranchRecordsPeriod =
-    period === "all" || period === "today" || period === "week" || period === "month"
+    period === "all" || period === "today" || period === "week" || period === "biweek" || period === "month"
       ? period
       : "all";
   const safePage = Number.isInteger(page) && page >= 1 ? page : 1;

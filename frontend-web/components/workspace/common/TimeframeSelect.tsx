@@ -8,12 +8,22 @@ export interface TimeframeOption<T extends string = string> {
   label: string;
 }
 
+export type StandardTimeframeValue = "day" | "week" | "biweek" | "month" | "all";
+
+export const STANDARD_TIMEFRAME_OPTIONS: ReadonlyArray<TimeframeOption<StandardTimeframeValue>> = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "7 days" },
+  { value: "biweek", label: "14 days" },
+  { value: "month", label: "30 days" },
+  { value: "all", label: "All-Time" },
+];
+
 export interface TimeframeSelectProps<T extends string = string> {
   id?: string;
   label?: string;
   ariaLabel?: string;
   value: T;
-  options: ReadonlyArray<TimeframeOption<T>>;
+  options?: ReadonlyArray<TimeframeOption<T>>;
   onChange: (value: T) => void;
   disabled?: boolean;
   className?: string;
@@ -25,7 +35,7 @@ export function TimeframeSelect<T extends string = string>({
   label,
   ariaLabel = "Timeframe",
   value,
-  options,
+  options = STANDARD_TIMEFRAME_OPTIONS as ReadonlyArray<TimeframeOption<T>>,
   onChange,
   disabled = false,
   className = "",

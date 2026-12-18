@@ -17,7 +17,7 @@ router = APIRouter()
 
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
 RecordsScope = Literal["lpg", "env", "machines"]
-RecordsPeriod = Literal["all", "today", "week", "month"]
+RecordsPeriod = Literal["all", "today", "week", "biweek", "month"]
 
 
 def _period_cutoff(period: RecordsPeriod, now_utc: datetime | None = None) -> datetime | None:
@@ -31,7 +31,7 @@ def _period_cutoff(period: RecordsPeriod, now_utc: datetime | None = None) -> da
         local_now = current.astimezone(MYT_ZONE)
         start_local = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
         return start_local.astimezone(timezone.utc)
-    days = 7 if period == "week" else 30
+    days = {"week": 7, "biweek": 14, "month": 30}[period]
     return current - timedelta(days=days)
 
 

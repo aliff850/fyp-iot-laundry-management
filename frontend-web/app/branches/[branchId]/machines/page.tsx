@@ -29,7 +29,7 @@ export default async function BranchMachinesPage({ params }: BranchMachinesPageP
     getRemoteMachines(branchId),
     getBranchRecords(branchId, "machines", "all", 1, 10),
     getBranchMaintenanceSchedules(branchId),
-    getBranchOverviewAnalytics(branchId, "day"),
+    getBranchOverviewAnalytics(branchId, "week"),
   ]);
 
   if (!membershipRes.ok && membershipRes.status === 401) {

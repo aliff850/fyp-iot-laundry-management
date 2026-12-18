@@ -72,7 +72,7 @@ type EmailPdfConfirmAction =
 export function resolveInitialReportPeriod(
   period: OverviewAnalyticsPeriod
 ): ReportPeriod {
-  if (period === "week" || period === "month" || period === "all") {
+  if (period === "week" || period === "biweek" || period === "month" || period === "all") {
     return period;
   }
   return "week";

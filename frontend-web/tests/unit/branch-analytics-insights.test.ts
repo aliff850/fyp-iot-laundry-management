@@ -16,6 +16,11 @@ import {
   LpgTankLevelsChart,
   deriveLpgTankEntries,
 } from "@/components/workspace/branches/LpgTankLevelsChart";
+import {
+  STANDARD_TIMEFRAME_OPTIONS,
+  TimeframeSelect,
+} from "@/components/workspace/common/TimeframeSelect";
+import { BranchRecordsTable } from "@/components/workspace/records/BranchRecordsTable";
 import type { ResolvedTheme } from "@/components/workspace/branches/ChartCanvas";
 import type {
   BranchOverviewAnalytics,
@@ -425,5 +430,66 @@ describe("LpgTankLevelsChart live per-node Gas PPM projection", () => {
     expect(html).toContain("14.2 ppm");
     expect(html).toContain("Normal");
     expect(html).toContain("11.20 kg");
+  });
+
+  it("includes 14 days (biweek) across TimeframeSelect, PerformanceChart, BranchRecordsTable and defaults PerformanceChart & /branches layout to 7 days first", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+
+    expect(STANDARD_TIMEFRAME_OPTIONS.some((opt) => opt.value === "biweek" && opt.label === "14 days")).toBe(true);
+
+    const selectHtml = renderToStaticMarkup(
+      React.createElement(TimeframeSelect, {
+        value: "week",
+        onChange: () => {},
+      }),
+    );
+    expect(selectHtml).toContain('value="biweek"');
+    expect(selectHtml).toContain("14 days");
+    expect(selectHtml).toMatch(/<option[^>]*value="week"[^>]*selected/);
+
+    const fallbackChartHtml = renderToStaticMarkup(
+      React.createElement(PerformanceChart, {
+        branchId: BRANCH_A,
+        initialAnalytics: null,
+      }),
+    );
+    expect(fallbackChartHtml).toContain('value="biweek"');
+    expect(fallbackChartHtml).toContain("14 days");
+    expect(fallbackChartHtml).toMatch(/<option[^>]*value="week"[^>]*selected/);
+
+    const recordsHtml = renderToStaticMarkup(
+      React.createElement(BranchRecordsTable, {
+        branchId: BRANCH_A,
+        allowedScopes: ["machines"],
+        initialData: null,
+      }),
+    );
+    expect(recordsHtml).toContain('value="biweek"');
+    expect(recordsHtml).toContain("14 days");
+
+    const branchesPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/page.tsx"),
+      "utf8",
+    );
+    expect(branchesPage).toContain('getOrganizationAnalytics("week")');
+    const orgOverviewIdx = branchesPage.indexOf("Organization overview");
+    const chartIdx = branchesPage.indexOf("<PerformanceChart");
+    const directoryIdx = branchesPage.indexOf("<BranchDirectoryView");
+    expect(orgOverviewIdx).toBeGreaterThan(-1);
+    expect(chartIdx).toBeGreaterThan(orgOverviewIdx);
+    expect(directoryIdx).toBeGreaterThan(chartIdx);
+
+    const branchOverviewPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/[branchId]/overview/page.tsx"),
+      "utf8",
+    );
+    expect(branchOverviewPage).toContain('getBranchOverviewAnalytics(branchId, "week")');
+
+    const machinesPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/[branchId]/machines/page.tsx"),
+      "utf8",
+    );
+    expect(machinesPage).toContain('getBranchOverviewAnalytics(branchId, "week")');
   });
 });

@@ -512,5 +512,7 @@ describe("Branch analytics executive report generation", () => {
     expect(modalSource).toContain("Turn off automated emails");
     expect(modalSource).toContain("ConfirmDialog");
     expect(modalSource).toContain("useActionToast");
+    expect(resolveInitialReportPeriod("biweek")).toBe("biweek");
+    expect(resolveInitialReportPeriod("day")).toBe("week");
   });
 });

@@ -28,6 +28,7 @@ def test_period_cutoff_myt_day_boundary():
     assert records._period_cutoff("all", now_utc) is None
     assert records._period_cutoff("today", now_utc) == datetime(2026, 11, 15, 16, 0, tzinfo=timezone.utc)
     assert records._period_cutoff("week", now_utc) == now_utc - timedelta(days=7)
+    assert records._period_cutoff("biweek", now_utc) == now_utc - timedelta(days=14)
     assert records._period_cutoff("month", now_utc) == now_utc - timedelta(days=30)
 
 

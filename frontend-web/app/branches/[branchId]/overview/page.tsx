@@ -41,7 +41,7 @@ function OverviewPanelSkeleton({ tall = false }: { tall?: boolean }) {
 }
 
 async function OverviewPerformanceSection({ branchId }: { branchId: string }) {
-  const analyticsRes = await getBranchOverviewAnalytics(branchId, "day");
+  const analyticsRes = await getBranchOverviewAnalytics(branchId, "week");
   return (
     <PerformanceChart
       key={branchId}

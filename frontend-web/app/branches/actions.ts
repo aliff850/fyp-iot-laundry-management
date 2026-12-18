@@ -67,7 +67,13 @@ export async function fetchBranchesAnalytics(
   selectionId: string,
   period: OverviewAnalyticsPeriod
 ): Promise<FetchOverviewAnalyticsResult> {
-  if (period !== "day" && period !== "week" && period !== "month" && period !== "all") {
+  if (
+    period !== "day" &&
+    period !== "week" &&
+    period !== "biweek" &&
+    period !== "month" &&
+    period !== "all"
+  ) {
     return { ok: false, status: 400, message: "Invalid analytics timeframe." };
   }
   if (selectionId === "all") {

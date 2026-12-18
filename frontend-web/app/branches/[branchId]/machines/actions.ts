@@ -38,7 +38,7 @@ export async function refreshRemoteMachines(branchId: string) {
 export async function refreshRemoteMachineStatistics(
   branchId: string,
   sourceId: string,
-  period: "day" | "week" | "month" | "all",
+  period: "day" | "week" | "biweek" | "month" | "all",
 ) {
   return getRemoteMachineStatistics<MachineStatisticsPayload>(branchId, sourceId, period);
 }

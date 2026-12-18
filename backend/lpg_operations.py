@@ -23,7 +23,7 @@ STALE_WINDOW_SECONDS = 90
 LPG_COMMAND_TTL_SECONDS = 45
 DEFAULT_STABILITY_TOLERANCE_KG = 0.25
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
-LpgStatsPeriod = Literal["day", "week", "month", "all"]
+LpgStatsPeriod = Literal["day", "week", "biweek", "month", "all"]
 SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 TELEMETRY_KEYS = (
     "lpg_weight_kg",
@@ -2047,7 +2047,7 @@ def aggregate_lpg_device_statistics(
     first_day = (
         None
         if period == "all"
-        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        else today_myt - timedelta(days={"day": 1, "week": 7, "biweek": 14, "month": 30}[period] - 1)
     )
     start_utc = (
         None
@@ -2262,7 +2262,7 @@ def get_lpg_device_statistics(
     first_day = (
         None
         if period == "all"
-        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        else today_myt - timedelta(days={"day": 1, "week": 7, "biweek": 14, "month": 30}[period] - 1)
     )
     start_utc = (
         None
