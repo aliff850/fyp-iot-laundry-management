@@ -61,7 +61,6 @@ export interface PerformanceChartProps {
   showRevenue?: boolean;
   showReportGenerator?: boolean;
   showAiSummary?: boolean;
-  showMachineTable?: boolean;
   organizationName?: string;
   onFetchPeriod?: (
     branchId: string,
@@ -207,7 +206,6 @@ export function PerformanceChart({
   showRevenue = true,
   showReportGenerator = false,
   showAiSummary = true,
-  showMachineTable = false,
   organizationName = "Organization",
   onFetchPeriod,
 }: PerformanceChartProps) {
@@ -507,7 +505,7 @@ export function PerformanceChart({
           id="branch-analytics-heading"
           className="text-base font-semibold text-ink"
         >
-          Branch analytics
+          Organization Analytics
         </h2>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -655,7 +653,6 @@ export function PerformanceChart({
           viewingAllBranches={viewingAllBranches}
           enabledModules={DEFAULT_ENABLED_MODULES}
           theme="dark"
-          showMachineTable={showMachineTable}
           showRevenue={showRevenue}
           printable={false}
         />

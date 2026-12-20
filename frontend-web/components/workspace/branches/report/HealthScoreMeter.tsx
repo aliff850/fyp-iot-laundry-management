@@ -86,7 +86,7 @@ export function HealthScoreMeter({
       className={`report-card-avoid-break flex h-full flex-col justify-between rounded-xl border p-4 print:h-full ${palette.card}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className={`text-sm font-semibold ${palette.ink}`}>Branch health</h3>
+        <h3 className={`text-sm font-semibold ${palette.ink}`}>Overall Health</h3>
         <span
           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tierBadgeClass(
             health.tier,
@@ -99,7 +99,7 @@ export function HealthScoreMeter({
 
       <div
         role="meter"
-        aria-label="Branch health score"
+        aria-label="Overall health score"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={numericScore ?? undefined}

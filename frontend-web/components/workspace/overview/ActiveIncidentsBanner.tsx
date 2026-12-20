@@ -1,166 +1,81 @@
-import React from "react";
-import { AlertTriangle, ArrowRight, Clock } from "lucide-react";
+"use client";
+
+import React, { useEffect } from "react";
+import { AlertTriangle, ArrowRight } from "lucide-react";
 import type { BranchOverviewIncident } from "@/lib/auth/business";
-import { formatMytDateTime } from "@/lib/formatDate";
 import { LinkButton } from "@/components/ui";
+
+const INCIDENTS_BANNER_EVENT = "spinsense-incidents-banner-change";
 
 export interface ActiveIncidentsBannerProps {
   branchId: string;
-  incidents: BranchOverviewIncident[];
+  incidents?: BranchOverviewIncident[];
   totalCount?: number;
 }
 
-function formatIncidentTimestamp(iso: string): string {
-  return formatMytDateTime(iso);
-}
-
-function severityPill(severity: BranchOverviewIncident["severity"]): {
-  label: string;
-  className: string;
-} {
-  if (severity === "critical") {
-    return {
-      label: "Critical",
-      className: "border-negative/40 bg-negative/15 text-negative",
-    };
-  }
-  if (severity === "warning") {
-    return {
-      label: "Warning",
-      className: "border-warning/40 bg-warning/15 text-warning",
-    };
-  }
-  return {
-    label: "Notice",
-    className: "border-accent/40 bg-accent/15 text-accent",
-  };
-}
-
-function formatWorkflowLabel(state?: string): string | null {
-  if (!state) return null;
-  if (state === "open") return "Open";
-  if (state === "acknowledged") return "Acknowledged";
-  if (state === "in_progress") return "In Progress";
-  if (state === "escalated") return "Escalated";
-  return state.replace(/_/g, " ");
-}
-
-function formatDomainLabel(domain?: string | null): string | null {
-  if (domain === "lpg") return "LPG & Safety";
-  if (domain === "machine") return "Machine";
-  return null;
-}
-
 /**
- * Full-width active incident banner displayed at the top of the Branch Overview workspace.
+ * Compact sticky indicator positioned above the branch workspace header when active incidents exist.
  */
 export function ActiveIncidentsBanner({
   branchId,
-  incidents,
+  incidents = [],
   totalCount,
 }: ActiveIncidentsBannerProps) {
-  if (incidents.length === 0) return null;
-
-  const displayedIncidents = incidents.slice(0, 5);
   const effectiveTotal =
-    typeof totalCount === "number" && totalCount >= displayedIncidents.length
-      ? totalCount
-      : incidents.length;
+    typeof totalCount === "number" ? totalCount : incidents.length;
+
+  useEffect(() => {
+    if (effectiveTotal <= 0) return;
+    window.dispatchEvent(new Event(INCIDENTS_BANNER_EVENT));
+    return () => {
+      window.dispatchEvent(new Event(INCIDENTS_BANNER_EVENT));
+    };
+  }, [effectiveTotal]);
+
+  if (effectiveTotal <= 0) return null;
+
+  const hasCritical = incidents.some((inc) => inc.severity === "critical");
+  const containerTone = hasCritical
+    ? "border-negative/50"
+    : "border-warning/50";
+  const washTone = hasCritical ? "bg-negative/10" : "bg-warning/10";
+  const iconTone = hasCritical ? "text-negative" : "text-warning";
+  const countLabel =
+    effectiveTotal === 1
+      ? "1 active incident"
+      : `${effectiveTotal} active incidents`;
 
   return (
-    <section
-      className="w-full rounded-lg border border-negative/40 bg-negative/10 p-4 sm:p-5"
+    <div
       role="alert"
-      aria-label="Branch incidents"
+      data-active-incidents-banner="true"
+      aria-label="Active branch incidents"
+      className={`sticky top-18 z-20 w-full rounded-xl border bg-surface shadow-lg md:top-21 ${containerTone}`}
     >
-      <div className="flex items-center gap-2.5">
-        <AlertTriangle className="size-5 shrink-0 text-negative" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-ink sm:text-base">
-          Incidents ({effectiveTotal})
-        </h2>
-      </div>
+      <div
+        className={`flex flex-col gap-2.5 rounded-xl px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between ${washTone}`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <AlertTriangle
+            className={`size-4 shrink-0 ${iconTone}`}
+            aria-hidden="true"
+          />
+          <span className="truncate text-sm font-semibold tabular-nums text-ink">
+            {countLabel}
+          </span>
+        </div>
 
-      <div className="mt-3.5 flex w-full flex-col gap-3">
-        {displayedIncidents.map((inc) => {
-          const sev = severityPill(inc.severity);
-          const workflowLabel = formatWorkflowLabel(inc.workflow_state);
-          const domainLabel = formatDomainLabel(inc.domain);
-
-          return (
-            <article
-              key={inc.id}
-              className="w-full rounded-xl border border-negative/35 bg-surface p-4 transition-colors hover:border-control sm:p-5"
-            >
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-semibold ${sev.className}`}
-                    >
-                      {sev.label}
-                    </span>
-
-                    {workflowLabel && (
-                      <span className="inline-flex items-center rounded-lg border border-line bg-raised px-2 py-0.5 text-xs font-medium text-ink">
-                        {workflowLabel}
-                      </span>
-                    )}
-
-                    {domainLabel && (
-                      <span className="inline-flex items-center rounded-lg border border-rule bg-raised/50 px-2 py-0.5 text-xs font-medium text-muted">
-                        {domainLabel}
-                      </span>
-                    )}
-
-                    {inc.reference_code && (
-                      <span className="inline-flex items-center rounded-lg border border-rule bg-canvas px-2 py-0.5 font-mono text-xs font-medium text-muted tabular-nums">
-                        {inc.reference_code}
-                      </span>
-                    )}
-                  </div>
-
-                  <h3 className="text-sm font-semibold text-ink sm:text-base">
-                    {inc.title}
-                  </h3>
-
-                  <p className="text-xs leading-relaxed text-muted sm:text-sm">
-                    {inc.description}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-faint tabular-nums">
-                    <Clock className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>{`Opened: ${formatIncidentTimestamp(inc.created_at)}`}</span>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center">
-                  <LinkButton
-                    href={`/branches/${branchId}/incidents/${inc.id}`}
-                    variant="primary"
-                    size="sm"
-                    fullWidthOnMobile
-                  >
-                    <span>Inspect Incident</span>
-                    <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-                  </LinkButton>
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-
-      <div className="mt-4 flex justify-end border-t border-negative/25 pt-3">
         <LinkButton
           href={`/branches/${branchId}/incidents`}
           variant="primary"
           size="sm"
           fullWidthOnMobile
+          className="shrink-0"
         >
-          <span>View all incidents</span>
+          <span>View All Incidents</span>
           <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
         </LinkButton>
       </div>
-    </section>
+    </div>
   );
 }

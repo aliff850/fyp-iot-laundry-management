@@ -497,7 +497,7 @@ describe("Branch analytics executive report generation", () => {
     );
     expect(sheetHtml).toContain("SpinSense Laundry");
     expect(sheetHtml).toContain("Operational Performance Report");
-    expect(sheetHtml).toContain("Branch health");
+    expect(sheetHtml).toContain("Overall Health");
     expect(sheetHtml).not.toContain("uppercase");
 
     const modalSource = fs.readFileSync(

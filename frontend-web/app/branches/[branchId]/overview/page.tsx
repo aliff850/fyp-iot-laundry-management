@@ -61,7 +61,6 @@ async function OverviewPerformanceSection({
       organizationName={organizationName}
       showReportGenerator={role === "owner"}
       showAiSummary={canViewSummary}
-      showMachineTable={true}
       showRevenue={canViewSummary}
       initialAnalytics={analyticsRes.ok ? analyticsRes.value : null}
       initialError={analyticsRes.ok ? null : analyticsRes.message}

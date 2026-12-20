@@ -175,7 +175,6 @@ export interface ReportModuleGridProps {
   viewingAllBranches: boolean;
   enabledModules: Record<ReportModuleKey, boolean>;
   theme: ReportThemeMode;
-  showMachineTable?: boolean;
   showRevenue?: boolean;
   printable?: boolean;
 }
@@ -187,7 +186,6 @@ export function ReportModuleGrid({
   viewingAllBranches,
   enabledModules,
   theme,
-  showMachineTable = false,
   showRevenue = true,
   printable = false,
 }: ReportModuleGridProps) {
@@ -618,70 +616,6 @@ export function ReportModuleGrid({
               />
             )}
           </div>
-          {showMachineTable && (
-            <div className="report-no-print mt-4 overflow-x-auto rounded-lg border border-rule">
-              <table className="min-w-full divide-y divide-rule text-left text-xs">
-                <thead className={palette.tableHead}>
-                  <tr>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">
-                      Machine
-                    </th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
-                      Cycles
-                    </th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
-                      Runtime (min)
-                    </th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
-                      Breakdowns
-                    </th>
-                    {showRevenue && (
-                      <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
-                        Revenue (RM)
-                      </th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody className={`divide-y ${palette.tableBody}`}>
-                  {orderedMachines.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={showRevenue ? 5 : 4}
-                        className={`px-3 py-2.5 ${palette.muted}`}
-                      >
-                        No recorded machine activity for this timeframe.
-                      </td>
-                    </tr>
-                  ) : (
-                    orderedMachines.map((machine) => (
-                      <tr
-                        key={`${machine.branch_id ?? ""}:${machine.source_id}`}
-                        className="hover:bg-raised/30"
-                      >
-                        <td className="whitespace-nowrap px-3 py-2 font-medium">
-                          {machine.label || machine.source_id}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                          {machine.completed_cycles}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                          {machine.running_minutes.toFixed(1)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                          {machine.breakdown_count ?? 0}
-                        </td>
-                        {showRevenue && (
-                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                            {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
-                          </td>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
         </section>
       );
     }

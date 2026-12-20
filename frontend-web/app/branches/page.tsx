@@ -87,7 +87,6 @@ export default async function BranchesPage() {
             branches={directory.value.branches}
             showReportGenerator={true}
             showAiSummary={true}
-            showMachineTable={false}
             organizationName={member.value.organization?.name ?? "Organization"}
             initialAnalytics={analyticsRes?.ok ? analyticsRes.value : null}
             initialError={analyticsRes && !analyticsRes.ok ? analyticsRes.message : null}

@@ -41,7 +41,7 @@ interface BranchWorkspaceShellProps {
 
 async function BranchActiveIncidentsSlot({ branchId }: { branchId: string }) {
   const summaryRes = await getBranchActiveIncidentsSummary(branchId, 5);
-  if (!summaryRes.ok || summaryRes.value.incidents.length === 0) {
+  if (!summaryRes.ok || summaryRes.value.total_count <= 0) {
     return null;
   }
   return (
@@ -62,6 +62,17 @@ export function BranchWorkspaceShell({
   initialActiveIncidents,
   children,
 }: BranchWorkspaceShellProps) {
+  const hasKnownActiveIncidents =
+    !hideIncidentsBanner &&
+    Boolean(
+      initialActiveIncidents &&
+        (initialActiveIncidents.totalCount > 0 ||
+          initialActiveIncidents.incidents.length > 0),
+    );
+  const navStickyTopClassName = hasKnownActiveIncidents
+    ? "md:sticky md:top-40 md:max-h-[calc(100dvh-11rem)] md:overflow-y-auto"
+    : undefined;
+
   const isOwner = userRole === "owner";
   const isManager = userRole === "branch_manager";
   const isMachineTech = userRole === "machine_maintenance";
@@ -146,6 +157,19 @@ export function BranchWorkspaceShell({
       userRole={userRole}
     >
       <div className="space-y-6 md:space-y-8">
+        {!hideIncidentsBanner &&
+          (initialActiveIncidents ? (
+            <ActiveIncidentsBanner
+              branchId={branch.id}
+              incidents={initialActiveIncidents.incidents}
+              totalCount={initialActiveIncidents.totalCount}
+            />
+          ) : (
+            <Suspense fallback={null}>
+              <BranchActiveIncidentsSlot branchId={branch.id} />
+            </Suspense>
+          ))}
+
         {/* Breadcrumb Bar */}
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-muted">
           <Link
@@ -166,6 +190,7 @@ export function BranchWorkspaceShell({
             items={tabs}
             activeId={activeTab}
             ariaLabel="Branch workspace navigation"
+            stickyTopClassName={navStickyTopClassName}
           />
 
           {/* Right Column: Hero Card & Active Tab Content */}
@@ -224,20 +249,6 @@ export function BranchWorkspaceShell({
                 </div>
               </div>
             </div>
-
-            {!hideIncidentsBanner && (
-              initialActiveIncidents ? (
-                <ActiveIncidentsBanner
-                  branchId={branch.id}
-                  incidents={initialActiveIncidents.incidents}
-                  totalCount={initialActiveIncidents.totalCount}
-                />
-              ) : (
-                <Suspense fallback={null}>
-                  <BranchActiveIncidentsSlot branchId={branch.id} />
-                </Suspense>
-              )
-            )}
 
             {/* Content Area */}
             <main id="branch-content" className="space-y-6">

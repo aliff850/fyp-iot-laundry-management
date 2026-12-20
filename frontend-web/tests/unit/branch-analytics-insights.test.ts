@@ -20,9 +20,11 @@ import {
   TimeframeSelect,
 } from "@/components/workspace/common/TimeframeSelect";
 import { BranchRecordsTable } from "@/components/workspace/records/BranchRecordsTable";
+import { BranchIncidentsClient } from "@/components/workspace/incidents/BranchIncidentsClient";
 import type { ResolvedTheme } from "@/components/workspace/branches/ChartCanvas";
 import type {
   BranchOverviewAnalytics,
+  IncidentSummary,
   SafetyNodeDevice,
 } from "@/lib/auth/business";
 
@@ -176,7 +178,8 @@ describe("PerformanceChart removes Average Environmental Gas across organization
       }),
     );
 
-    expect(html).toContain("Branch health");
+    expect(html).toContain("Organization Analytics");
+    expect(html).toContain("Overall Health");
     expect(html).toContain("Executive breakdown");
     expect(html).toContain("Standard");
     expect(html).toContain("AI Summary");
@@ -199,12 +202,11 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).not.toContain("Peak node avg gas");
   });
 
-  it("omits Average environmental gas chart and Avg gas PPM KPI in specific branch overview and renders machine table only when enabled", () => {
+  it("omits Average environmental gas chart, Avg gas PPM KPI, and machine table in specific branch overview", () => {
     const html = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
         branchId: BRANCH_A,
         branches: [{ id: BRANCH_A, name: "MSU Shah Alam" }],
-        showMachineTable: true,
         showReportGenerator: true,
         initialAnalytics: makeAnalytics({ branch_id: BRANCH_A }),
       }),
@@ -217,12 +219,77 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Program mix");
     expect(html).toContain("Cycle reliability");
     expect(html).toContain("Save Report");
-    expect(html).toContain("<table");
-    expect(html).toContain("report-no-print");
+    expect(html).not.toContain("<table");
     expect(html).not.toContain('aria-valuenow="0"');
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
+  });
+
+  it("omits Follow-up open tasks and linked reports on active incidents while keeping Resolved by on resolved incidents", () => {
+    const baseIncident: IncidentSummary = {
+      id: "11111111-1111-1111-1111-111111111111",
+      reference_code: "INC-001",
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      device_id: "22222222-2222-2222-2222-222222222222",
+      source_id: "washer-sim-01",
+      asset_name: "Washer 01",
+      domain: "machine",
+      condition_key: "fault_code:E01",
+      severity: "warning",
+      edge_condition_state: "active",
+      workflow_state: "open",
+      fault_code: "E01",
+      fault_name: "Drain timeout",
+      summary: "Drain pump exceeded timeout threshold.",
+      rule_version: "1.0",
+      revision: 1,
+      opened_at: "2026-12-20T08:00:00Z",
+      last_sample_at: "2026-12-20T08:05:00Z",
+      cleared_at: null,
+      acknowledged_at: null,
+      resolved_at: null,
+      resolution_note: null,
+      linked_reports_count: 2,
+      open_tasks_count: 3,
+      diagnosis: null,
+    };
+
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(BranchIncidentsClient, {
+        branchId: BRANCH_A,
+        userRole: "owner",
+        initialIncidents: [baseIncident],
+      }),
+    );
+    expect(activeHtml).toContain("Hardware ID");
+    expect(activeHtml).toContain("Opened");
+    expect(activeHtml).toContain("sm:grid-cols-2");
+    expect(activeHtml).not.toContain("Follow-up");
+    expect(activeHtml).not.toContain("open tasks");
+    expect(activeHtml).not.toContain("linked reports");
+
+    const resolvedHtml = renderToStaticMarkup(
+      React.createElement(BranchIncidentsClient, {
+        branchId: BRANCH_A,
+        userRole: "owner",
+        initialIncidents: [
+          {
+            ...baseIncident,
+            id: "33333333-3333-3333-3333-333333333333",
+            workflow_state: "resolved",
+            edge_condition_state: "cleared",
+            resolved_at: "2026-12-20T09:00:00Z",
+            resolved_by_name: "Aina",
+            resolved_by_role: "owner",
+          },
+        ],
+      }),
+    );
+    expect(resolvedHtml).toContain("Resolved by");
+    expect(resolvedHtml).toContain("Aina");
+    expect(resolvedHtml).not.toContain("Follow-up");
   });
 
   it("renders Number of breakdowns in machineMetricsOnly mode even for machine_maintenance when revenue is hidden", () => {

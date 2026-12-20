@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
-  ClipboardList,
   Clock,
   RefreshCw,
   ShieldCheck,
@@ -179,6 +178,8 @@ export function BranchIncidentsClient({
           {incidents.map((inc) => {
             const sev = severityBadge(inc.severity);
             const isActiveEdge = inc.edge_condition_state === "active";
+            const showResolvedBy =
+              inc.workflow_state === "resolved" && Boolean(inc.resolved_by_name);
 
             return (
               <article
@@ -241,7 +242,11 @@ export function BranchIncidentsClient({
                       {inc.summary}
                     </p>
 
-                    <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t border-rule pt-2.5 text-xs sm:grid-cols-3">
+                    <dl
+                      className={`grid grid-cols-1 gap-x-6 gap-y-2 border-t border-rule pt-2.5 text-xs ${
+                        showResolvedBy ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                      }`}
+                    >
                       <div className="min-w-0">
                         <dt className="text-faint">Hardware ID</dt>
                         <dd className="mt-0.5 truncate font-mono text-muted">
@@ -255,37 +260,25 @@ export function BranchIncidentsClient({
                           <span>{formatMytDateTime(inc.opened_at)}</span>
                         </dd>
                       </div>
-                      <div className="min-w-0">
-                        {inc.workflow_state === "resolved" && inc.resolved_by_name ? (
-                          <>
-                            <dt className="text-faint">Resolved by</dt>
-                            <dd className="mt-0.5 flex flex-wrap items-center gap-1.5 text-ink">
-                              <CheckCircle2
-                                className="size-3.5 shrink-0 text-positive"
-                                aria-hidden="true"
-                              />
-                              <span className="font-medium">
-                                {inc.resolved_by_name}
+                      {showResolvedBy && (
+                        <div className="min-w-0">
+                          <dt className="text-faint">Resolved by</dt>
+                          <dd className="mt-0.5 flex flex-wrap items-center gap-1.5 text-ink">
+                            <CheckCircle2
+                              className="size-3.5 shrink-0 text-positive"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium">
+                              {inc.resolved_by_name}
+                            </span>
+                            {inc.resolved_by_role && (
+                              <span className="text-muted">
+                                ({roleLabel(inc.resolved_by_role)})
                               </span>
-                              {inc.resolved_by_role && (
-                                <span className="text-muted">
-                                  ({roleLabel(inc.resolved_by_role)})
-                                </span>
-                              )}
-                            </dd>
-                          </>
-                        ) : (
-                          <>
-                            <dt className="text-faint">Follow-up</dt>
-                            <dd className="mt-0.5 flex items-center gap-1.5 text-muted tabular-nums">
-                              <ClipboardList className="size-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {inc.open_tasks_count} open tasks, {inc.linked_reports_count} linked reports
-                              </span>
-                            </dd>
-                          </>
-                        )}
-                      </div>
+                            )}
+                          </dd>
+                        </div>
+                      )}
                     </dl>
                   </div>
 
