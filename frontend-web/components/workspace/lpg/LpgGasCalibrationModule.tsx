@@ -25,9 +25,6 @@ export interface LpgGasCalibrationModuleProps {
 const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 45000;
 
-const INPUT_CLASS =
-  "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
-
 function randomRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -223,58 +220,58 @@ export function LpgGasCalibrationModule({
   return (
     <section
       aria-label="MQ-6 Gas Calibration"
-      className="space-y-4 rounded-lg border border-line bg-raised/40 p-4"
+      className="space-y-4 rounded-xl border border-line bg-raised/40 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
         <div className="flex items-center gap-2">
           <Flame className="size-4 shrink-0 text-warning" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-ink">MQ-6 Gas Calibration</h3>
+          <h3 className="text-base font-semibold text-ink">MQ-6 Gas Calibration</h3>
         </div>
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3.5 text-xs sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 rounded-lg border border-rule bg-surface p-3.5 sm:grid-cols-3">
         <div className="min-w-0">
-          <dt className="text-faint">Sensor signal</dt>
-          <dd className="mt-0.5 font-medium tabular-nums text-ink">
+          <dt className="text-xs text-faint">Sensor signal</dt>
+          <dd className="mt-1 text-base font-semibold tabular-nums text-ink">
             {isFresh && liveVoltage !== null
               ? `Live (${liveVoltage.toFixed(3)} V)`
               : liveVoltage !== null
                 ? `Stale (${liveVoltage.toFixed(3)} V)`
-                : "Waiting for live reading"}
+                : "Waiting"}
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-faint">Calibration status</dt>
-          <dd className={`mt-0.5 font-medium ${isCalibrated ? "text-positive" : "text-warning"}`}>
+          <dt className="text-xs text-faint">Calibration status</dt>
+          <dd className={`mt-1 text-base font-semibold ${isCalibrated ? "text-positive" : "text-warning"}`}>
             {isCalibrated ? "Calibrated" : "Baseline needed"}
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-faint">Saved R0</dt>
-          <dd className="mt-0.5 font-medium tabular-nums text-ink">
+          <dt className="text-xs text-faint">Saved R0</dt>
+          <dd className="mt-1 text-base font-semibold tabular-nums text-ink">
             {roKohm !== null ? `${roKohm.toFixed(2)} kΩ` : "—"}
           </dd>
         </div>
       </dl>
 
-      <details className="rounded-xl border border-line bg-surface p-3.5">
-        <summary className="cursor-pointer select-none text-xs font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent">
+      <details className="rounded-lg border border-rule bg-surface p-3.5">
+        <summary className="cursor-pointer select-none text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent">
           Advanced circuit settings
         </summary>
         <div className="mt-3 space-y-3">
-          <dl className="grid grid-cols-1 gap-3 border-b border-rule pb-3 text-xs tabular-nums sm:grid-cols-2">
+          <dl className="grid grid-cols-1 gap-3 border-b border-rule pb-3 text-sm tabular-nums sm:grid-cols-2">
             <div>
-              <dt className="text-faint">Saved baseline R0</dt>
-              <dd className="mt-0.5 text-ink">{roKohm !== null ? `${roKohm.toFixed(2)} kΩ` : "None"}</dd>
+              <dt className="text-xs text-faint">Saved baseline R0</dt>
+              <dd className="mt-0.5 font-medium text-ink">{roKohm !== null ? `${roKohm.toFixed(2)} kΩ` : "None"}</dd>
             </div>
             <div>
-              <dt className="text-faint">Baseline voltage</dt>
-              <dd className="mt-0.5 text-ink">{baselineV !== null ? `${baselineV.toFixed(3)} V` : "None"}</dd>
+              <dt className="text-xs text-faint">Baseline voltage</dt>
+              <dd className="mt-0.5 font-medium text-ink">{baselineV !== null ? `${baselineV.toFixed(3)} V` : "None"}</dd>
             </div>
           </dl>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
               <span>Load RL (kΩ)</span>
               <Input
                 type="number"
@@ -287,10 +284,10 @@ export function LpgGasCalibrationModule({
                   setRlKohmInput(e.target.value);
                   requestIdRef.current = randomRequestId();
                 }}
-                className={INPUT_CLASS}
+                className="tabular-nums"
               />
             </label>
-            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
               <span>Divider ratio</span>
               <Input
                 type="number"
@@ -303,10 +300,10 @@ export function LpgGasCalibrationModule({
                   setDividerInput(e.target.value);
                   requestIdRef.current = randomRequestId();
                 }}
-                className={INPUT_CLASS}
+                className="tabular-nums"
               />
             </label>
-            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
               <span>Supply (V)</span>
               <Input
                 type="number"
@@ -319,7 +316,7 @@ export function LpgGasCalibrationModule({
                   setVccInput(e.target.value);
                   requestIdRef.current = randomRequestId();
                 }}
-                className={INPUT_CLASS}
+                className="tabular-nums"
               />
             </label>
           </div>

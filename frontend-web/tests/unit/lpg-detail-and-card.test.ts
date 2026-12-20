@@ -4,6 +4,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { LpgCylinderCard } from "@/components/workspace/lpg/LpgCylinderCard";
+import { LpgTareWeightModule } from "@/components/workspace/lpg/LpgTareWeightModule";
+import { LpgZeroScaleModule } from "@/components/workspace/lpg/LpgZeroScaleModule";
 import { LpgDetailModal } from "@/components/workspace/machines/MachineDetailModal";
 import type { SafetyNodeDevice } from "@/lib/auth/business";
 
@@ -267,5 +269,56 @@ describe("LpgDetailModal & MachineDetailModal persistent modal integration", () 
     expect(navSrc).toContain("md:sticky md:top-24");
     expect(navSrc).toContain("md:max-h-[calc(100dvh-7rem)] md:overflow-y-auto");
     expect(navSrc).not.toContain("md:top-6");
+  });
+
+  it("separates Empty scale zeroing out of LpgTareWeightModule and polishes ServiceAndIncidentModal sections", () => {
+    const device = makeLpgDevice();
+    const tareHtml = renderToStaticMarkup(
+      React.createElement(LpgTareWeightModule, {
+        branchId: BRANCH_ID,
+        sourceId: device.source_id,
+        assetLabel: device.label,
+        device,
+        lpgConfig: device.lpg_config ?? null,
+        maintenanceActive: true,
+        actorName: "Aina",
+      }),
+    );
+    expect(tareHtml).toContain("Tare Weight &amp; Capacity");
+    expect(tareHtml).toContain("rounded-xl");
+    expect(tareHtml).not.toContain("Zero empty scale");
+    expect(tareHtml).not.toContain("Platform is empty");
+
+    const zeroHtml = renderToStaticMarkup(
+      React.createElement(LpgZeroScaleModule, {
+        branchId: BRANCH_ID,
+        sourceId: device.source_id,
+        assetLabel: device.label,
+        device,
+        maintenanceActive: false,
+        actorName: "Aina",
+      }),
+    );
+    expect(zeroHtml).toContain("Empty scale zeroing");
+    expect(zeroHtml).toContain("Platform is empty (base plate only)");
+    expect(zeroHtml).toContain("Zero empty scale");
+    expect(zeroHtml).toMatch(/<input[^>]*disabled=""/);
+
+    const serviceModalSrc = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "components/workspace/common/ServiceAndIncidentModal.tsx",
+      ),
+      "utf8",
+    );
+    expect(serviceModalSrc).toContain("max-w-3xl");
+    expect(serviceModalSrc).toContain("<LpgZeroScaleModule");
+    expect(serviceModalSrc).not.toContain("opacity-75");
+    expect(serviceModalSrc.indexOf("<LpgZeroScaleModule")).toBeGreaterThan(
+      serviceModalSrc.indexOf("<LpgTareWeightModule"),
+    );
+    expect(serviceModalSrc.indexOf("Maintenance &amp; Resolution Log")).toBeGreaterThan(
+      serviceModalSrc.indexOf("<LpgZeroScaleModule"),
+    );
   });
 });

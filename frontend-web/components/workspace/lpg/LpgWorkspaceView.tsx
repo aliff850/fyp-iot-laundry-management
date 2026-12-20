@@ -134,6 +134,8 @@ export function LpgWorkspaceView({
         key={selectedDevice?.source_id ?? "closed"}
         device={selectedDevice}
         branchId={branchId}
+        alertSettings={snapshot.alert_settings ?? null}
+        actorName={defaultActorName ?? undefined}
         onFetchStatistics={async (sourceId, period) => {
           const result = await refreshBranchLpgDeviceStatistics(branchId, sourceId, period);
           if (!result.ok) throw new Error(result.message);
@@ -142,6 +144,7 @@ export function LpgWorkspaceView({
         onOpenServiceModal={(device, initialOption) => {
           setServiceRequest({ sourceId: device.source_id, initialOption });
         }}
+        onBuzzerUpdated={refreshNow}
         onDeviceRenamed={(sourceId, nextLabel) => {
           setSnapshot((prev) => ({
             ...prev,

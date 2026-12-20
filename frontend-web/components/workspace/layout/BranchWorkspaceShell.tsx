@@ -1,9 +1,8 @@
 import React, { Suspense, type ReactNode } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { ArrowLeft, Clock, Phone } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
-import { Heading, StatusBadge } from "@/components/ui";
+import { Heading, LinkButton, StatusBadge } from "@/components/ui";
 import {
   WorkspaceVerticalNav,
   type WorkspaceVerticalNavItem,
@@ -157,6 +156,18 @@ export function BranchWorkspaceShell({
       userRole={userRole}
     >
       <div className="space-y-6 md:space-y-8">
+        {/* Breadcrumb Bar */}
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <LinkButton href="/branches" variant="secondary" size="sm">
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Branches</span>
+          </LinkButton>
+          <span className="text-line" aria-hidden="true">/</span>
+          <span className="min-w-0 max-w-xs truncate font-medium text-ink">
+            {branch.name}
+          </span>
+        </nav>
+
         {!hideIncidentsBanner &&
           (initialActiveIncidents ? (
             <ActiveIncidentsBanner
@@ -169,19 +180,6 @@ export function BranchWorkspaceShell({
               <BranchActiveIncidentsSlot branchId={branch.id} />
             </Suspense>
           ))}
-
-        {/* Breadcrumb Bar */}
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-muted">
-          <Link
-            href="/branches"
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
-            <span>Branches</span>
-          </Link>
-          <span className="text-line">/</span>
-          <span className="font-medium text-ink truncate max-w-xs">{branch.name}</span>
-        </nav>
 
         {/* Main Branch Workspace Layout with Vertical Navigation on Left */}
         <div className="flex flex-col gap-6 md:flex-row md:items-start">

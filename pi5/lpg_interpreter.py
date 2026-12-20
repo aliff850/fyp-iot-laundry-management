@@ -17,6 +17,9 @@ DEFAULT_MQ6_DIVIDER_RATIO = 1.0
 DEFAULT_GAS_WARN_PPM = 20.0
 DEFAULT_GAS_CRIT_PPM = 80.0
 DEFAULT_STABILITY_TOLERANCE_KG = 0.25
+BUZZER_MIN_VOLTAGE_V = 0.05
+BUZZER_MAX_VOLTAGE_V = 3.30
+BUZZER_VALID_STATES = frozenset({"off", "warning", "alarm", "test", "test_alarm"})
 
 DEFAULT_LPG_HISTORY_CHECKPOINT_SECONDS = 900
 DEFAULT_DEADBAND_WEIGHT_KG = 0.10
@@ -86,6 +89,15 @@ def normalize_node_config(
     tol_kg = finite_float(cfg.get("stability_tolerance_kg"))
     alerts = normalize_alert_settings(alert_settings if isinstance(alert_settings, dict) else cfg)
 
+    raw_bz_enabled = cfg.get("buzzer_enabled")
+    buzzer_enabled = True if raw_bz_enabled is None else bool(raw_bz_enabled)
+    raw_bz_match = cfg.get("buzzer_match_branch")
+    buzzer_match_branch = True if raw_bz_match is None else bool(raw_bz_match)
+    bz_warn_ppm = finite_float(cfg.get("buzzer_warn_ppm"))
+    bz_crit_ppm = finite_float(cfg.get("buzzer_crit_ppm"))
+    bz_warn_v = finite_float(cfg.get("buzzer_warn_v"))
+    bz_alarm_v = finite_float(cfg.get("buzzer_alarm_v"))
+
     return {
         "mq6_vcc_v": vcc_v if vcc_v and vcc_v > 0 else DEFAULT_MQ6_VCC_V,
         "mq6_rl_kohm": rl_kohm if rl_kohm and rl_kohm > 0 else DEFAULT_MQ6_RL_KOHM,
@@ -99,6 +111,85 @@ def normalize_node_config(
         "cylinder_tare_kg": tare_kg if tare_kg is not None and tare_kg >= 0 else None,
         "rated_capacity_kg": rated_cap_kg if rated_cap_kg is not None and rated_cap_kg > 0 else None,
         "stability_tolerance_kg": tol_kg if tol_kg is not None and tol_kg > 0 else DEFAULT_STABILITY_TOLERANCE_KG,
+        "buzzer_enabled": buzzer_enabled,
+        "buzzer_match_branch": buzzer_match_branch,
+        "buzzer_warn_ppm": round(bz_warn_ppm, 1) if bz_warn_ppm is not None and bz_warn_ppm > 0 else None,
+        "buzzer_crit_ppm": round(bz_crit_ppm, 1) if bz_crit_ppm is not None and bz_crit_ppm > 0 else None,
+        "buzzer_warn_v": round(bz_warn_v, 2) if bz_warn_v is not None and (bz_warn_v == 0.0 or BUZZER_MIN_VOLTAGE_V <= bz_warn_v <= BUZZER_MAX_VOLTAGE_V) else None,
+        "buzzer_alarm_v": round(bz_alarm_v, 2) if bz_alarm_v is not None and (bz_alarm_v == 0.0 or BUZZER_MIN_VOLTAGE_V <= bz_alarm_v <= BUZZER_MAX_VOLTAGE_V) else None,
+    }
+
+
+def normalize_buzzer_telemetry(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    enabled = bool(raw.get("enabled", True))
+    warn_v = finite_float(raw.get("warn_v"))
+    alarm_v = finite_float(raw.get("alarm_v"))
+    state_raw = str(raw.get("state") or "off").strip().lower()
+    state = state_raw if state_raw in BUZZER_VALID_STATES else "off"
+    return {
+        "enabled": enabled,
+        "warn_v": round(warn_v, 2) if warn_v is not None and 0.0 <= warn_v <= BUZZER_MAX_VOLTAGE_V else None,
+        "alarm_v": round(alarm_v, 2) if alarm_v is not None and 0.0 <= alarm_v <= BUZZER_MAX_VOLTAGE_V else None,
+        "state": state,
+    }
+
+
+def ppm_to_voltage_v(
+    ppm: Any,
+    raw_config: Optional[Dict[str, Any]] = None,
+) -> Optional[float]:
+    target_ppm = finite_float(ppm)
+    if target_ppm is None or target_ppm <= 0.0:
+        return None
+    cfg = normalize_node_config(raw_config)
+    ro_kohm = cfg["mq6_ro_kohm"]
+    vcc_v = cfg["mq6_vcc_v"]
+    rl_kohm = cfg["mq6_rl_kohm"]
+    divider_ratio = cfg["mq6_divider_ratio"]
+    if ro_kohm is None or ro_kohm <= 0.0 or vcc_v <= 0.0 or rl_kohm <= 0.0 or divider_ratio <= 0.0:
+        return None
+    ratio = (target_ppm / MQ6_CURVE_A) ** (1.0 / MQ6_CURVE_B)
+    if not math.isfinite(ratio) or ratio <= 0.0:
+        return None
+    rs_kohm = ro_kohm * ratio
+    v_rl = (vcc_v * rl_kohm) / (rs_kohm + rl_kohm)
+    v_adc = v_rl / divider_ratio
+    if not math.isfinite(v_adc):
+        return None
+    rounded = round(v_adc, 2)
+    if rounded < BUZZER_MIN_VOLTAGE_V or rounded > BUZZER_MAX_VOLTAGE_V:
+        return None
+    return rounded
+
+
+def resolve_effective_buzzer_config(
+    raw_node_config: Optional[Dict[str, Any]],
+    alert_settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    cfg = normalize_node_config(raw_node_config, alert_settings=alert_settings)
+    enabled = bool(cfg["buzzer_enabled"])
+    match_branch = bool(cfg["buzzer_match_branch"])
+    if match_branch:
+        warn_ppm = cfg["gas_warn_ppm"]
+        crit_ppm = cfg["gas_crit_ppm"]
+    else:
+        warn_ppm = cfg["buzzer_warn_ppm"]
+        crit_ppm = cfg["buzzer_crit_ppm"]
+    warn_v = ppm_to_voltage_v(warn_ppm, cfg) if warn_ppm is not None and warn_ppm > 0 else None
+    alarm_v = ppm_to_voltage_v(crit_ppm, cfg) if crit_ppm is not None and crit_ppm > 0 else None
+    if warn_v is not None and alarm_v is not None and alarm_v < warn_v:
+        alarm_v = warn_v
+    return {
+        "buzzer_enabled": enabled,
+        "buzzer_match_branch": match_branch,
+        "buzzer_warn_ppm": round(warn_ppm, 1) if warn_ppm is not None and warn_ppm > 0 else None,
+        "buzzer_crit_ppm": round(crit_ppm, 1) if crit_ppm is not None and crit_ppm > 0 else None,
+        "buzzer_warn_v": warn_v,
+        "buzzer_alarm_v": alarm_v,
+        "wire_warn_v": warn_v if warn_v is not None else 0.0,
+        "wire_alarm_v": alarm_v if alarm_v is not None else 0.0,
     }
 
 

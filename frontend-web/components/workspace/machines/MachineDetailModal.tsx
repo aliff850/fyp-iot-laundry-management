@@ -67,8 +67,10 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
+import { LpgBuzzerSettingsSection } from "@/components/workspace/lpg/LpgBuzzerSettingsSection";
 import type { LpgMaintenanceOption } from "@/components/workspace/common/ServiceAndIncidentModal";
 import type {
+  LpgAlertSettings,
   LpgStatisticsPayload,
   LpgStatisticsPeriod,
   SafetyNodeDevice,
@@ -2226,6 +2228,8 @@ export type LpgStatsPeriod = LpgStatisticsPeriod;
 export interface LpgDetailModalProps {
   device: SafetyNodeDevice | null;
   branchId: string;
+  alertSettings?: LpgAlertSettings | null;
+  actorName?: string;
   onFetchStatistics?: (
     sourceId: string,
     period: LpgStatisticsPeriod,
@@ -2234,6 +2238,7 @@ export interface LpgDetailModalProps {
     device: SafetyNodeDevice,
     initialOption?: LpgMaintenanceOption,
   ) => void;
+  onBuzzerUpdated?: () => Promise<void> | void;
   onDeviceRenamed?: (sourceId: string, label: string) => void;
   onClose: () => void;
 }
@@ -2263,8 +2268,11 @@ function formatLpgMetric(value: number | null | undefined, digits = 1): string {
 export function LpgDetailModal({
   device,
   branchId,
+  alertSettings,
+  actorName,
   onFetchStatistics,
   onOpenServiceModal,
+  onBuzzerUpdated,
   onDeviceRenamed,
   onClose,
 }: LpgDetailModalProps) {
@@ -2762,6 +2770,20 @@ export function LpgDetailModal({
             )}
           </div>
         </section>
+
+        {/* Direct Local Buzzer Alarm Settings (no maintenance mode required) */}
+        <LpgBuzzerSettingsSection
+          branchId={branchId}
+          device={device}
+          alertSettings={alertSettings}
+          actorName={actorName}
+          onOpenGasCalibration={
+            onOpenServiceModal
+              ? () => onOpenServiceModal(device, "gas_calibration")
+              : undefined
+          }
+          onUpdated={onBuzzerUpdated}
+        />
 
         {/* Dedicated Maintenance / Log Service Section */}
         <section className="space-y-4 rounded-xl border border-line bg-surface p-4">

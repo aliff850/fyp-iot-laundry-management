@@ -853,6 +853,19 @@ export interface SafetyNodeLpgConfig {
   cylinder_tare_kg: number | null;
   rated_capacity_kg: number | null;
   stability_tolerance_kg: number;
+  buzzer_enabled?: boolean;
+  buzzer_match_branch?: boolean;
+  buzzer_warn_ppm?: number | null;
+  buzzer_crit_ppm?: number | null;
+  buzzer_warn_v?: number | null;
+  buzzer_alarm_v?: number | null;
+}
+
+export interface SafetyNodeBuzzerStatus {
+  enabled: boolean;
+  warn_v: number | null;
+  alarm_v: number | null;
+  state: "off" | "warning" | "alarm" | "test" | "test_alarm" | string;
 }
 
 export type LpgNodeConfig = SafetyNodeLpgConfig;
@@ -885,6 +898,7 @@ export interface SafetyNodeDevice {
   maintenance_session?: SafetyNodeMaintenanceSession | null;
   gas_interpretation?: SafetyNodeGasInterpretation | null;
   lpg_config?: SafetyNodeLpgConfig | null;
+  buzzer_status?: SafetyNodeBuzzerStatus | null;
   pending_command?: SafetyNodePendingCommand | null;
   active_incidents_count?: number;
   observation: SafetyNodeObservation | null;
@@ -1149,6 +1163,51 @@ export async function zeroLpgEmptyScale(
 ): Promise<Result<LpgCommandDispatchResponse>> {
   const result = await businessRequest<LpgCommandDispatchResponse>(
     `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/zero-empty-scale`,
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.command_id !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export interface LpgBuzzerSettingsPayload {
+  request_id: string;
+  enabled: boolean;
+  match_branch: boolean;
+  warn_ppm?: number | null;
+  crit_ppm?: number | null;
+  updated_by?: string;
+}
+
+export interface LpgBuzzerTestPayload {
+  request_id: string;
+  mode: "chirp" | "warning" | "alarm" | "stop";
+  duration_ms?: number;
+}
+
+export async function updateLpgBuzzerSettings(
+  branchId: string,
+  sourceId: string,
+  payload: LpgBuzzerSettingsPayload,
+): Promise<Result<LpgCommandDispatchResponse>> {
+  const result = await businessRequest<LpgCommandDispatchResponse>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/buzzer-settings`,
+    "POST",
+    payload,
+  );
+  if (!result.ok) return result;
+  if (!result.value || typeof result.value.command_id !== "string") return invalid();
+  return { ok: true, value: result.value };
+}
+
+export async function testLpgBuzzer(
+  branchId: string,
+  sourceId: string,
+  payload: LpgBuzzerTestPayload,
+): Promise<Result<LpgCommandDispatchResponse>> {
+  const result = await businessRequest<LpgCommandDispatchResponse>(
+    `/branches/${encodeURIComponent(branchId)}/lpg/${encodeURIComponent(sourceId)}/buzzer-test`,
     "POST",
     payload,
   );
