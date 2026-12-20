@@ -40,12 +40,29 @@ function OverviewPanelSkeleton({ tall = false }: { tall?: boolean }) {
   );
 }
 
-async function OverviewPerformanceSection({ branchId }: { branchId: string }) {
+async function OverviewPerformanceSection({
+  branchId,
+  branchName,
+  organizationName,
+  role,
+}: {
+  branchId: string;
+  branchName: string;
+  organizationName: string;
+  role: string;
+}) {
   const analyticsRes = await getBranchOverviewAnalytics(branchId, "week");
+  const canViewSummary = role === "owner" || role === "branch_manager";
   return (
     <PerformanceChart
       key={branchId}
       branchId={branchId}
+      branches={[{ id: branchId, name: branchName }]}
+      organizationName={organizationName}
+      showReportGenerator={role === "owner"}
+      showAiSummary={canViewSummary}
+      showMachineTable={true}
+      showRevenue={canViewSummary}
       initialAnalytics={analyticsRes.ok ? analyticsRes.value : null}
       initialError={analyticsRes.ok ? null : analyticsRes.message}
     />
@@ -193,7 +210,12 @@ export default async function BranchOverviewPage({ params }: BranchOverviewPageP
         </section>
 
         <Suspense fallback={<OverviewPanelSkeleton tall />}>
-          <OverviewPerformanceSection branchId={branch.id} />
+          <OverviewPerformanceSection
+            branchId={branch.id}
+            branchName={branch.name}
+            organizationName={orgName}
+            role={role}
+          />
         </Suspense>
 
         <Suspense fallback={<OverviewPanelSkeleton />}>

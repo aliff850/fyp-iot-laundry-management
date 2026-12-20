@@ -85,9 +85,9 @@ export default async function BranchesPage() {
           <PerformanceChart
             branchId="all"
             branches={directory.value.branches}
-            showMachineMetrics={false}
-            showBusinessInsights={true}
             showReportGenerator={true}
+            showAiSummary={true}
+            showMachineTable={false}
             organizationName={member.value.organization?.name ?? "Organization"}
             initialAnalytics={analyticsRes?.ok ? analyticsRes.value : null}
             initialError={analyticsRes && !analyticsRes.ok ? analyticsRes.message : null}

@@ -49,6 +49,7 @@ export interface BranchReportModalProps {
   branches: Array<Pick<WorkspaceBranch, "id" | "name">>;
   initialBranchId: string;
   initialPeriod: OverviewAnalyticsPeriod;
+  initialUseLlm?: boolean;
   initialReport?: BranchReportPayload | null;
 }
 
@@ -111,6 +112,7 @@ function BranchReportModalContent({
   branches,
   initialBranchId,
   initialPeriod,
+  initialUseLlm = false,
   initialReport = null,
 }: BranchReportModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -125,7 +127,7 @@ function BranchReportModalContent({
   const [period, setPeriod] = useState<ReportPeriod>(() =>
     resolveInitialReportPeriod(initialPeriod)
   );
-  const [useLlm, setUseLlm] = useState<boolean>(false);
+  const [useLlm, setUseLlm] = useState<boolean>(initialUseLlm);
   const [reportTheme, setReportTheme] = useState<ReportThemeMode>("dark");
   const [showSectionToggles, setShowSectionToggles] = useState(false);
   const [enabledModules, setEnabledModules] = useState<
@@ -222,6 +224,27 @@ function BranchReportModalContent({
           return;
         }
         onCloseRef.current();
+        return;
+      }
+      if (event.key === "Tab" && !emailConfirmAction && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || active === dialogRef.current) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     const handlePointerDown = (event: MouseEvent) => {
@@ -253,7 +276,7 @@ function BranchReportModalContent({
       const targetScope = initialBranchId || "all";
       const targetPeriod = resolveInitialReportPeriod(initialPeriod);
       const requestId = ++requestSeqRef.current;
-      void generateBranchesReportAction(targetScope, targetPeriod, false).then(
+      void generateBranchesReportAction(targetScope, targetPeriod, initialUseLlm).then(
         (res) => {
           if (cancelled || requestSeqRef.current !== requestId) return;
           setLoading(false);
@@ -276,7 +299,7 @@ function BranchReportModalContent({
     return () => {
       cancelled = true;
     };
-  }, [initialBranchId, initialPeriod, initialReport, notify]);
+  }, [initialBranchId, initialPeriod, initialReport, initialUseLlm, notify]);
 
   const viewingAllBranches = (report?.scope ?? scope) === "all";
   const availableModules = getVisibleModuleDefinitions(viewingAllBranches);
@@ -413,8 +436,8 @@ function BranchReportModalContent({
       className="report-modal-root fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-ink outline-none"
     >
       {/* Top Modal Header + Report Controls */}
-      <header className="report-no-print shrink-0 border-b border-line bg-surface px-4 py-3 sm:px-6">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3">
+      <header className="report-no-print shrink-0 border-b border-line bg-surface px-4 py-3 sm:px-6 xl:px-8">
+        <div className="flex w-full max-w-none flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <Heading as="h2" preset="sectionTitle" id={titleId}>
               Report Generation
@@ -664,7 +687,7 @@ function BranchReportModalContent({
 
         {/* Collapsible Statistic Module Toggles */}
         {showSectionToggles && (
-          <div className="mx-auto mt-3 flex w-full max-w-6xl flex-wrap items-center gap-2 border-t border-rule pt-3">
+          <div className="mt-3 flex w-full max-w-none flex-wrap items-center gap-2 border-t border-rule pt-3">
             {availableModules.map((mod) => {
               const active = enabledModules[mod.key] !== false;
               return (
@@ -693,11 +716,11 @@ function BranchReportModalContent({
       </header>
 
       {/* Scrollable Landscape A4 Sheet Container */}
-      <div className="report-dialog-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-6">
+      <div className="report-dialog-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-6 xl:px-8">
         <div
           data-report-theme={reportTheme}
           aria-busy={loading}
-          className={`report-a4-sheet mx-auto w-full max-w-6xl space-y-5 rounded-xl border p-4 shadow-xl transition-colors sm:p-6 print:w-full print:max-w-none print:space-y-4 print:rounded-none print:border-0 print:bg-transparent print:p-0 print:shadow-none ${palette.sheet}`}
+          className={`report-a4-sheet w-full max-w-none space-y-5 rounded-xl border p-4 shadow-xl transition-colors sm:p-6 print:w-full print:max-w-none print:space-y-4 print:rounded-none print:border-0 print:bg-transparent print:p-0 print:shadow-none ${palette.sheet}`}
         >
           {errorMessage && (
             <div
@@ -737,10 +760,10 @@ function BranchReportModalContent({
             >
               <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
                 <div
-                  className={`h-56 animate-pulse rounded-xl border md:col-span-4 ${palette.card}`}
+                  className={`h-56 animate-pulse rounded-xl border md:col-span-5 lg:col-span-4 xl:col-span-3 ${palette.card}`}
                 />
                 <div
-                  className={`h-56 animate-pulse rounded-xl border md:col-span-8 ${palette.card}`}
+                  className={`h-56 animate-pulse rounded-xl border md:col-span-7 lg:col-span-8 xl:col-span-9 ${palette.card}`}
                 />
               </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

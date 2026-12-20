@@ -8,20 +8,18 @@ import {
   type ResolvedTheme,
 } from "@/components/workspace/branches/ChartCanvas";
 import {
+  buildBranchComparisonDonutConfig,
+  buildBranchReliabilityComboConfig,
   buildComplaintsChartConfig,
   buildHourlyDemandChartConfig,
   buildIncidentSeverityChartConfig,
   buildMachineMetricsChartConfig,
+  buildProgramMixDonutConfig,
   buildRevenueLineChartConfig,
   selectRevenueSeriesValues,
-} from "@/components/workspace/branches/PerformanceChart";
-import { Button } from "@/components/ui";
-import {
-  buildBranchComparisonDonutConfig,
-  buildBranchReliabilityComboConfig,
-  buildProgramMixDonutConfig,
   type BranchComparisonView,
-} from "@/components/workspace/branches/BusinessInsightsSections";
+} from "@/components/workspace/branches/analyticsChartConfigs";
+import { Button } from "@/components/ui";
 import {
   getReportSheetPalette,
   REPORT_DARK_CHART_THEME,
@@ -49,43 +47,43 @@ export interface ReportModuleDefinition {
 }
 
 export const REPORT_MODULE_DEFINITIONS: ReadonlyArray<ReportModuleDefinition> = [
-  { key: "kpi_summary", label: "KPI Summary", scope: "both", layout: "full" },
-  { key: "revenue_trend", label: "Estimated Revenue", scope: "both", layout: "half" },
+  { key: "kpi_summary", label: "KPI summary", scope: "both", layout: "full" },
+  { key: "revenue_trend", label: "Estimated revenue", scope: "both", layout: "half" },
   {
     key: "branch_comparison",
-    label: "Branch Comparison",
+    label: "Branch comparison",
     scope: "all_only",
     layout: "half",
   },
   {
     key: "branch_reliability",
-    label: "Branch Reliability",
+    label: "Branch reliability",
     scope: "all_only",
     layout: "half",
   },
   {
     key: "machine_performance",
-    label: "Machine Performance",
+    label: "Machine performance",
     scope: "single_only",
     layout: "half",
   },
-  { key: "program_mix", label: "Program Mix", scope: "both", layout: "half" },
-  { key: "peak_hours", label: "Peak Hours", scope: "both", layout: "half" },
+  { key: "program_mix", label: "Program mix", scope: "both", layout: "half" },
+  { key: "peak_hours", label: "Peak hours", scope: "both", layout: "half" },
   {
     key: "cycle_reliability",
-    label: "Cycle Reliability",
+    label: "Cycle reliability",
     scope: "both",
     layout: "half",
   },
   {
     key: "incident_metrics",
-    label: "Incident Metrics",
+    label: "Incident metrics",
     scope: "both",
     layout: "half",
   },
   {
     key: "customer_complaints",
-    label: "Customer Reports",
+    label: "Customer reports",
     scope: "both",
     layout: "half",
   },
@@ -177,6 +175,9 @@ export interface ReportModuleGridProps {
   viewingAllBranches: boolean;
   enabledModules: Record<ReportModuleKey, boolean>;
   theme: ReportThemeMode;
+  showMachineTable?: boolean;
+  showRevenue?: boolean;
+  printable?: boolean;
 }
 
 type MachineReportMetric = "cycles" | "breakdowns" | "revenue";
@@ -186,6 +187,9 @@ export function ReportModuleGrid({
   viewingAllBranches,
   enabledModules,
   theme,
+  showMachineTable = false,
+  showRevenue = true,
+  printable = false,
 }: ReportModuleGridProps) {
   const palette = getReportSheetPalette(theme);
   const chartThemeOverride =
@@ -350,7 +354,11 @@ export function ReportModuleGrid({
     const spanClass = isFullWidthSlot
       ? "lg:col-span-12 print:col-span-12"
       : "lg:col-span-6 print:col-span-6";
-    const printLayout = isFullWidthSlot ? "full" : "half";
+    const printLayout = printable
+      ? isFullWidthSlot
+        ? "full"
+        : "half"
+      : undefined;
 
     if (slot.key === "kpi_summary") {
       return (
@@ -436,7 +444,7 @@ export function ReportModuleGrid({
               RM {Number(summary.estimated_revenue_myr || 0).toFixed(2)}
             </span>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {analytics.revenue_series.length === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -469,7 +477,7 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Branch Activity Comparison
+              Branch activity comparison
             </h3>
             <div
               role="group"
@@ -494,7 +502,7 @@ export function ReportModuleGrid({
               ))}
             </div>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {!hasBranchActivity ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -522,7 +530,7 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Branch Reliability
+              Branch reliability
             </h3>
             <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
               {totalReliabilityIncidents > 0
@@ -530,7 +538,7 @@ export function ReportModuleGrid({
                 : "No incidents recorded"}
             </span>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {branchReliability.length === 0 || totalReliabilityIncidents === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -562,7 +570,7 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Machine Performance
+              Machine performance
             </h3>
             <div
               role="group"
@@ -573,7 +581,7 @@ export function ReportModuleGrid({
                 [
                   ["cycles", "Cycles"],
                   ["breakdowns", "Breakdowns"],
-                  ["revenue", "Revenue"],
+                  ...(showRevenue ? ([["revenue", "Revenue"]] as const) : []),
                 ] as const
               ).map(([key, label]) => (
                 <Button
@@ -588,7 +596,7 @@ export function ReportModuleGrid({
               ))}
             </div>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {orderedMachines.length === 0 ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -610,6 +618,70 @@ export function ReportModuleGrid({
               />
             )}
           </div>
+          {showMachineTable && (
+            <div className="report-no-print mt-4 overflow-x-auto rounded-lg border border-rule">
+              <table className="min-w-full divide-y divide-rule text-left text-xs">
+                <thead className={palette.tableHead}>
+                  <tr>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">
+                      Machine
+                    </th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
+                      Cycles
+                    </th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
+                      Runtime (min)
+                    </th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
+                      Breakdowns
+                    </th>
+                    {showRevenue && (
+                      <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">
+                        Revenue (RM)
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${palette.tableBody}`}>
+                  {orderedMachines.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={showRevenue ? 5 : 4}
+                        className={`px-3 py-2.5 ${palette.muted}`}
+                      >
+                        No recorded machine activity for this timeframe.
+                      </td>
+                    </tr>
+                  ) : (
+                    orderedMachines.map((machine) => (
+                      <tr
+                        key={`${machine.branch_id ?? ""}:${machine.source_id}`}
+                        className="hover:bg-raised/30"
+                      >
+                        <td className="whitespace-nowrap px-3 py-2 font-medium">
+                          {machine.label || machine.source_id}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {machine.completed_cycles}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {machine.running_minutes.toFixed(1)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {machine.breakdown_count ?? 0}
+                        </td>
+                        {showRevenue && (
+                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                            {Number(machine.estimated_revenue_myr || 0).toFixed(2)}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       );
     }
@@ -624,14 +696,14 @@ export function ReportModuleGrid({
           className={`report-card-avoid-break rounded-xl border p-4 ${palette.card} ${spanClass}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className={`text-sm font-semibold ${palette.ink}`}>Program Mix</h3>
+            <h3 className={`text-sm font-semibold ${palette.ink}`}>Program mix</h3>
             <span className={`text-xs font-medium ${palette.muted}`}>
               {programBreakdown[0]?.label
                 ? `Top: ${programBreakdown[0].label}`
                 : "Completed cycles"}
             </span>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {!hasProgramActivity ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -660,13 +732,13 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Peak Demand Hours
+              Peak demand hours
             </h3>
             <span className={`text-xs font-medium tabular-nums ${palette.muted}`}>
               {peakHourLabel ? `Peak ${peakHourLabel} MYT` : "Hourly MYT"}
             </span>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {!hasHourly ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -698,7 +770,7 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Cycle Reliability
+              Cycle reliability
             </h3>
             <span className={`text-xs font-semibold tabular-nums ${palette.muted}`}>
               {completionText}
@@ -760,7 +832,7 @@ export function ReportModuleGrid({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={`text-sm font-semibold ${palette.ink}`}>
-              Incident Metrics
+              Incident metrics
             </h3>
             <dl className="flex flex-wrap items-center gap-4 text-xs">
               <div className="flex items-baseline gap-1.5">
@@ -777,7 +849,7 @@ export function ReportModuleGrid({
               </div>
             </dl>
           </div>
-          <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+          <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
             {!hasIncidents ? (
               <div
                 className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -806,7 +878,7 @@ export function ReportModuleGrid({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className={`text-sm font-semibold ${palette.ink}`}>
-            Customer Reports
+            Customer reports
           </h3>
           <dl className="flex flex-wrap items-center gap-4 text-xs">
             <div className="flex items-baseline gap-1.5">
@@ -823,7 +895,7 @@ export function ReportModuleGrid({
             </div>
           </dl>
         </div>
-        <div className="mt-3 h-56 w-full min-w-0 print:h-60">
+        <div className="mt-3 h-52 w-full min-w-0 sm:h-56 print:h-60">
           {!hasComplaints ? (
             <div
               className={`flex h-full items-center justify-center rounded-lg border p-4 text-center text-sm ${palette.emptyBox}`}
@@ -844,11 +916,11 @@ export function ReportModuleGrid({
   };
 
   return (
-    <div className="space-y-4 print:space-y-4">
+    <div className="space-y-3.5 sm:space-y-4 print:space-y-4">
       {slotRows.map((row) => (
         <div
           key={row.map((s) => s.key).join("-")}
-          className="report-card-avoid-break grid grid-cols-1 gap-4 lg:grid-cols-12 print:grid-cols-12 print:gap-4"
+          className="report-card-avoid-break grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12 print:grid-cols-12 print:gap-4"
         >
           {row.map((slot) => renderSlot(slot))}
         </div>

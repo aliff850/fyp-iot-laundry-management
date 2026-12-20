@@ -21,13 +21,14 @@ export type FetchOverviewAnalyticsResult =
 
 export async function fetchBranchOverviewAnalytics(
   branchId: string,
-  period: OverviewAnalyticsPeriod
+  period: OverviewAnalyticsPeriod,
+  useLlm = false
 ): Promise<FetchOverviewAnalyticsResult> {
   if (!UUID_REGEX.test(branchId)) {
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
   const safePeriod: OverviewAnalyticsPeriod = ALLOWED_PERIODS.has(period) ? period : "week";
-  const result = await getBranchOverviewAnalytics(branchId, safePeriod);
+  const result = await getBranchOverviewAnalytics(branchId, safePeriod, useLlm);
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

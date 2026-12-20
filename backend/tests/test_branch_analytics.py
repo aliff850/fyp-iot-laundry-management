@@ -430,6 +430,71 @@ def test_machine_maintenance_branch_analytics_redacts_revenue(monkeypatch):
     assert res["summary"]["estimated_revenue_myr"] == "0.00"
     assert res["machines"][0]["estimated_revenue_myr"] == "0.00"
     assert res["revenue_series"] == []
+    assert "health" not in res
+    assert "narrative" not in res
+
+
+def test_organization_and_branch_analytics_attach_health_and_narrative_with_day_support(monkeypatch):
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [{"id": BRANCH_A, "name": "MSU Shah Alam"}]
+    monkeypatch.setattr(
+        branch_analytics,
+        "_membership",
+        lambda _c, _u: {**_member(role="owner", state="active"), "organization_name": "SpinSense Laundry"},
+    )
+    monkeypatch.setattr(
+        branch_analytics,
+        "_authorize_branch_access",
+        lambda _c, _u, _b, _roles: (
+            {**_member(role="branch_manager", state="active"), "organization_name": "SpinSense Laundry"},
+            {"id": BRANCH_A, "name": "MSU Shah Alam"},
+        ),
+    )
+
+    @contextmanager
+    def db(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(branch_analytics, "_database", db)
+    monkeypatch.setattr(
+        branch_analytics,
+        "_fetch_analytics_for_branches",
+        lambda **_kwargs: {
+            "branch_id": _kwargs["branch_id_label"],
+            "period": _kwargs["period"],
+            "granularity": "hour" if _kwargs["period"] == "day" else "day",
+            "timezone": "Asia/Kuala_Lumpur",
+            "coverage": "recorded_cloud_telemetry",
+            "summary": {
+                "completed_cycles": 4,
+                "running_seconds": 1200,
+                "running_minutes": 20.0,
+                "estimated_revenue_myr": "24.00",
+                "avg_gas_ppm": None,
+                "gas_node_count": 0,
+                "total_lpg_nodes": 0,
+                "gas_aggregation_mode": "uncalibrated",
+                "complaints_total": 0,
+                "incidents_total": 0,
+            },
+            "machines": [],
+            "programs": [],
+            "revenue_series": [{"bucket": "10:00", "period_revenue_myr": "24.00"}],
+            "gas_series": {"aggregation_mode": "uncalibrated", "node_count": 0, "nodes": [], "series": []},
+            "complaints": {"implemented": True, "source": "customer_reports", "total": 0, "active_count": 0, "resolved_count": 0, "series": []},
+        },
+    )
+
+    org_res = branch_analytics.get_organization_analytics(period="day", use_llm=False, user={"id": USER_ID})
+    assert org_res["health"]["score"] is not None
+    assert org_res["narrative"]["source"] == "rule_based"
+    assert "today" in org_res["narrative"]["summary"].lower()
+
+    branch_res = branch_analytics.get_branch_overview_analytics(
+        BRANCH_A, period="week", use_llm=True, user={"id": USER_ID}
+    )
+    assert branch_res["health"]["score"] is not None
+    assert branch_res["narrative"]["source"] in ("llm", "rule_based_fallback")
 
 
 def test_all_time_period_aggregates_history_older_than_30_days():

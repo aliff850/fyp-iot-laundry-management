@@ -39,6 +39,11 @@ PERIOD_LABELS: dict[ReportPeriod, str] = {
     "all": "All-Time",
 }
 
+ANALYTICS_PERIOD_LABELS: dict[AnalyticsPeriod, str] = {
+    "day": "Today",
+    **PERIOD_LABELS,
+}
+
 INTERVAL_TO_PERIOD: dict[int, ReportPeriod] = {
     7: "week",
     14: "biweek",
@@ -299,7 +304,7 @@ def _extract_llm_facts(
     organization_name: str,
     scope: str,
     scope_label: str,
-    period: ReportPeriod,
+    period: AnalyticsPeriod,
     analytics: dict[str, Any],
     health: dict[str, Any],
 ) -> dict[str, Any]:
@@ -340,7 +345,7 @@ def _extract_llm_facts(
     facts: dict[str, Any] = {
         "organization_name": organization_name,
         "scope": "All Branches" if scope == "all" else scope_label,
-        "timeframe": PERIOD_LABELS[period],
+        "timeframe": ANALYTICS_PERIOD_LABELS[period],
         "health_score_pct": health.get("score"),
         "health_tier": health.get("label"),
         "estimated_revenue_myr": summary.get("estimated_revenue_myr", "0.00"),

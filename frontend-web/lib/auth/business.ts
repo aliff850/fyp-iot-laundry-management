@@ -1637,17 +1637,21 @@ export interface BranchOverviewAnalytics {
     categories?: OverviewComplaintCategory[];
     series: OverviewComplaintsPoint[];
   };
+  health?: BranchHealthScore;
+  narrative?: ReportNarrative;
 }
 
 export async function getOrganizationAnalytics(
-  period: OverviewAnalyticsPeriod = "week"
+  period: OverviewAnalyticsPeriod = "week",
+  useLlm = false
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
     period === "day" || period === "week" || period === "biweek" || period === "month" || period === "all"
       ? period
       : "week";
+  const llmQuery = useLlm ? "&use_llm=true" : "";
   const result = await businessRequest<BranchOverviewAnalytics>(
-    `/organization/analytics?period=${encodeURIComponent(safePeriod)}`
+    `/organization/analytics?period=${encodeURIComponent(safePeriod)}${llmQuery}`
   );
   if (!result.ok) return result;
   if (!result.value || !result.value.summary || !Array.isArray(result.value.machines)) {
@@ -1658,14 +1662,16 @@ export async function getOrganizationAnalytics(
 
 export async function getBranchOverviewAnalytics(
   branchId: string,
-  period: OverviewAnalyticsPeriod = "week"
+  period: OverviewAnalyticsPeriod = "week",
+  useLlm = false
 ): Promise<Result<BranchOverviewAnalytics>> {
   const safePeriod: OverviewAnalyticsPeriod =
     period === "day" || period === "week" || period === "biweek" || period === "month" || period === "all"
       ? period
       : "week";
+  const llmQuery = useLlm ? "&use_llm=true" : "";
   const result = await businessRequest<BranchOverviewAnalytics>(
-    `/branches/${branchId}/overview/analytics?period=${encodeURIComponent(safePeriod)}`
+    `/branches/${branchId}/overview/analytics?period=${encodeURIComponent(safePeriod)}${llmQuery}`
   );
   if (!result.ok) return result;
   if (!result.value || !result.value.summary || !Array.isArray(result.value.machines)) {

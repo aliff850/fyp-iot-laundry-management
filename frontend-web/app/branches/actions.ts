@@ -65,7 +65,8 @@ export async function lookupBranchAddressAction(query: string): Promise<GeocodeA
 
 export async function fetchBranchesAnalytics(
   selectionId: string,
-  period: OverviewAnalyticsPeriod
+  period: OverviewAnalyticsPeriod,
+  useLlm = false
 ): Promise<FetchOverviewAnalyticsResult> {
   if (
     period !== "day" &&
@@ -77,7 +78,7 @@ export async function fetchBranchesAnalytics(
     return { ok: false, status: 400, message: "Invalid analytics timeframe." };
   }
   if (selectionId === "all") {
-    const result = await getOrganizationAnalytics(period);
+    const result = await getOrganizationAnalytics(period, useLlm);
     if (!result.ok) {
       return { ok: false, status: result.status, message: result.message };
     }
@@ -86,7 +87,7 @@ export async function fetchBranchesAnalytics(
   if (!/^[0-9a-fA-F-]{36}$/.test(selectionId)) {
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
-  const result = await getBranchOverviewAnalytics(selectionId, period);
+  const result = await getBranchOverviewAnalytics(selectionId, period, useLlm);
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

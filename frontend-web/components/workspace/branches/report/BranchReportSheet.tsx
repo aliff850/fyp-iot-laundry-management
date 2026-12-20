@@ -93,18 +93,18 @@ export function BranchReportSheet({
       </div>
 
       <div className="report-card-avoid-break grid grid-cols-1 gap-4 md:grid-cols-12 print:grid-cols-12 print:gap-4">
-        <div className="md:col-span-4 print:col-span-4">
+        <div className="md:col-span-5 lg:col-span-4 xl:col-span-3 print:col-span-4">
           <HealthScoreMeter health={report.health} theme={theme} />
         </div>
 
         <section
           aria-label="Executive health inference"
-          className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-8 print:col-span-8 ${palette.card}`}
+          className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-7 lg:col-span-8 xl:col-span-9 print:col-span-8 ${palette.card}`}
         >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className={`text-sm font-semibold ${palette.ink}`}>
-                Executive Breakdown
+                Executive breakdown
               </h3>
               {report.narrative.source === "llm" && (
                 <span
@@ -116,7 +116,7 @@ export function BranchReportSheet({
             </div>
 
             <p
-              className={`mt-3 text-sm leading-relaxed transition-opacity duration-150 sm:text-base ${
+              className={`mt-3 max-w-prose text-sm leading-relaxed transition-opacity duration-150 sm:text-base ${
                 loading ? "opacity-60" : ""
               } ${palette.ink}`}
             >
@@ -142,6 +142,7 @@ export function BranchReportSheet({
         viewingAllBranches={viewingAllBranches}
         enabledModules={enabledModules}
         theme={theme}
+        printable={true}
       />
     </>
   );

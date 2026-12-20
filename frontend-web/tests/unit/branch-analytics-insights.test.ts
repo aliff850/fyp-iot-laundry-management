@@ -7,11 +7,10 @@ import {
   PerformanceChart,
 } from "@/components/workspace/branches/PerformanceChart";
 import {
-  BusinessInsightsSections,
   buildBranchComparisonDonutConfig,
   buildBranchReliabilityComboConfig,
   buildProgramMixDonutConfig,
-} from "@/components/workspace/branches/BusinessInsightsSections";
+} from "@/components/workspace/branches/analyticsChartConfigs";
 import {
   LpgTankLevelsChart,
   deriveLpgTankEntries,
@@ -173,29 +172,40 @@ describe("PerformanceChart removes Average Environmental Gas across organization
           { id: BRANCH_A, name: "MSU Shah Alam" },
           { id: BRANCH_B, name: "Subang SS15" },
         ],
-        showMachineMetrics: false,
-        showBusinessInsights: true,
         initialAnalytics: makeAnalytics(),
       }),
     );
 
+    expect(html).toContain("Branch health");
+    expect(html).toContain("Executive breakdown");
+    expect(html).toContain("Standard");
+    expect(html).toContain("AI Summary");
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");
-    expect(html).toContain("Branch Activity Comparison");
-    expect(html).toContain("Branch Reliability");
+    expect(html).toContain("Incidents");
+    expect(html).toContain("Customer reports");
+    expect(html).toContain("Branch activity comparison");
+    expect(html).toContain("Branch reliability");
     expect(html).toContain("Program mix");
     expect(html).toContain("sm:w-auto");
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("Sections (");
+    expect(html).not.toContain(">Dark<");
+    expect(html).not.toContain(">Light<");
     expect(html).not.toContain("Machine / ");
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
   });
 
-  it("omits Average environmental gas chart and Avg gas PPM KPI in specific branch overview", () => {
+  it("omits Average environmental gas chart and Avg gas PPM KPI in specific branch overview and renders machine table only when enabled", () => {
     const html = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
         branchId: BRANCH_A,
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam" }],
+        showMachineTable: true,
+        showReportGenerator: true,
         initialAnalytics: makeAnalytics({ branch_id: BRANCH_A }),
       }),
     );
@@ -203,9 +213,13 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");
-    expect(html).toContain("Number of breakdowns");
+    expect(html).toContain("Machine performance");
     expect(html).toContain("Program mix");
-    expect(html).toContain("Most selected (Cycles)");
+    expect(html).toContain("Cycle reliability");
+    expect(html).toContain("Save Report");
+    expect(html).toContain("<table");
+    expect(html).toContain("report-no-print");
+    expect(html).not.toContain('aria-valuenow="0"');
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
@@ -246,8 +260,8 @@ describe("PerformanceChart removes Average Environmental Gas across organization
   });
 });
 
-describe("BusinessInsightsSections donut charts and Branch Reliability combi bar chart", () => {
-  it("builds doughnut configs for Branch Activity Comparison and Program Mix and combo bar+line for Branch Reliability", () => {
+describe("Business insight chart config builders", () => {
+  it("builds doughnut configs for branch activity comparison and program mix and combo bar+line for branch reliability", () => {
     const analytics = makeAnalytics();
     const branchCfg = buildBranchComparisonDonutConfig(
       analytics.branch_breakdown ?? [],
@@ -276,19 +290,6 @@ describe("BusinessInsightsSections donut charts and Branch Reliability combi bar
       ["LPG incidents", "bar"],
       ["Total incidents", "line"],
     ]);
-
-    const html = renderToStaticMarkup(
-      React.createElement(BusinessInsightsSections, {
-        analytics,
-        viewingAllBranches: true,
-        hasLoadedData: true,
-      }),
-    );
-    expect(html).toContain("Branch Activity Comparison");
-    expect(html).toContain("Branch Reliability");
-    expect(html).toContain("Machine incidents");
-    expect(html).toContain("LPG incidents");
-    expect(html).toContain("Program mix");
 
     const machineCfg = buildMachineMetricsChartConfig(
       [

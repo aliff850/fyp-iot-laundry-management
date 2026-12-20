@@ -1201,9 +1201,66 @@ def _fetch_analytics_for_branches(
     )
 
 
+def _attach_health_and_narrative(
+    analytics: dict[str, Any],
+    *,
+    organization_name: str,
+    scope: str,
+    scope_label: str,
+    period: AnalyticsPeriod,
+    use_llm: bool,
+) -> dict[str, Any]:
+    from branch_reports import (
+        _extract_llm_facts,
+        build_fallback_narrative,
+        compute_health_score,
+        synthesize_report_narrative,
+    )
+
+    health = compute_health_score(analytics)
+    facts = _extract_llm_facts(
+        organization_name=organization_name,
+        scope=scope,
+        scope_label=scope_label,
+        period=period,
+        analytics=analytics,
+        health=health,
+    )
+    if use_llm:
+        narrative = synthesize_report_narrative(facts)
+    else:
+        narrative = {
+            "summary": build_fallback_narrative(facts),
+            "source": "rule_based",
+            "model": None,
+            "fallback_reason": None,
+        }
+    return {
+        **analytics,
+        "health": health,
+        "narrative": narrative,
+    }
+
+
+def _resolve_organization_name(conn: Any, member: dict[str, Any], org_id: Any) -> str:
+    raw_name = member.get("organization_name")
+    if isinstance(raw_name, str) and raw_name.strip():
+        return raw_name.strip()
+    org_row = conn.execute(
+        "select name from public.organizations where id = %s",
+        (org_id,),
+    ).fetchone()
+    if isinstance(org_row, dict):
+        name = org_row.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return "SpinSense Organization"
+
+
 @router.get("/organization/analytics")
 def get_organization_analytics(
     period: AnalyticsPeriod = "day",
+    use_llm: bool = False,
     user=Depends(_user),
 ):
     now_utc = datetime.now(timezone.utc)
@@ -1212,13 +1269,14 @@ def get_organization_analytics(
         if member["state"] != "active" or member["role"] != "owner":
             raise HTTPException(403, "Only active organization owners may view organization analytics")
         org_id = member["organization_id"]
+        organization_name = _resolve_organization_name(conn, member, org_id)
         branch_rows = conn.execute(
             "select id, name from public.branches where organization_id = %s order by name, id",
             (org_id,),
         ).fetchall()
         branch_ids = [row["id"] for row in branch_rows]
         branches_meta = [dict(row) for row in branch_rows]
-        return _fetch_analytics_for_branches(
+        analytics = _fetch_analytics_for_branches(
             conn=conn,
             org_id=org_id,
             branch_ids=branch_ids,
@@ -1228,12 +1286,21 @@ def get_organization_analytics(
             now_utc=now_utc,
             branches=branches_meta,
         )
+    return _attach_health_and_narrative(
+        analytics,
+        organization_name=organization_name,
+        scope="all",
+        scope_label="All Branches",
+        period=period,
+        use_llm=use_llm,
+    )
 
 
 @router.get("/branches/{branch_id}/overview/analytics")
 def get_branch_overview_analytics(
     branch_id: UUID,
     period: AnalyticsPeriod = "day",
+    use_llm: bool = False,
     user=Depends(_user),
 ):
     now_utc = datetime.now(timezone.utc)
@@ -1245,6 +1312,11 @@ def get_branch_overview_analytics(
             ("owner", "branch_manager", "machine_maintenance"),
         )
         org_id = member["organization_id"]
+        organization_name = (
+            _resolve_organization_name(conn, member, org_id)
+            if member["role"] in ("owner", "branch_manager")
+            else "SpinSense Organization"
+        )
         analytics = _fetch_analytics_for_branches(
             conn=conn,
             org_id=org_id,
@@ -1255,7 +1327,7 @@ def get_branch_overview_analytics(
             branches=[{"id": branch["id"], "name": branch["name"]}],
         )
     if member["role"] == "machine_maintenance":
-        analytics = {
+        return {
             **analytics,
             "summary": {
                 **analytics["summary"],
@@ -1271,4 +1343,11 @@ def get_branch_overview_analytics(
             ],
             "revenue_series": [],
         }
-    return analytics
+    return _attach_health_and_narrative(
+        analytics,
+        organization_name=organization_name,
+        scope=str(branch_id),
+        scope_label=str(branch["name"]),
+        period=period,
+        use_llm=use_llm,
+    )
