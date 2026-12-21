@@ -124,11 +124,18 @@ export function RemoteMachineFleet({
         inFlight = false;
       }
     }
-    const timer = window.setInterval(poll, 6000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    };
+    const timer = window.setInterval(poll, 12000);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       active = false;
       activeController?.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [branchId]);
 

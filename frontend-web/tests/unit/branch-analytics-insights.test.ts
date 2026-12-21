@@ -215,6 +215,8 @@ describe("PerformanceChart removes Average Environmental Gas across organization
       }),
     );
 
+    expect(html).toContain("Branch Analytics");
+    expect(html).not.toContain("Organization Analytics");
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");

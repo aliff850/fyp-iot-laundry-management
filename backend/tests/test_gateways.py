@@ -436,6 +436,43 @@ def test_edge_sync_skips_machine_telemetry_observations_and_throttles_heartbeat(
     assert any("interval '15 seconds'" in sql for sql in sql_calls)
 
 
+def test_edge_poll_consolidates_commands_and_elides_unchanged_alert_settings(monkeypatch):
+    import lpg_operations
+    import machine_operations
+    import push_notifications
+
+    conn = MagicMock()
+    gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,
+          "status": "active", "config_revision": 3}
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=45)
+    issued_at = datetime.now(timezone.utc)
+    m_cmd_id = uuid4()
+    l_cmd_id = uuid4()
+    conn.execute.return_value.fetchall.side_effect = [
+        [{"id": m_cmd_id, "action": "start", "arguments": {"program_id": "quick"}, "expires_at": expires_at, "source_id": "washer-01", "demo_request_id": None, "demo_confirmed_at": None}],
+        [{"id": l_cmd_id, "source_id": "lpg-01", "action": "test_buzzer", "arguments": {"mode": "chirp"}, "issued_at": issued_at, "expires_at": expires_at}],
+    ]
+    cached_alerts = {"gas_warn_ppm": 20.0, "gas_crit_ppm": 80.0, "low_lpg_warn_kg": 3.0, "low_lpg_crit_kg": 1.5}
+    monkeypatch.setattr(edge, "_database", mock_db(conn))
+    monkeypatch.setattr(machine_operations, "maybe_expire_machine_commands", lambda _c, _g: None)
+    monkeypatch.setattr(lpg_operations, "maybe_expire_lpg_commands", lambda _c, _g: None)
+    monkeypatch.setattr(lpg_operations, "get_cached_branch_lpg_alert_settings", lambda _c, _b, _o=None: (cached_alerts, "digest-1"))
+    monkeypatch.setattr(push_notifications, "dispatch_post_commit_async", lambda **_kw: None)
+
+    res1 = edge.poll_edge_commands(edge.EdgePollRequest(), gw)
+    assert len(res1["machine_commands"]) == 1
+    assert len(res1["lpg_commands"]) == 1
+    assert res1["alert_settings_digest"] == "digest-1"
+    assert res1["alert_settings"] == cached_alerts
+
+    # Matching digest omits alert_settings body
+    conn.execute.return_value.fetchall.side_effect = [[], []]
+    res2 = edge.poll_edge_commands(edge.EdgePollRequest(alert_settings_digest="digest-1"), gw)
+    assert res2["machine_commands"] == []
+    assert res2["lpg_commands"] == []
+    assert res2["alert_settings"] is None
+
+
 def test_edge_config_includes_maintenance_devices(monkeypatch):
     conn = MagicMock()
     gw = {"id": GATEWAY_ID, "organization_id": ORG_ID, "branch_id": BRANCH_ID,

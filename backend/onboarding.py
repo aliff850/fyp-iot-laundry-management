@@ -50,7 +50,7 @@ _TOKEN_INFLIGHT_LOCK = threading.Lock()
 _TOKEN_INFLIGHT: dict[tuple[str, str], threading.Event] = {}
 
 _DB_POOL_MAX_IDLE = 8
-_DB_POOL_MIN_WARM = 2
+_DB_POOL_MIN_WARM = 1
 _DB_IDLE_CHECK_SECONDS = 45.0
 _DB_POOL_LOCK = threading.Lock()
 _DB_IDLE_POOL: dict[str, deque[tuple[psycopg.Connection, float]]] = {}
@@ -716,6 +716,64 @@ def decide(request_id: UUID, payload: Decision, user=Depends(_user)):
                 (request_id, payload.role),
             )
     return {"id": str(request_id), "state": "approved_unassigned" if payload.decision == "approve" else "rejected"}
+
+
+class JoinRequestReapply(BaseModel):
+    organization_id: UUID
+
+
+@router.post("/join-requests/reapply")
+def reapply_join_request(payload: JoinRequestReapply, user=Depends(_user)):
+    user_id = user["id"]
+    with _database() as conn:
+        conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (user_id,))
+        member = conn.execute(
+            """select m.organization_id, m.state, m.role, m.active, p.intent_kind
+               from public.memberships m
+               join public.profiles p on p.user_id = m.user_id
+               where m.user_id = %s
+               for update of m""",
+            (user_id,),
+        ).fetchone()
+        if not member:
+            raise HTTPException(404, "Account profile is not initialized yet")
+        if (
+            not member["active"]
+            or member["state"] == "deactivated"
+            or member["role"] is not None
+            or member["intent_kind"] != "personnel"
+        ):
+            raise HTTPException(403, "Only rejected personnel accounts can reapply")
+        if member["state"] != "rejected":
+            raise HTTPException(409, "You can only reapply after a join request is declined")
+
+        open_request = conn.execute(
+            """select 1 from public.join_requests
+               where user_id = %s and state in ('pending', 'approval_pending')
+               limit 1""",
+            (user_id,),
+        ).fetchone()
+        if open_request:
+            raise HTTPException(409, "A join request is already pending review")
+
+        target_org = conn.execute(
+            "select id from public.organizations where id = %s and state = 'active'",
+            (payload.organization_id,),
+        ).fetchone()
+        if not target_org:
+            raise HTTPException(409, "This organization is not available")
+
+        conn.execute(
+            """update public.memberships
+               set organization_id = %s, state = 'pending', role = null, updated_at = now()
+               where user_id = %s and state = 'rejected' and role is null and active""",
+            (target_org["id"], user_id),
+        )
+        conn.execute(
+            "insert into public.join_requests(user_id, organization_id, state) values (%s, %s, 'pending')",
+            (user_id, target_org["id"]),
+        )
+        return _status(conn, user_id)
 
 
 def _admin_user(user_id):

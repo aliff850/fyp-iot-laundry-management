@@ -450,8 +450,38 @@ describe("Branch analytics executive report generation", () => {
     expect(emptyHtml).toContain("No data available.");
     expect(emptyHtml).not.toContain("verify gateway connectivity");
     expect(emptyHtml).toContain("No approved machines in this branch.");
+    expect(emptyHtml).not.toContain("Email PDF");
+    expect(emptyHtml).not.toContain("Automated All-Branches PDF");
+    expect(singleHtml).not.toContain("Email PDF");
     expect(singleHtml).not.toContain("max-w-prose");
     expect(singleHtml).toContain("w-full text-sm leading-relaxed");
+
+    const allBranchesHtml = renderToStaticMarkup(
+      React.createElement(BranchReportModal, {
+        open: true,
+        onClose: () => {},
+        organizationName: "MSU Laundry",
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam Laundry" }],
+        initialBranchId: "all",
+        initialPeriod: "week",
+        initialReport: sampleReportPayload("all"),
+      })
+    );
+    expect(allBranchesHtml).toContain("Email PDF");
+
+    const allDisabledHtml = renderToStaticMarkup(
+      React.createElement(BranchReportModal, {
+        open: true,
+        onClose: () => {},
+        organizationName: "MSU Laundry",
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam Laundry" }],
+        initialBranchId: "all",
+        initialPeriod: "week",
+        allowEmailSchedule: false,
+        initialReport: sampleReportPayload("all"),
+      })
+    );
+    expect(allDisabledHtml).not.toContain("Email PDF");
   });
 
   it("renders Email PDF controls, 14-day timeframe option, and printable report sheet", async () => {

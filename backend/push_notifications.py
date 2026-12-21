@@ -48,10 +48,15 @@ _DEFERRED_PUSH_PLAN: ContextVar["PushDispatchPlan | None"] = ContextVar(
 )
 _RETRY_SWEEP_LOCK = threading.Lock()
 _LAST_RETRY_SWEEP_MONOTONIC = 0.0
-_RETRY_SWEEP_MIN_INTERVAL_SECONDS = 5.0
+_RETRY_SWEEP_MIN_INTERVAL_SECONDS = 60.0
 _MAINT_PUSH_SWEEP_LOCK = threading.Lock()
 _LAST_MAINT_PUSH_SWEEP_MONOTONIC = 0.0
 _MAINT_PUSH_SWEEP_MIN_INTERVAL_SECONDS = 900.0
+_STATE_WRITE_REFRESH_SECONDS = 300.0
+_LPG_NOISE_ALERT_COOLDOWN_SECONDS = 300.0
+_LPG_NOISE_ALERT_KINDS = frozenset({"lpg_low", "lpg_critical", "lpg_scale_fault"})
+_LPG_ALERT_COOLDOWN_LOCK = threading.Lock()
+_LPG_ALERT_LAST_SENT_MONOTONIC: dict[tuple[str, str], float] = {}
 
 PUSH_ALERT_PREF_KEYS: tuple[str, ...] = (
     "machine_cycle_complete",
@@ -883,28 +888,48 @@ def dispatch_post_commit_async(
     *,
     include_schedule_sweep: bool = False,
 ) -> None:
-    """Run deferred push delivery and due retry sweep in a background daemon thread."""
+    """Run deferred push delivery and throttled retry/schedule sweeps in a daemon thread."""
     global _LAST_RETRY_SWEEP_MONOTONIC
     attempt_ids = list(plan.attempt_ids) if plan else []
     email_fallbacks = list(plan.email_fallbacks) if plan else []
     has_direct = bool(attempt_ids or email_fallbacks)
-    if not has_direct and not include_schedule_sweep:
+
+    now_m = time.monotonic()
+    run_retry_sweep = False
+    run_schedule_sweep = False
+
+    if not has_direct:
         if not _vapid_config():
             return
-        now_m = time.monotonic()
         with _RETRY_SWEEP_LOCK:
-            if now_m - _LAST_RETRY_SWEEP_MONOTONIC < _RETRY_SWEEP_MIN_INTERVAL_SECONDS:
-                return
-            _LAST_RETRY_SWEEP_MONOTONIC = now_m
+            if (
+                _LAST_RETRY_SWEEP_MONOTONIC == 0.0
+                or now_m - _LAST_RETRY_SWEEP_MONOTONIC >= _RETRY_SWEEP_MIN_INTERVAL_SECONDS
+            ):
+                _LAST_RETRY_SWEEP_MONOTONIC = now_m
+                run_retry_sweep = True
+        if include_schedule_sweep:
+            with _MAINT_PUSH_SWEEP_LOCK:
+                if (
+                    _LAST_MAINT_PUSH_SWEEP_MONOTONIC == 0.0
+                    or now_m - _LAST_MAINT_PUSH_SWEEP_MONOTONIC >= _MAINT_PUSH_SWEEP_MIN_INTERVAL_SECONDS
+                ):
+                    run_schedule_sweep = True
+        if not run_retry_sweep and not run_schedule_sweep:
+            return
+    else:
+        run_retry_sweep = True
+        run_schedule_sweep = include_schedule_sweep
 
     def _worker() -> None:
         try:
-            deliver_pending_push_attempts(
-                attempt_ids=attempt_ids or None,
-                limit=50,
-                email_fallbacks=email_fallbacks or None,
-            )
-            if include_schedule_sweep:
+            if run_retry_sweep:
+                deliver_pending_push_attempts(
+                    attempt_ids=attempt_ids or None,
+                    limit=50,
+                    email_fallbacks=email_fallbacks or None,
+                )
+            if run_schedule_sweep:
                 evaluate_due_maintenance_schedules_push(force=False)
         except Exception:
             logger.debug("Background Web Push worker exited cleanly after error", exc_info=True)
@@ -939,27 +964,35 @@ def evaluate_and_dispatch_machine_state(
     if prev_sample is not None and sample_utc <= prev_sample:
         return PushDispatchPlan() if defer_delivery else 0
 
-    conn.execute(
-        """insert into public.device_notification_states
-           (device_id, organization_id, branch_id, last_machine_state, last_fault_code, last_sample_at, updated_at)
-           values (%s, %s, %s, %s, %s, %s, now())
-           on conflict (device_id) do update set
-               last_machine_state = excluded.last_machine_state,
-               last_fault_code = excluded.last_fault_code,
-               last_sample_at = excluded.last_sample_at,
-               updated_at = now()""",
-        (
-            device["id"],
-            device["organization_id"],
-            device["branch_id"],
-            curr_state,
-            curr_fault,
-            sample_utc,
-        ),
-    )
-
     prev_state = prev.get("last_machine_state") if isinstance(prev, dict) else None
     prev_fault = prev.get("last_fault_code") if isinstance(prev, dict) else None
+    state_changed = prev is None or prev_state != curr_state or prev_fault != curr_fault
+    if (
+        state_changed
+        or prev_sample is None
+        or (sample_utc - prev_sample).total_seconds() >= _STATE_WRITE_REFRESH_SECONDS
+    ):
+        conn.execute(
+            """insert into public.device_notification_states
+               (device_id, organization_id, branch_id, last_machine_state, last_fault_code, last_sample_at, updated_at)
+               values (%s, %s, %s, %s, %s, %s, now())
+               on conflict (device_id) do update set
+                   last_machine_state = excluded.last_machine_state,
+                   last_fault_code = excluded.last_fault_code,
+                   last_sample_at = excluded.last_sample_at,
+                   updated_at = now()""",
+            (
+                device["id"],
+                device["organization_id"],
+                device["branch_id"],
+                curr_state,
+                curr_fault,
+                sample_utc,
+            ),
+        )
+    if not state_changed:
+        return PushDispatchPlan() if defer_delivery else 0
+
     source_id = str(device.get("source_id") or "")
     label = device.get("label") or source_id or "Machine"
     alerts: list[dict[str, Any]] = []
@@ -1160,6 +1193,21 @@ def evaluate_and_dispatch_lpg_maintenance_state(
             }
         )
 
+    if alerts:
+        now_m = time.monotonic()
+        filtered_alerts: list[dict[str, Any]] = []
+        with _LPG_ALERT_COOLDOWN_LOCK:
+            for item in alerts:
+                kind = str(item.get("kind") or "")
+                if kind in _LPG_NOISE_ALERT_KINDS:
+                    key = (str(device["id"]), kind)
+                    last_sent = _LPG_ALERT_LAST_SENT_MONOTONIC.get(key)
+                    if last_sent is not None and (now_m - last_sent) < _LPG_NOISE_ALERT_COOLDOWN_SECONDS:
+                        continue
+                    _LPG_ALERT_LAST_SENT_MONOTONIC[key] = now_m
+                filtered_alerts.append(item)
+        alerts = filtered_alerts
+
     return _dispatch_alerts_for_device(
         conn,
         organization_id=device["organization_id"],
@@ -1233,28 +1281,46 @@ def evaluate_and_dispatch_lpg_observation(
     prev_maint = bool(prev["last_maintenance_mode"]) if prev else False
     prev_scale_fault = bool(prev.get("last_scale_fault")) if isinstance(prev, dict) else False
 
-    conn.execute(
-        """insert into public.device_notification_states
-           (device_id, organization_id, branch_id, last_lpg_band, last_gas_condition, last_maintenance_mode, last_scale_fault, last_sample_at, updated_at)
-           values (%s, %s, %s, %s, %s, %s, %s, %s, now())
-           on conflict (device_id) do update set
-               last_lpg_band = excluded.last_lpg_band,
-               last_gas_condition = excluded.last_gas_condition,
-               last_maintenance_mode = excluded.last_maintenance_mode,
-               last_scale_fault = excluded.last_scale_fault,
-               last_sample_at = excluded.last_sample_at,
-               updated_at = now()""",
-        (
-            device["id"],
-            device["organization_id"],
-            device["branch_id"],
-            curr_band if curr_band is not None else prev_band,
-            curr_gas if curr_gas is not None else prev_gas,
-            is_maint,
-            curr_scale_fault if live_ok else prev_scale_fault,
-            sample_utc,
-        ),
+    next_band = curr_band if curr_band is not None else prev_band
+    next_gas = curr_gas if curr_gas is not None else prev_gas
+    next_scale_fault = curr_scale_fault if live_ok else prev_scale_fault
+    state_changed = (
+        prev is None
+        or next_band != prev_band
+        or next_gas != prev_gas
+        or is_maint != prev_maint
+        or next_scale_fault != prev_scale_fault
     )
+
+    if (
+        state_changed
+        or prev_sample is None
+        or (sample_utc - prev_sample).total_seconds() >= _STATE_WRITE_REFRESH_SECONDS
+    ):
+        conn.execute(
+            """insert into public.device_notification_states
+               (device_id, organization_id, branch_id, last_lpg_band, last_gas_condition, last_maintenance_mode, last_scale_fault, last_sample_at, updated_at)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, now())
+               on conflict (device_id) do update set
+                   last_lpg_band = excluded.last_lpg_band,
+                   last_gas_condition = excluded.last_gas_condition,
+                   last_maintenance_mode = excluded.last_maintenance_mode,
+                   last_scale_fault = excluded.last_scale_fault,
+                   last_sample_at = excluded.last_sample_at,
+                   updated_at = now()""",
+            (
+                device["id"],
+                device["organization_id"],
+                device["branch_id"],
+                next_band,
+                next_gas,
+                is_maint,
+                next_scale_fault,
+                sample_utc,
+            ),
+        )
+    if not state_changed:
+        return PushDispatchPlan() if defer_delivery else 0
 
     label = device.get("label") or device["source_id"]
     alerts: list[dict[str, Any]] = []
@@ -1380,6 +1446,21 @@ def evaluate_and_dispatch_lpg_observation(
             }
         )
 
+    if alerts:
+        now_m = time.monotonic()
+        filtered_alerts: list[dict[str, Any]] = []
+        with _LPG_ALERT_COOLDOWN_LOCK:
+            for item in alerts:
+                kind = str(item.get("kind") or "")
+                if kind in _LPG_NOISE_ALERT_KINDS:
+                    key = (str(device["id"]), kind)
+                    last_sent = _LPG_ALERT_LAST_SENT_MONOTONIC.get(key)
+                    if last_sent is not None and (now_m - last_sent) < _LPG_NOISE_ALERT_COOLDOWN_SECONDS:
+                        continue
+                    _LPG_ALERT_LAST_SENT_MONOTONIC[key] = now_m
+                filtered_alerts.append(item)
+        alerts = filtered_alerts
+
     return _dispatch_alerts_for_device(
         conn,
         organization_id=device["organization_id"],
@@ -1503,7 +1584,7 @@ def evaluate_due_maintenance_schedules_push(*, force: bool = False) -> int:
             branches = conn.execute(
                 """select id, organization_id, name, maintenance_schedules
                    from public.branches
-                   where status = 'active'
+                   where service_status = 'open'
                      and jsonb_array_length(coalesce(maintenance_schedules, '[]'::jsonb)) > 0"""
             ).fetchall()
             for branch in branches or []:

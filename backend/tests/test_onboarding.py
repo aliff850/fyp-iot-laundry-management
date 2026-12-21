@@ -422,3 +422,98 @@ def test_public_organizations_includes_logo_url_without_private_fields(monkeypat
     }
     sql = conn.execute.call_args_list[0].args[0]
     assert "select id, name, logo_url from public.organizations" in sql
+
+
+def test_reapply_join_request_same_or_different_org_preserves_history(monkeypatch):
+    new_org_id = UUID("22222222-2222-2222-2222-222222222222")
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [
+        {
+            "organization_id": ORG_ID,
+            "state": "rejected",
+            "role": None,
+            "active": True,
+            "intent_kind": "personnel",
+        },
+        None,  # no open pending/approval_pending request
+        {"id": new_org_id},  # target org is active
+    ]
+
+    @contextmanager
+    def database(**_kwargs):
+        yield conn
+
+    monkeypatch.setattr(onboarding, "_database", database)
+    monkeypatch.setattr(
+        onboarding,
+        "_status",
+        lambda _conn, _uid: {
+            "state": "pending",
+            "organization": {"id": str(new_org_id), "name": "FreshWash Hub", "logo_url": None, "business_timezone": "Asia/Kuala_Lumpur"},
+            "role": None,
+            "profile": {"full_name": "Ali Staff", "phone": "+60123456789"},
+        },
+    )
+
+    res = onboarding.reapply_join_request(
+        onboarding.JoinRequestReapply(organization_id=new_org_id),
+        user={"id": USER_ID},
+    )
+    assert res["state"] == "pending"
+    assert res["organization"]["id"] == str(new_org_id)
+    sqls = [c.args[0].lower() for c in conn.execute.call_args_list]
+    assert any("update public.memberships" in s and "state = 'pending'" in s for s in sqls)
+    assert any("insert into public.join_requests" in s for s in sqls)
+    assert not any("delete from public.join_requests" in s for s in sqls)
+    assert not any("delete from public.join_request_decisions" in s for s in sqls)
+
+
+def test_reapply_join_request_guards(monkeypatch):
+    target_org_id = UUID("22222222-2222-2222-2222-222222222222")
+
+    # Non-rejected (pending) returns 409
+    conn_pending = MagicMock()
+    conn_pending.execute.return_value.fetchone.side_effect = [
+        {"organization_id": ORG_ID, "state": "pending", "role": None, "active": True, "intent_kind": "personnel"},
+    ]
+
+    @contextmanager
+    def db_pending(**_kwargs):
+        yield conn_pending
+
+    monkeypatch.setattr(onboarding, "_database", db_pending)
+    with pytest.raises(HTTPException) as exc:
+        onboarding.reapply_join_request(onboarding.JoinRequestReapply(organization_id=target_org_id), user={"id": USER_ID})
+    assert exc.value.status_code == 409
+
+    # Owner / role already assigned returns 403
+    conn_owner = MagicMock()
+    conn_owner.execute.return_value.fetchone.side_effect = [
+        {"organization_id": ORG_ID, "state": "active", "role": "owner", "active": True, "intent_kind": "owner"},
+    ]
+
+    @contextmanager
+    def db_owner(**_kwargs):
+        yield conn_owner
+
+    monkeypatch.setattr(onboarding, "_database", db_owner)
+    with pytest.raises(HTTPException) as exc:
+        onboarding.reapply_join_request(onboarding.JoinRequestReapply(organization_id=target_org_id), user={"id": USER_ID})
+    assert exc.value.status_code == 403
+
+    # Inactive or missing target org returns 409
+    conn_no_org = MagicMock()
+    conn_no_org.execute.return_value.fetchone.side_effect = [
+        {"organization_id": ORG_ID, "state": "rejected", "role": None, "active": True, "intent_kind": "personnel"},
+        None,
+        None,
+    ]
+
+    @contextmanager
+    def db_no_org(**_kwargs):
+        yield conn_no_org
+
+    monkeypatch.setattr(onboarding, "_database", db_no_org)
+    with pytest.raises(HTTPException) as exc:
+        onboarding.reapply_join_request(onboarding.JoinRequestReapply(organization_id=target_org_id), user={"id": USER_ID})
+    assert exc.value.status_code == 409

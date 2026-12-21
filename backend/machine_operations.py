@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
+import threading
+import time
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
@@ -343,15 +345,37 @@ def upload_machine_state(body: EdgeMachineState, gateway=Depends(_gateway)):
     return {"accepted": True}
 
 
+_MACHINE_EXPIRY_SWEEP_INTERVAL_SECONDS = 60.0
+_MACHINE_EXPIRY_SWEEP_LOCK = threading.Lock()
+_LAST_MACHINE_EXPIRY_SWEEP: dict[str, float] = {}
+
+
+def maybe_expire_machine_commands(conn, gateway_id: UUID) -> None:
+    gw_key = str(gateway_id)
+    now_m = time.monotonic()
+    with _MACHINE_EXPIRY_SWEEP_LOCK:
+        last_m = _LAST_MACHINE_EXPIRY_SWEEP.get(gw_key)
+        if last_m is not None and (now_m - last_m) < _MACHINE_EXPIRY_SWEEP_INTERVAL_SECONDS:
+            return
+        _LAST_MACHINE_EXPIRY_SWEEP[gw_key] = now_m
+    conn.execute(
+        """update public.machine_commands set status='expired'
+           where gateway_id=%s and status='queued' and expires_at<=now()""",
+        (gateway_id,),
+    )
+    conn.execute(
+        """update public.machine_commands set status='unknown'
+           where gateway_id=%s and status='dispatched' and expires_at<=now()""",
+        (gateway_id,),
+    )
+
+
 @router.get("/edge/machine-commands")
 def poll_machine_commands(gateway=Depends(_gateway)):
     if gateway["status"] != "active":
         raise HTTPException(403, "Gateway is not active")
     with _database() as conn:
-        conn.execute("""update public.machine_commands set status='expired'
-            where gateway_id=%s and status='queued' and expires_at<=now()""", (gateway["id"],))
-        conn.execute("""update public.machine_commands set status='unknown'
-            where gateway_id=%s and status='dispatched' and expires_at<=now()""", (gateway["id"],))
+        maybe_expire_machine_commands(conn, gateway["id"])
         rows = conn.execute("""select c.id,c.action,c.arguments,c.expires_at,d.source_id,
                 dc.request_id as demo_request_id,dc.confirmed_at as demo_confirmed_at
             from public.machine_commands c

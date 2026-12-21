@@ -27,7 +27,7 @@ export interface LpgTankLevelsChartProps {
   initialError?: string | null;
 }
 
-const POLL_INTERVAL_MS = 6000;
+const POLL_INTERVAL_MS = 12000;
 
 export function deriveLpgTankEntries(devices: SafetyNodeDevice[]): LpgTankEntry[] {
   return devices.map((device) => {
@@ -226,11 +226,18 @@ export function LpgTankLevelsChart({
       }
     }
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    };
     const timer = window.setInterval(poll, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       active = false;
       activeController?.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [branchId]);
 

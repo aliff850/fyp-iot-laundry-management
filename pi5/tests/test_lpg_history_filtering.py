@@ -99,12 +99,39 @@ def test_should_persist_lpg_history_suppresses_flat_noise_and_keeps_changes():
     )
     assert (keep3, reason3) == (True, "non_normal_gas")
 
-    # Gradual fuel drop >= 0.10 kg triggers save
-    used = _lpg_payload(gross=19.85, pct=41.0)
-    keep4, reason4 = lpg_interpreter.should_persist_lpg_history(
+    # Small HX711 bounce (0.15 kg) is suppressed under hardened 0.25 kg deadband
+    bounce = _lpg_payload(gross=19.85, pct=41.0)
+    keep_bounce, reason_bounce = lpg_interpreter.should_persist_lpg_history(
+        bounce,
+        base_quality,
+        base_time + timedelta(seconds=20),
+        boot_id="boot-1",
+        last_saved_at=base_time,
+        last_saved_boot_id="boot-1",
+        last_saved_payload=base_payload,
+        last_saved_quality=base_quality,
+    )
+    assert (keep_bounce, reason_bounce) == (False, "deadband_suppressed")
+
+    # Larger shift (>= 0.25 kg) inside 30s min interval is rate-limited
+    used = _lpg_payload(gross=19.70, pct=39.5)
+    keep_rl, reason_rl = lpg_interpreter.should_persist_lpg_history(
         used,
         base_quality,
         base_time + timedelta(seconds=20),
+        boot_id="boot-1",
+        last_saved_at=base_time,
+        last_saved_boot_id="boot-1",
+        last_saved_payload=base_payload,
+        last_saved_quality=base_quality,
+    )
+    assert (keep_rl, reason_rl) == (False, "weight_rate_limited")
+
+    # Larger shift (>= 0.25 kg) after 30s min interval triggers save
+    keep4, reason4 = lpg_interpreter.should_persist_lpg_history(
+        used,
+        base_quality,
+        base_time + timedelta(seconds=35),
         boot_id="boot-1",
         last_saved_at=base_time,
         last_saved_boot_id="boot-1",
