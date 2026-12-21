@@ -18,7 +18,7 @@ export default async function CheckEmailPage({
   const messages: Record<string, string> = {
     expired: "This confirmation link has expired. Request a new email below.",
     invalid:
-      "This confirmation link is invalid or has already been used. Try logging in, or request a new email.",
+      "This confirmation link could not be reused — your email app may have previewed it or it may already be confirmed. Try logging in first, or request a new email below.",
     unavailable:
       "We couldn't complete email confirmation. Please try again or request a new email later.",
   };
