@@ -261,7 +261,7 @@ export function ScheduleMaintenanceModal({
         <div className="flex min-w-0 items-center gap-2">
           <Calendar className="size-4 shrink-0 text-accent" aria-hidden="true" />
           <h2 id={titleId} className="truncate text-base font-semibold leading-snug text-ink">
-            Schedule Maintenance
+            Schedule maintenance
           </h2>
         </div>
         <Button

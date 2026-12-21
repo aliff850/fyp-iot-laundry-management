@@ -134,10 +134,11 @@ export function evaluateMachineUsageAdvisory(
   const machineIds = uncoveredTargets.map((t) => t.machine.source_id);
   const machineLabels = uncoveredTargets.map((t) => t.machine.label);
 
+  const partiallySuppressed = uncoveredTargets.length < targets.length;
   const message =
     uncoveredTargets.length === 1
-      ? `${machineLabels[0]} has the highest usage (${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`
-      : `${machineLabels.join(", ")} have the highest usage (up to ${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`;
+      ? `${machineLabels[0]} ${partiallySuppressed ? "is among the highest-usage machines" : "has the highest usage"} (${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`
+      : `${machineLabels.join(", ")} ${partiallySuppressed ? "are among the highest-usage machines" : "have the highest usage"} (up to ${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`;
 
   return {
     machineIds,
@@ -153,9 +154,10 @@ export interface MachineMetricsSectionProps {
   role: "owner" | "branch_manager" | "machine_maintenance";
   machines: RemoteMachine[];
   schedules?: MaintenanceScheduleItem[];
+  schedulesError?: string | null;
   initialAnalytics: BranchOverviewAnalytics | null;
   initialAnalyticsError?: string | null;
-  upcomingScheduleCount: number;
+  upcomingScheduleCount?: number;
   onOpenQuickSchedule: (
     preselectedMachineIds: string[],
     recommendedIntervalDays: number,
@@ -168,6 +170,7 @@ export function MachineMetricsSection({
   role,
   machines,
   schedules = [],
+  schedulesError = null,
   initialAnalytics,
   initialAnalyticsError = null,
   upcomingScheduleCount,
@@ -175,9 +178,10 @@ export function MachineMetricsSection({
   onOpenScheduleModal,
 }: MachineMetricsSectionProps) {
   const headingId = useId();
+  const scheduleCount = upcomingScheduleCount ?? schedules.length;
   const advisory = useMemo(
-    () => evaluateMachineUsageAdvisory(machines, schedules),
-    [machines, schedules],
+    () => (schedulesError ? null : evaluateMachineUsageAdvisory(machines, schedules)),
+    [machines, schedules, schedulesError],
   );
 
   if (machines.length === 0) return null;
@@ -188,12 +192,12 @@ export function MachineMetricsSection({
       className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:p-5"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2
+        <h3
           id={headingId}
           className="text-base font-semibold tracking-tight text-ink"
         >
           Machine metrics
-        </h2>
+        </h3>
 
         <Button
           variant="secondary"
@@ -203,9 +207,9 @@ export function MachineMetricsSection({
         >
           <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
           <span>Maintenance schedule</span>
-          {upcomingScheduleCount > 0 && (
+          {scheduleCount > 0 && (
             <span className="rounded-full bg-surface px-1.5 text-xs font-semibold tabular-nums text-muted">
-              {upcomingScheduleCount}
+              {scheduleCount}
             </span>
           )}
         </Button>

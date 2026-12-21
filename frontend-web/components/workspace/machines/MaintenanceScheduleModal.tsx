@@ -34,6 +34,7 @@ export interface MaintenanceScheduleModalProps {
   open: boolean;
   branchId: string;
   schedules: MaintenanceScheduleItem[];
+  loadError?: string | null;
   onClose: () => void;
   onOpenScheduleForm: () => void;
   onSchedulesUpdated: (schedules: MaintenanceScheduleItem[]) => void;
@@ -43,6 +44,7 @@ export function MaintenanceScheduleModal({
   open,
   branchId,
   schedules,
+  loadError = null,
   onClose,
   onOpenScheduleForm,
   onSchedulesUpdated,
@@ -119,7 +121,7 @@ export function MaintenanceScheduleModal({
         <div className="flex min-w-0 items-center gap-2.5">
           <CalendarClock className="size-5 shrink-0 text-accent" aria-hidden="true" />
           <h2 id={titleId} className="truncate text-xl font-bold tracking-tight text-ink">
-            Maintenance Schedule
+            Maintenance schedule
           </h2>
         </div>
 
@@ -142,18 +144,28 @@ export function MaintenanceScheduleModal({
 
       <div className="mt-4 flex-1 overflow-y-auto">
         {schedules.length === 0 ? (
-          <div className="flex h-full min-h-60 flex-col items-center justify-center rounded-lg border border-rule bg-raised/30 p-8 text-center">
-            <CalendarClock className="size-10 text-faint" aria-hidden="true" />
-            <h3 className="mt-3 text-sm font-semibold text-ink">
-              No Upcoming Maintenance Scheduled
-            </h3>
-            <Button variant="secondary" className="mt-4"
-              onClick={onOpenScheduleForm}
+          loadError ? (
+            <div
+              role="alert"
+              className="flex h-full min-h-60 flex-col items-center justify-center rounded-xl border border-warning/50 bg-warning/10 p-6 text-center text-sm text-ink"
             >
-              <CalendarPlus className="size-4 shrink-0" aria-hidden="true" />
-              <span>Schedule service</span>
-            </Button>
-          </div>
+              <CalendarClock className="size-10 text-warning" aria-hidden="true" />
+              <p className="mt-3 max-w-md font-medium leading-relaxed">{loadError}</p>
+            </div>
+          ) : (
+            <div className="flex h-full min-h-60 flex-col items-center justify-center rounded-lg border border-rule bg-raised/30 p-8 text-center">
+              <CalendarClock className="size-10 text-faint" aria-hidden="true" />
+              <h3 className="mt-3 text-sm font-semibold text-ink">
+                No upcoming maintenance scheduled
+              </h3>
+              <Button variant="secondary" className="mt-4"
+                onClick={onOpenScheduleForm}
+              >
+                <CalendarPlus className="size-4 shrink-0" aria-hidden="true" />
+                <span>Schedule service</span>
+              </Button>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {schedules.map((item) => {
@@ -171,13 +183,10 @@ export function MaintenanceScheduleModal({
                         <p className="text-base font-semibold text-ink">
                           {formatScheduleDateLabel(dueDate)}
                         </p>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-0.5 font-medium text-ink">
-                            <Repeat className="size-3 shrink-0 text-accent" aria-hidden="true" />
-                            <span>{item.interval_label}</span>
-                          </span>
-                          <span>{dueDate}</span>
-                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-0.5 text-xs font-medium text-ink">
+                          <Repeat className="size-3 shrink-0 text-accent" aria-hidden="true" />
+                          <span>{item.interval_label}</span>
+                        </span>
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${

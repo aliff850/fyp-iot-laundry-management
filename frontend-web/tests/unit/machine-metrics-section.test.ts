@@ -6,6 +6,9 @@ import {
   MachineMetricsSection,
   recommendIntervalForUsage,
 } from "@/components/workspace/machines/MachineMetricsSection";
+import { MaintenanceScheduleModal } from "@/components/workspace/machines/MaintenanceScheduleModal";
+import { ScheduleMaintenanceModal } from "@/components/workspace/machines/ScheduleMaintenanceModal";
+import { ActionToastProvider } from "@/components/workspace/common/ActionToastContext";
 import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
 import type {
   MaintenanceScheduleItem,
@@ -178,28 +181,30 @@ describe("evaluateMachineUsageAdvisory", () => {
     ]);
     expect(looser?.machineIds).toEqual(["w-1", "w-2"]);
 
-    // Partial coverage -> recommends only the uncovered machine with its own numbers
+    // Partial coverage -> recommends only the uncovered machine with accurate wording
     const partial = evaluateMachineUsageAdvisory(machines, [
       makeSchedule("s-1", 14, ["w-1"]),
     ]);
     expect(partial?.machineIds).toEqual(["w-2"]);
     expect(partial?.recommendedIntervalDays).toBe(14);
     expect(partial?.message).toBe(
-      "Washer 02 has the highest usage (30 cycles, 120.0 min). Consider setting a 2-week maintenance interval.",
+      "Washer 02 is among the highest-usage machines (30 cycles, 120.0 min). Consider setting a 2-week maintenance interval.",
     );
   });
 });
 
 describe("MachineMetricsSection and PerformanceChart machineMetricsOnly polish", () => {
-  it("links aria-labelledby to h2, uses size-sm header/advisory controls, and aligns rounded-xl banner", () => {
+  it("links aria-labelledby to h3, defaults schedule count from schedules, uses size-sm controls, and aligns rounded-xl banner", () => {
     const html = renderToStaticMarkup(
       React.createElement(MachineMetricsSection, {
         branchId: BRANCH_ID,
         role: "owner",
         machines: [makeMachine("washer-01", "Washer 01", 32, 7200)],
-        schedules: [],
+        schedules: [
+          makeSchedule("s-1", 28, ["washer-01"]),
+          makeSchedule("s-2", 28, ["other-machine"]),
+        ],
         initialAnalytics: makeAnalytics(),
-        upcomingScheduleCount: 2,
         onOpenQuickSchedule: () => {},
         onOpenScheduleModal: () => {},
       }),
@@ -207,9 +212,9 @@ describe("MachineMetricsSection and PerformanceChart machineMetricsOnly polish",
 
     const labelledBy = html.match(/aria-labelledby="([^"]+)"/)?.[1];
     expect(labelledBy).toBeTruthy();
-    expect(html).toContain(`<h2 id="${labelledBy}"`);
+    expect(html).toContain(`<h3 id="${labelledBy}"`);
     expect(html).toContain("Machine metrics");
-    expect(html).not.toContain("<h3");
+    expect(html).not.toContain("<h2");
     expect(html).toContain("Maintenance schedule");
     expect(html).toContain("tabular-nums text-muted");
     expect(html).toContain(">2<");
@@ -217,6 +222,24 @@ describe("MachineMetricsSection and PerformanceChart machineMetricsOnly polish",
     expect(html).toContain("rounded-xl border border-warning/50 bg-warning/10");
     expect(html).toContain("border-warning/45 bg-warning/12");
     expect(html).toContain("max-w-prose break-words text-sm font-medium leading-relaxed text-ink");
+  });
+
+  it("hides advisory banner when schedulesError is present", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MachineMetricsSection, {
+        branchId: BRANCH_ID,
+        role: "owner",
+        machines: [makeMachine("washer-01", "Washer 01", 32, 7200)],
+        schedules: [],
+        schedulesError: "Could not load maintenance schedules.",
+        initialAnalytics: makeAnalytics(),
+        onOpenQuickSchedule: () => {},
+        onOpenScheduleModal: () => {},
+      }),
+    );
+
+    expect(html).not.toContain('role="status"');
+    expect(html).not.toContain("Consider setting a 2-week maintenance interval.");
   });
 
   it("hides advisory banner when an existing matching schedule covers the peak machine", () => {
@@ -259,5 +282,91 @@ describe("MachineMetricsSection and PerformanceChart machineMetricsOnly polish",
     );
     expect(chartSource).toContain("px-4 py-2.5 text-sm");
     expect(chartSource).toContain("Highest errors");
+  });
+
+  it("renders sibling schedule modals and fleet empty state in Sentence case without duplicate ISO due dates", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+
+    const listHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(MaintenanceScheduleModal, {
+          open: true,
+          branchId: BRANCH_ID,
+          schedules: [makeSchedule("s-1", 14, ["washer-01"])],
+          onClose: () => {},
+          onOpenScheduleForm: () => {},
+          onSchedulesUpdated: () => {},
+        }),
+      ),
+    );
+    expect(listHtml).toContain("Maintenance schedule");
+    expect(listHtml).not.toContain("Maintenance Schedule");
+    expect(listHtml).toContain("15 Dec 2026");
+    expect(listHtml).not.toContain(">2026-12-15<");
+
+    const errorHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(MaintenanceScheduleModal, {
+          open: true,
+          branchId: BRANCH_ID,
+          schedules: [],
+          loadError: "Schedule service is temporarily unavailable.",
+          onClose: () => {},
+          onOpenScheduleForm: () => {},
+          onSchedulesUpdated: () => {},
+        }),
+      ),
+    );
+    expect(errorHtml).toContain('role="alert"');
+    expect(errorHtml).toContain("Schedule service is temporarily unavailable.");
+    expect(errorHtml).not.toContain("No upcoming maintenance scheduled");
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(MaintenanceScheduleModal, {
+          open: true,
+          branchId: BRANCH_ID,
+          schedules: [],
+          onClose: () => {},
+          onOpenScheduleForm: () => {},
+          onSchedulesUpdated: () => {},
+        }),
+      ),
+    );
+    expect(emptyHtml).toContain("No upcoming maintenance scheduled");
+    expect(emptyHtml).not.toContain("No Upcoming Maintenance Scheduled");
+
+    const formHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(ScheduleMaintenanceModal, {
+          open: true,
+          branchId: BRANCH_ID,
+          machines: [makeMachine("washer-01", "Washer 01", 32, 7200)],
+          initialSelectedIds: ["washer-01"],
+          onClose: () => {},
+          onScheduled: () => {},
+        }),
+      ),
+    );
+    expect(formHtml).toContain("Schedule maintenance");
+    expect(formHtml).not.toContain("Schedule Maintenance");
+
+    const fleetSource = fs.readFileSync(
+      path.resolve(process.cwd(), "components/workspace/machines/RemoteMachineFleet.tsx"),
+      "utf8",
+    );
+    expect(fleetSource).toContain("No machines match filter");
+    expect(fleetSource).toContain("Reset filters");
+    expect(fleetSource).not.toContain("No Machines Match Filter");
+    expect(fleetSource).not.toContain("Reset Filters");
   });
 });

@@ -121,6 +121,7 @@ export default async function BranchMachinesPage({ params }: BranchMachinesPageP
         <RemoteMachineFleet
           initialMachines={machines}
           initialSchedules={schedulesRes.ok ? schedulesRes.value : []}
+          initialSchedulesError={schedulesRes.ok ? null : schedulesRes.message}
           initialAnalytics={analyticsRes.ok ? analyticsRes.value : null}
           initialAnalyticsError={analyticsRes.ok ? null : analyticsRes.message}
           branchId={branchId}

@@ -473,9 +473,19 @@ export function mergeNotificationEvents(
     byId.set(item.id, item);
   }
 
+  const serverIds = new Set(byId.keys());
   for (const item of localEvents || []) {
-    if (!item || !item.id || byId.has(item.id) || suppressedTxIds.has(item.id)) continue;
-    byId.set(item.id, item);
+    if (
+      !item ||
+      !item.id ||
+      serverIds.has(item.id) ||
+      byId.has(item.id) ||
+      suppressedTxIds.has(item.id)
+    ) {
+      continue;
+    }
+    if (item.id.startsWith("live:")) continue;
+    byId.set(item.id, item.active ? { ...item, active: false } : item);
   }
 
   return [...byId.values()]
@@ -561,19 +571,17 @@ export function selectDropdownPreviewItems(
   readEventMarkers: Record<string, string> = {},
 ): WorkspaceNotificationEvent[] {
   if (!Array.isArray(events) || events.length === 0 || limit <= 0) return [];
-  const activeAlerts = events.filter(
+  const unreadActiveAlerts = events.filter(
     (item) =>
       item?.active &&
-      (item.severity === "negative" || item.severity === "warning"),
+      (item.severity === "negative" || item.severity === "warning") &&
+      isNotificationUnread(item, lastReadAt, readEventMarkers),
   );
-  const unreadActiveAlerts = activeAlerts.filter((item) =>
-    isNotificationUnread(item, lastReadAt, readEventMarkers),
-  );
-  const prioritized = [...unreadActiveAlerts, ...activeAlerts];
+  const maxPinned = Math.max(1, limit - 2);
   const selected: WorkspaceNotificationEvent[] = [];
   const seen = new Set<string>();
-  for (const item of prioritized) {
-    if (selected.length >= limit) break;
+  for (const item of unreadActiveAlerts) {
+    if (selected.length >= maxPinned) break;
     if (!item?.id || seen.has(item.id)) continue;
     seen.add(item.id);
     selected.push(item);

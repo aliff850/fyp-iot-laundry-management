@@ -521,4 +521,87 @@ describe("Push-only service worker & Web Push helpers", () => {
     expect(notificationVisuals(ev).kindLabel).toBe("Scale Fault");
     expect(notificationHref(ev)).toBe(`/branches/${BRANCH_A}/lpg`);
   });
+
+  it("prunes stale local live:* events and deactivates local-only alerts while keeping dropdown showing latest activity", () => {
+    const staleLive: WorkspaceNotificationEvent = {
+      id: `live:${BRANCH_A}:machine:washer-01:error`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "machine_fault",
+      severity: "negative",
+      title: "Machine fault",
+      detail: "Old error",
+      source_id: "washer-01",
+      device_label: "Washer 01",
+      occurred_at: "2026-12-20T01:00:00Z",
+      active: true,
+    };
+    const oldTx: WorkspaceNotificationEvent = {
+      ...staleLive,
+      id: `tx:${BRANCH_A}:machine:washer-01:error:2026-12-20T01:00:05Z`,
+      occurred_at: "2026-12-20T01:00:05Z",
+      active: true,
+    };
+    const freshRunning: WorkspaceNotificationEvent = {
+      ...staleLive,
+      id: `live:${BRANCH_A}:machine:washer-01:running`,
+      kind: "machine_running",
+      severity: "info",
+      title: "Machine running",
+      detail: "Washer 01 is running Standard",
+      occurred_at: "2026-12-21T03:00:00Z",
+      active: true,
+    };
+
+    const merged = mergeNotificationEvents([freshRunning], [staleLive, oldTx]);
+    expect(merged.some((item) => item.id === staleLive.id)).toBe(false);
+    expect(merged.find((item) => item.id === oldTx.id)?.active).toBe(false);
+    expect(merged[0].id).toBe(freshRunning.id);
+
+    // 5 unread active warnings + 2 newer info events -> dropdown reserves 2 slots for latest activity
+    const unreadWarnings: WorkspaceNotificationEvent[] = Array.from({ length: 5 }, (_, idx) => ({
+      id: `incident:warn-${idx}`,
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      category: "machine",
+      kind: "machine_fault",
+      severity: "warning",
+      title: `Warning ${idx}`,
+      detail: `Active fault ${idx}`,
+      source_id: `washer-0${idx + 1}`,
+      device_label: `Washer 0${idx + 1}`,
+      occurred_at: `2026-12-21T02:0${idx}:00Z`,
+      active: true,
+    }));
+    const latestRun: WorkspaceNotificationEvent = {
+      ...freshRunning,
+      id: `tx:${BRANCH_A}:machine:washer-09:running:2026-12-21T03:10:00Z`,
+      source_id: "washer-09",
+      occurred_at: "2026-12-21T03:10:00Z",
+      active: false,
+    };
+    const feed = [latestRun, freshRunning, ...unreadWarnings.reverse()];
+
+    const previewWithUnread = selectDropdownPreviewItems(feed, 5, "", {});
+    expect(previewWithUnread).toHaveLength(5);
+    expect(previewWithUnread.slice(0, 3).every((item) => item.id.startsWith("incident:warn-"))).toBe(true);
+    expect(previewWithUnread.map((item) => item.id)).toContain(latestRun.id);
+    expect(previewWithUnread.map((item) => item.id)).toContain(freshRunning.id);
+
+    // Once all warnings are marked read, all 5 slots show the newest chronological items
+    const readMarkers = buildActiveReadMarkers(feed);
+    const previewAfterRead = selectDropdownPreviewItems(feed, 5, "2026-12-21T02:30:00Z", readMarkers);
+    expect(previewAfterRead.map((item) => item.id)).toEqual(feed.slice(0, 5).map((item) => item.id));
+
+    const centerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components", "workspace", "notifications", "NotificationCenter.tsx"),
+      "utf8",
+    );
+    expect(centerSrc).toContain("pollOnceRef.current?.()");
+    expect(centerSrc).toContain('aria-haspopup="true"');
+    expect(centerSrc).toContain("disabled={unreadCount === 0}");
+    expect(centerSrc).toContain('role="alert"');
+    expect(centerSrc).toContain("border-accent bg-raised/35");
+  });
 });
