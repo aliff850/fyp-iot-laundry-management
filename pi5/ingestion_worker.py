@@ -361,12 +361,22 @@ class EdgeIngestionWorker:
         device_capacity_kg: Optional[float] = None
         try:
             with conn.cursor() as cursor:
-                cursor.execute(
-                    """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
-                              gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg
-                       FROM lpg_node_config WHERE gateway_id=%s AND source_id=%s""",
-                    (self.gateway_id, source_id),
-                )
+                try:
+                    cursor.execute(
+                        """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
+                                  gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg,
+                                  buzzer_enabled, buzzer_match_branch, buzzer_warn_ppm, buzzer_crit_ppm,
+                                  buzzer_warn_v, buzzer_alarm_v
+                           FROM lpg_node_config WHERE gateway_id=%s AND source_id=%s""",
+                        (self.gateway_id, source_id),
+                    )
+                except Exception:
+                    cursor.execute(
+                        """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
+                                  gas_warn_ppm, gas_crit_ppm, cylinder_tare_kg, rated_capacity_kg
+                           FROM lpg_node_config WHERE gateway_id=%s AND source_id=%s""",
+                        (self.gateway_id, source_id),
+                    )
                 row = cursor.fetchone()
                 if isinstance(row, dict):
                     cfg_row = row
@@ -476,15 +486,30 @@ class EdgeIngestionWorker:
         else:
             node_mode = "online"
         quality["operating_mode"] = node_mode
+        eff_buzzer = lpg_interpreter.resolve_effective_buzzer_config(norm_cfg, alert_settings=gw_alert_row)
+        bz_enabled_wire = bool(eff_buzzer["buzzer_enabled"])
+        bz_warn_wire = round(float(eff_buzzer["wire_warn_v"]), 2)
+        bz_alarm_wire = round(float(eff_buzzer["wire_alarm_v"]), 2)
         tare_wire = round(float(effective_tare_kg), 3) if effective_tare_kg is not None else None
         cap_wire = round(float(effective_cap_kg), 3) if effective_cap_kg is not None else None
-        state_signature = (node_mode, bool(quality.get("maintenance_mode")), tare_wire, cap_wire)
+        state_signature = (
+            node_mode,
+            bool(quality.get("maintenance_mode")),
+            tare_wire,
+            cap_wire,
+            bz_enabled_wire,
+            bz_warn_wire,
+            bz_alarm_wire,
+        )
         if self.client is not None and self._last_lpg_mode_by_source.get(source_id) != state_signature:
             self._last_lpg_mode_by_source[source_id] = state_signature
             try:
                 mode_payload_obj: Dict[str, Any] = {
                     "mode": node_mode,
                     "paused": bool(quality.get("maintenance_mode")),
+                    "buzzer_enabled": bz_enabled_wire,
+                    "buzzer_warn_v": bz_warn_wire,
+                    "buzzer_alarm_v": bz_alarm_wire,
                 }
                 if tare_wire is not None:
                     mode_payload_obj["tare_kg"] = tare_wire
@@ -768,6 +793,9 @@ class EdgeIngestionWorker:
                 else:
                     quarantine = None
             quality = parsed.get("quality") if isinstance(parsed.get("quality"), dict) else {}
+            buzzer_status = lpg_interpreter.normalize_buzzer_telemetry(parsed.get("buzzer"))
+            if buzzer_status is not None:
+                quality["buzzer"] = buzzer_status
             gas_info: Optional[Dict[str, Any]] = None
             norm_cfg: Optional[Dict[str, Any]] = None
             if msg.topic != TOPIC_LEGACY and approved:

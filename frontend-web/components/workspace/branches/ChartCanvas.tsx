@@ -141,6 +141,7 @@ export function ChartCanvas({
     chartRef.current = chart;
 
     const initialResponsive = config.options?.responsive ?? true;
+    const enablePrintListeners = printLayout !== undefined;
     const prepareForPrint = () => {
       if (chartRef.current !== chart) return;
       chart.options.responsive = false;
@@ -166,17 +167,21 @@ export function ChartCanvas({
         restoreAfterPrint();
       }
     };
-    window.addEventListener("spinsense:prepare-print", prepareForPrint);
-    window.addEventListener("beforeprint", prepareForPrint);
-    window.addEventListener("afterprint", restoreAfterPrint);
-    const printMediaQuery = window.matchMedia?.("print");
-    printMediaQuery?.addEventListener?.("change", handlePrintMediaChange);
+    const printMediaQuery = enablePrintListeners ? window.matchMedia?.("print") : undefined;
+    if (enablePrintListeners) {
+      window.addEventListener("spinsense:prepare-print", prepareForPrint);
+      window.addEventListener("beforeprint", prepareForPrint);
+      window.addEventListener("afterprint", restoreAfterPrint);
+      printMediaQuery?.addEventListener?.("change", handlePrintMediaChange);
+    }
 
     return () => {
-      window.removeEventListener("spinsense:prepare-print", prepareForPrint);
-      window.removeEventListener("beforeprint", prepareForPrint);
-      window.removeEventListener("afterprint", restoreAfterPrint);
-      printMediaQuery?.removeEventListener?.("change", handlePrintMediaChange);
+      if (enablePrintListeners) {
+        window.removeEventListener("spinsense:prepare-print", prepareForPrint);
+        window.removeEventListener("beforeprint", prepareForPrint);
+        window.removeEventListener("afterprint", restoreAfterPrint);
+        printMediaQuery?.removeEventListener?.("change", handlePrintMediaChange);
+      }
       chart.destroy();
       if (chartRef.current === chart) {
         chartRef.current = null;

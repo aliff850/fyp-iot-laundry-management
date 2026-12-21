@@ -315,19 +315,17 @@ describe("Branch analytics executive report generation", () => {
     expect(REPORT_LIGHT_CHART_THEME.canvasBg).toBe("#f8fafc");
   });
 
-  it("renders Generate Report button in /branches PerformanceChart header only when enabled", () => {
+  it("renders Save Report button in /branches PerformanceChart header only when enabled", () => {
     const withButton = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
         branchId: "all",
         branches: [{ id: BRANCH_A, name: "MSU Shah Alam" }],
-        showMachineMetrics: false,
-        showBusinessInsights: true,
         showReportGenerator: true,
         organizationName: "SpinSense Laundry",
         initialAnalytics: sampleReportPayload("all").analytics,
       })
     );
-    expect(withButton).toContain("Generate Report");
+    expect(withButton).toContain("Save Report");
 
     const withoutButton = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
@@ -335,7 +333,7 @@ describe("Branch analytics executive report generation", () => {
         initialAnalytics: sampleReportPayload(BRANCH_A).analytics,
       })
     );
-    expect(withoutButton).not.toContain("Generate Report");
+    expect(withoutButton).not.toContain("Save Report");
   });
 
   it("renders BranchReportModal controls, restricted 7d/30d/All-Time options, dark/light switcher, and layout", () => {
@@ -418,8 +416,11 @@ describe("Branch analytics executive report generation", () => {
       })
     );
     expect(singleHtml).toContain("Subang Jaya Test Branch");
-    expect(singleHtml).toContain("Machine Performance");
-    expect(singleHtml).not.toContain("Branch Activity Comparison");
+    expect(singleHtml).toContain("Machine performance");
+    expect(singleHtml).not.toContain("Branch activity comparison");
+    expect(singleHtml).toContain("w-full max-w-none");
+    expect(singleHtml).toContain("print:max-w-none");
+    expect(singleHtml).not.toContain("max-w-6xl");
     expect(singleHtml).toContain("36/40");
 
     const emptyReport = sampleReportPayload(BRANCH_A);
@@ -446,7 +447,11 @@ describe("Branch analytics executive report generation", () => {
     );
     expect(emptyHtml).toContain("MSU Shah Alam Laundry");
     expect(emptyHtml).toContain("Insufficient Data");
+    expect(emptyHtml).toContain("No data available.");
+    expect(emptyHtml).not.toContain("verify gateway connectivity");
     expect(emptyHtml).toContain("No approved machines in this branch.");
+    expect(singleHtml).not.toContain("max-w-prose");
+    expect(singleHtml).toContain("w-full text-sm leading-relaxed");
   });
 
   it("renders Email PDF controls, 14-day timeframe option, and printable report sheet", async () => {
@@ -496,7 +501,7 @@ describe("Branch analytics executive report generation", () => {
     );
     expect(sheetHtml).toContain("SpinSense Laundry");
     expect(sheetHtml).toContain("Operational Performance Report");
-    expect(sheetHtml).toContain("Branch health");
+    expect(sheetHtml).toContain("Overall Health");
     expect(sheetHtml).not.toContain("uppercase");
 
     const modalSource = fs.readFileSync(
@@ -512,5 +517,7 @@ describe("Branch analytics executive report generation", () => {
     expect(modalSource).toContain("Turn off automated emails");
     expect(modalSource).toContain("ConfirmDialog");
     expect(modalSource).toContain("useActionToast");
+    expect(resolveInitialReportPeriod("biweek")).toBe("biweek");
+    expect(resolveInitialReportPeriod("day")).toBe("week");
   });
 });

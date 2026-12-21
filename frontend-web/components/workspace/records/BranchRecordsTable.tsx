@@ -56,6 +56,7 @@ const SCOPE_SUBJECTS: Record<BranchRecordsScope, string> = {
 const PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<BranchRecordsPeriod>> = [
   { value: "today", label: "Today" },
   { value: "week", label: "7 days" },
+  { value: "biweek", label: "14 days" },
   { value: "month", label: "30 days" },
   { value: "all", label: "All-Time" },
 ];

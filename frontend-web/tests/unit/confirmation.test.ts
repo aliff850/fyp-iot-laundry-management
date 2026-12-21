@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 const auth = vi.hoisted(() => ({ verifyOtp: vi.fn(), exchangeCodeForSession: vi.fn(), signOut: vi.fn() }));
 const client = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/server", () => ({ createClient: client }));
-import { GET } from "@/app/auth/confirm/route";
+import { GET, HEAD } from "@/app/auth/confirm/route";
 
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_SITE_URL", "http://localhost:3000");
@@ -36,7 +36,38 @@ describe("confirmation callback", () => {
     expect(response.headers.get("location")).toBe("http://localhost:3000/login?confirmed=1");
   });
 
-  it.each(["?token_hash=test-token&type=recovery", "?next=//outside.example.test", "?code=x&token_hash=y&type=email"])("rejects malformed or unrelated callbacks %s", async (query) => {
+  it("returns 204 on HEAD probes without consuming tokens or codes", async () => {
+    const response = await HEAD();
+    expect(response.status).toBe(204);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(auth.verifyOtp).not.toHaveBeenCalled();
+    expect(auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  it("supports PKCE code callbacks paired with type=signup or type=email", async () => {
+    const response = await GET(new NextRequest("http://localhost:3000/auth/confirm?code=one-time-code&type=signup"));
+    expect(auth.exchangeCodeForSession).toHaveBeenCalledWith("one-time-code");
+    expect(response.headers.get("location")).toBe("http://localhost:3000/login?confirmed=1");
+  });
+
+  it("routes missing PKCE verifier errors to login verify_check instead of invalid", async () => {
+    auth.exchangeCodeForSession.mockResolvedValueOnce({
+      error: { code: "pkce_code_verifier_not_found", message: "PKCE code verifier not found in storage." },
+    });
+    const response = await GET(new NextRequest("http://localhost:3000/auth/confirm?code=one-time-code"));
+    expect(response.headers.get("location")).toBe("http://localhost:3000/login?confirmation=verify_check");
+  });
+
+  it("routes message-only code verifier errors to login verify_check", async () => {
+    auth.exchangeCodeForSession.mockResolvedValueOnce({
+      error: { code: "validation_failed", message: "both auth code and code verifier should be non-empty" },
+    });
+    const response = await GET(new NextRequest("http://localhost:3000/auth/confirm?code=one-time-code"));
+    expect(response.headers.get("location")).toBe("http://localhost:3000/login?confirmation=verify_check");
+  });
+
+  it.each(["?token_hash=test-token&type=recovery", "?code=one-time-code&type=recovery", "?next=//outside.example.test", "?code=x&token_hash=y&type=email"])("rejects malformed or unrelated callbacks %s", async (query) => {
     const response = await GET(new NextRequest(`http://localhost:3000/auth/confirm${query}`));
     expect(response.headers.get("location")).toBe("http://localhost:3000/check-email?confirmation=invalid");
     expect(auth.verifyOtp).not.toHaveBeenCalled();

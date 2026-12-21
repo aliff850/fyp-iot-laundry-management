@@ -20,6 +20,7 @@ import {
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { LpgGasCalibrationModule } from "@/components/workspace/lpg/LpgGasCalibrationModule";
 import { LpgTareWeightModule } from "@/components/workspace/lpg/LpgTareWeightModule";
+import { LpgZeroScaleModule } from "@/components/workspace/lpg/LpgZeroScaleModule";
 import type {
   LpgNodeConfig,
   LpgSwapStability,
@@ -606,28 +607,28 @@ export function ServiceAndIncidentModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
     >
       <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4 sm:px-6">
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Wrench className="size-4 shrink-0 text-warning" aria-hidden="true" />
             <h2 id={titleId} className="truncate text-lg font-semibold text-ink">
               {incident ? "Service & Resolve Incident" : "Equipment Maintenance & Service"}
             </h2>
           </div>
-          <dl className="grid grid-cols-1 gap-x-5 gap-y-1 pt-1 text-xs sm:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-3">
             <div className="min-w-0">
-              <dt className="text-faint opacity-75">Asset</dt>
-              <dd className="truncate font-medium text-ink">{assetLabel}</dd>
+              <dt className="text-xs text-faint">Asset</dt>
+              <dd className="mt-0.5 truncate text-sm font-medium text-ink">{assetLabel}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-faint opacity-75">Hardware ID</dt>
-              <dd className="truncate font-mono text-muted">{sourceId}</dd>
+              <dt className="text-xs text-faint">Hardware ID</dt>
+              <dd className="mt-0.5 truncate font-mono text-sm text-muted">{sourceId}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-faint opacity-75">Current state</dt>
-              <dd className="font-semibold text-warning">
+              <dt className="text-xs text-faint">Current state</dt>
+              <dd className="mt-0.5 text-sm font-semibold text-warning">
                 {maintenanceActive ? "MAINTENANCE" : assetStatus}
               </dd>
             </div>
@@ -647,10 +648,10 @@ export function ServiceAndIncidentModal({
 
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
         {incident && (
-          <div className="rounded-lg border border-negative/35 bg-negative/10 p-3.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-xl border border-negative/35 bg-negative/10 p-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
-              <span className="font-mono font-semibold text-ink">{incident.reference_code}</span>
+              <span className="font-mono text-sm font-semibold text-ink">{incident.reference_code}</span>
               {incident.fault_code && (
                 <span className="rounded-lg border border-rule bg-canvas px-2 py-0.5 font-mono text-ink">
                   {incident.fault_code}
@@ -660,15 +661,17 @@ export function ServiceAndIncidentModal({
                 {incident.edge_condition_state === "active" ? "Edge Active" : "Edge Cleared"}
               </span>
             </div>
-            {incident.summary && <p className="mt-1.5 text-muted">{incident.summary}</p>}
+            {incident.summary && (
+              <p className="mt-2 text-sm leading-relaxed text-muted">{incident.summary}</p>
+            )}
           </div>
         )}
 
-        <section className="space-y-4 rounded-lg border border-line bg-raised/35 p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <section className="space-y-4 rounded-xl border border-line bg-raised/40 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 border-b border-rule pb-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-1">
-              <h3 className="text-sm font-semibold text-ink">Hardware Maintenance Mode</h3>
-              <p className="text-xs text-muted">
+              <h3 className="text-base font-semibold text-ink">Hardware Maintenance Mode</h3>
+              <p className="text-sm leading-relaxed text-muted">
                 {maintenanceActive
                   ? domain === "lpg"
                     ? "Readings evaluation and safety alerts are paused until service is logged and completed."
@@ -699,7 +702,7 @@ export function ServiceAndIncidentModal({
           </div>
 
           {isMachineBlocked && !maintenanceActive && (
-            <p className="text-xs text-negative">
+            <p className="text-sm text-negative">
               {!branchOpen
                 ? "Branch must be open to send machine commands."
                 : "Machine must be online to enter maintenance mode."}
@@ -707,8 +710,8 @@ export function ServiceAndIncidentModal({
           )}
 
           {domain === "lpg" && (
-            <div className="space-y-2 border-t border-rule pt-3">
-              <span className="block text-xs font-medium text-muted">LPG maintenance task</span>
+            <div className="space-y-2.5">
+              <span className="block text-sm font-medium text-ink">LPG maintenance task</span>
               <div
                 role="radiogroup"
                 aria-label="LPG maintenance task"
@@ -741,7 +744,7 @@ export function ServiceAndIncidentModal({
 
           {domain === "lpg" && lpgOption === "swap_tank" && maintenanceActive && (
             <div
-              className={`rounded-lg border px-3.5 py-3 ${
+              className={`rounded-lg border px-4 py-3 ${
                 stability?.stable
                   ? "border-positive/40 bg-positive/10"
                   : "border-warning/40 bg-warning/10"
@@ -750,7 +753,7 @@ export function ServiceAndIncidentModal({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p
-                    className={`text-xs font-semibold ${
+                    className={`text-sm font-semibold ${
                       stability?.stable ? "text-positive" : "text-warning"
                     }`}
                   >
@@ -758,7 +761,7 @@ export function ServiceAndIncidentModal({
                       ? "Scale reading stable — ready to complete swap"
                       : "Place replacement cylinder and wait for stable scale reading"}
                   </p>
-                  <p className="mt-1 text-xs text-muted">
+                  <p className="mt-1 text-sm leading-relaxed text-muted">
                     {stability?.reason || "Checking last 3 valid load-cell readings…"}
                   </p>
                 </div>
@@ -768,6 +771,7 @@ export function ServiceAndIncidentModal({
                   fullWidthOnMobile
                   disabled={loadingLpgStatus || busy}
                   onClick={() => void refreshLpgState()}
+                  className="shrink-0"
                 >
                   <RefreshCw
                     className={`size-3.5 shrink-0 ${loadingLpgStatus ? "animate-spin" : ""}`}
@@ -814,11 +818,29 @@ export function ServiceAndIncidentModal({
           />
         )}
 
-        <section className="space-y-4">
-          <h3 className="text-sm font-semibold text-ink">Maintenance &amp; Resolution Log</h3>
+        {domain === "lpg" && (
+          <LpgZeroScaleModule
+            branchId={branchId}
+            sourceId={sourceId}
+            assetLabel={assetLabel}
+            device={activeLpgDevice}
+            maintenanceActive={maintenanceActive}
+            actorName={technicianName.trim() || defaultTechnicianName || "Operator"}
+            disabled={busy}
+            onConfigured={async () => {
+              await refreshLpgState();
+              await onCompleted?.();
+            }}
+          />
+        )}
+
+        <section className="space-y-4 rounded-xl border border-line bg-raised/40 p-4 sm:p-5">
+          <div className="border-b border-rule pb-3">
+            <h3 className="text-base font-semibold text-ink">Maintenance &amp; Resolution Log</h3>
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
               <span>Maintenance crew / technician</span>
               <Input
                 type="text"
@@ -830,7 +852,7 @@ export function ServiceAndIncidentModal({
               />
             </label>
 
-            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
               <span>Error / service code</span>
               <Input
                 type="text"
@@ -846,7 +868,7 @@ export function ServiceAndIncidentModal({
             </label>
           </div>
 
-          <div className="flex flex-wrap gap-1.5" aria-label="Quick service codes">
+          <div className="flex flex-wrap gap-2" aria-label="Quick service codes">
             {quickCodes.map((code) => {
               const selected = errorCode.trim().toUpperCase() === code;
               return (
@@ -867,7 +889,7 @@ export function ServiceAndIncidentModal({
             })}
           </div>
 
-          <label className="flex flex-col gap-1.5 text-xs font-medium text-muted">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-ink">
             <span>Tasks conducted / inspection findings</span>
             <Textarea
               rows={4}
@@ -880,13 +902,13 @@ export function ServiceAndIncidentModal({
           </label>
 
           {incident && incident.workflow_state !== "resolved" && (
-            <label className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line bg-raised/30 px-3 py-2 text-xs text-ink">
+            <label className="flex min-h-11 items-center gap-2.5 rounded-lg border border-rule bg-surface px-3.5 py-2.5 text-sm text-ink">
               <input
                 type="checkbox"
                 checked={autoResolveIncident}
                 disabled={busy || !maintenanceActive}
                 onChange={(e) => setAutoResolveIncident(e.target.checked)}
-                className="size-4 accent-accent"
+                className="size-4 shrink-0 accent-accent"
               />
               <span>
                 Also mark incident <span className="font-mono font-semibold">{incident.reference_code}</span> resolved once edge clearance confirms

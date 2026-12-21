@@ -5,7 +5,6 @@ import { Scale } from "lucide-react";
 import {
   fetchLpgCommandStatus,
   setBranchLpgTareWeight,
-  zeroBranchLpgEmptyScale,
 } from "@/app/branches/[branchId]/lpg/actions";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import type { LpgNodeConfig, SafetyNodeDevice } from "@/lib/auth/business";
@@ -25,9 +24,6 @@ export interface LpgTareWeightModuleProps {
 
 const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 45000;
-
-const INPUT_CLASS =
-  "min-h-11 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-ink tabular-nums placeholder:text-faint transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted";
 
 function randomRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -57,11 +53,8 @@ export function LpgTareWeightModule({
   const [tareInput, setTareInput] = useState<string | null>(null);
   const [capacityInput, setCapacityInput] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [zeroing, setZeroing] = useState(false);
-  const [emptyConfirmed, setEmptyConfirmed] = useState(false);
 
   const requestIdRef = useRef<string>(randomRequestId());
-  const zeroRequestIdRef = useRef<string>(randomRequestId());
 
   const defaultTare =
     cfg?.cylinder_tare_kg != null && Number.isFinite(cfg.cylinder_tare_kg)
@@ -80,71 +73,56 @@ export function LpgTareWeightModule({
       ? obs.values.gross_weight_kg
       : null;
 
-  const controlsLocked = !maintenanceActive || disabled || submitting || zeroing;
+  const controlsLocked = !maintenanceActive || disabled || submitting;
   const toastId = `lpg-tare-${branchId}-${sourceId}`;
-  const zeroToastId = `lpg-zero-${branchId}-${sourceId}`;
 
-  const awaitGatewayConfirmation = async ({
-    commandId,
-    activeToastId,
-    successTitle,
-    successMessage,
-    rejectedTitle,
-    rejectedFallback,
-    timeoutTitle,
-    onDone,
-  }: {
-    commandId: string;
-    activeToastId: string;
-    successTitle: string;
-    successMessage: string;
-    rejectedTitle: string;
-    rejectedFallback: string;
-    timeoutTitle: string;
-    onDone: () => void;
-  }) => {
+  const awaitGatewayConfirmation = async (
+    commandId: string,
+    parsedTare: number,
+    parsedCap: number,
+  ) => {
     const deadline = Date.now() + POLL_TIMEOUT_MS;
     while (Date.now() < deadline) {
       await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
       const statusRes = await fetchLpgCommandStatus(branchId, sourceId, commandId);
       if (!statusRes.ok) {
         notify({
-          id: activeToastId,
+          id: toastId,
           kind: "error",
-          title: rejectedTitle,
+          title: "Tare update rejected",
           message: statusRes.message || "Could not verify gateway command status.",
         });
         return;
       }
       const st = statusRes.value.status;
       if (st === "succeeded") {
-        onDone();
+        requestIdRef.current = randomRequestId();
         await onConfigured?.();
         notify({
-          id: activeToastId,
+          id: toastId,
           kind: "success",
-          title: successTitle,
-          message: successMessage,
+          title: "Tare weight updated",
+          message: `${assetLabel} tare (${parsedTare.toFixed(2)} kg) and capacity (${parsedCap.toFixed(1)} kg) saved.`,
         });
         return;
       }
       if (st === "failed" || st === "expired" || st === "unknown") {
-        onDone();
+        requestIdRef.current = randomRequestId();
         notify({
-          id: activeToastId,
+          id: toastId,
           kind: "error",
-          title: rejectedTitle,
-          message: statusRes.value.reason || rejectedFallback,
+          title: "Tare update rejected",
+          message: statusRes.value.reason || "Branch gateway rejected tare weight update.",
         });
         return;
       }
     }
 
-    onDone();
+    requestIdRef.current = randomRequestId();
     notify({
-      id: activeToastId,
+      id: toastId,
       kind: "error",
-      title: timeoutTitle,
+      title: "Tare update timed out",
       message: "Timed out waiting for branch gateway confirmation.",
     });
   };
@@ -212,109 +190,40 @@ export function LpgTareWeightModule({
         return;
       }
 
-      await awaitGatewayConfirmation({
-        commandId: res.value.command_id,
-        activeToastId: toastId,
-        successTitle: "Tare weight updated",
-        successMessage: `${assetLabel} tare (${parsedTare.toFixed(2)} kg) and capacity (${parsedCap.toFixed(1)} kg) saved.`,
-        rejectedTitle: "Tare update rejected",
-        rejectedFallback: "Branch gateway rejected tare weight update.",
-        timeoutTitle: "Tare update timed out",
-        onDone: () => {
-          requestIdRef.current = randomRequestId();
-        },
-      });
+      await awaitGatewayConfirmation(res.value.command_id, parsedTare, parsedCap);
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleZeroEmptyScale = async () => {
-    if (controlsLocked || !emptyConfirmed) return;
-
-    setZeroing(true);
-    notify({
-      id: zeroToastId,
-      kind: "info",
-      title: "Zeroing empty scale",
-      message: `Sending scale zero command to ${assetLabel}…`,
-    });
-
-    try {
-      const res = await zeroBranchLpgEmptyScale(branchId, sourceId, {
-        request_id: zeroRequestIdRef.current,
-        updated_by: actorName.trim() || "Operator",
-      });
-
-      if (!res.ok) {
-        notify({
-          id: zeroToastId,
-          kind: "error",
-          title: "Scale zero failed",
-          message: res.message || "Could not dispatch scale zero command.",
-        });
-        return;
-      }
-
-      if (res.value.status === "succeeded") {
-        zeroRequestIdRef.current = randomRequestId();
-        setEmptyConfirmed(false);
-        await onConfigured?.();
-        notify({
-          id: zeroToastId,
-          kind: "success",
-          title: "Empty scale zeroed",
-          message: `${assetLabel} scale offset saved at 0.00 kg.`,
-        });
-        return;
-      }
-
-      await awaitGatewayConfirmation({
-        commandId: res.value.command_id,
-        activeToastId: zeroToastId,
-        successTitle: "Empty scale zeroed",
-        successMessage: `${assetLabel} scale offset saved at 0.00 kg.`,
-        rejectedTitle: "Scale zero failed",
-        rejectedFallback: "Branch gateway could not confirm zeroing.",
-        timeoutTitle: "Scale zero timed out",
-        onDone: () => {
-          zeroRequestIdRef.current = randomRequestId();
-          setEmptyConfirmed(false);
-        },
-      });
-    } finally {
-      setZeroing(false);
     }
   };
 
   return (
     <section
       aria-label="Tare Weight Configuration"
-      className="space-y-4 rounded-lg border border-line bg-raised/40 p-4"
+      className="space-y-4 rounded-xl border border-line bg-raised/40 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
         <div className="flex items-center gap-2">
           <Scale className="size-4 shrink-0 text-warning" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-ink">Tare Weight &amp; Capacity</h3>
+          <h3 className="text-base font-semibold text-ink">Tare Weight &amp; Capacity</h3>
         </div>
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3.5 text-xs sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 rounded-lg border border-rule bg-surface p-3.5 sm:grid-cols-3">
         <div className="min-w-0">
-          <dt className="text-faint">Live scale</dt>
-          <dd className="mt-0.5 font-medium tabular-nums text-ink">
+          <dt className="text-xs text-faint">Live scale</dt>
+          <dd className="mt-1 text-base font-semibold tabular-nums text-ink">
             {liveGross !== null ? `${liveGross.toFixed(2)} kg` : "—"}
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-faint">Saved tare</dt>
-          <dd className="mt-0.5 font-medium tabular-nums text-ink">
+          <dt className="text-xs text-faint">Saved tare</dt>
+          <dd className="mt-1 text-base font-semibold tabular-nums text-ink">
             {cfg?.cylinder_tare_kg != null ? `${cfg.cylinder_tare_kg.toFixed(2)} kg` : "—"}
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-faint">Rated capacity</dt>
-          <dd className="mt-0.5 font-medium tabular-nums text-ink">
+          <dt className="text-xs text-faint">Rated capacity</dt>
+          <dd className="mt-1 text-base font-semibold tabular-nums text-ink">
             {cfg?.rated_capacity_kg != null
               ? `${cfg.rated_capacity_kg.toFixed(1)} kg`
               : device?.capacity_kg != null
@@ -325,7 +234,7 @@ export function LpgTareWeightModule({
       </dl>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
           <span>Empty cylinder tare (kg)</span>
           <Input
             type="number"
@@ -339,11 +248,11 @@ export function LpgTareWeightModule({
               requestIdRef.current = randomRequestId();
             }}
             placeholder="15.20"
-            className={INPUT_CLASS}
+            className="tabular-nums"
           />
         </label>
 
-        <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">
           <span>Rated LPG capacity (kg)</span>
           <Input
             type="number"
@@ -357,7 +266,7 @@ export function LpgTareWeightModule({
               requestIdRef.current = randomRequestId();
             }}
             placeholder="14.0"
-            className={INPUT_CLASS}
+            className="tabular-nums"
           />
         </label>
       </div>
@@ -386,32 +295,6 @@ export function LpgTareWeightModule({
           onClick={() => void handleSaveTare()}
         >
           {submitting ? "Saving…" : "Save tare & capacity"}
-        </Button>
-      </div>
-
-      <div className="flex flex-col gap-3 border-t border-rule pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-muted select-none">
-          <input
-            type="checkbox"
-            checked={emptyConfirmed}
-            disabled={controlsLocked}
-            onChange={(e) => {
-              setEmptyConfirmed(e.target.checked);
-              zeroRequestIdRef.current = randomRequestId();
-            }}
-            className="size-4 shrink-0 rounded border border-control bg-canvas accent-accent focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed"
-          />
-          <span>Platform is empty (base plate only)</span>
-        </label>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          fullWidthOnMobile
-          disabled={controlsLocked || !emptyConfirmed}
-          onClick={() => void handleZeroEmptyScale()}
-        >
-          {zeroing ? "Zeroing…" : "Zero empty scale"}
         </Button>
       </div>
     </section>

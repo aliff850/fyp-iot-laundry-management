@@ -28,6 +28,7 @@ export interface RemoteMachineFleetProps {
   defaultTechnicianName?: string;
   initialMachines: RemoteMachine[];
   initialSchedules?: MaintenanceScheduleItem[];
+  initialSchedulesError?: string | null;
   initialAnalytics?: BranchOverviewAnalytics | null;
   initialAnalyticsError?: string | null;
 }
@@ -48,11 +49,13 @@ export function RemoteMachineFleet({
   defaultTechnicianName = "",
   initialMachines,
   initialSchedules = [],
+  initialSchedulesError = null,
   initialAnalytics = null,
   initialAnalyticsError = null,
 }: RemoteMachineFleetProps) {
   const [machines, setMachines] = useState<RemoteMachine[]>(initialMachines);
   const [schedules, setSchedules] = useState<MaintenanceScheduleItem[]>(initialSchedules);
+  const [schedulesError, setSchedulesError] = useState<string | null>(initialSchedulesError);
   const [quickScheduleDraft, setQuickScheduleDraft] = useState<{
     machineIds: string[];
     intervalDays: number;
@@ -301,7 +304,7 @@ export function RemoteMachineFleet({
             <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-12 text-center">
               <WashingMachine className="size-10 text-faint" aria-hidden="true" />
               <h3 className="mt-3 text-sm font-semibold text-ink">
-                No Machines Match Filter
+                No machines match filter
               </h3>
               <p className="mt-1 max-w-sm text-xs text-muted">
                 No equipment on this branch satisfies the selected category or status criteria.
@@ -312,7 +315,7 @@ export function RemoteMachineFleet({
                   setStatusFilter("all");
                 }}
               >
-                Reset Filters
+                Reset filters
               </Button>
             </div>
           )}
@@ -321,9 +324,10 @@ export function RemoteMachineFleet({
             branchId={branchId}
             role={role}
             machines={machines}
+            schedules={schedules}
+            schedulesError={schedulesError}
             initialAnalytics={initialAnalytics}
             initialAnalyticsError={initialAnalyticsError}
-            upcomingScheduleCount={schedules.length}
             onOpenQuickSchedule={(machineIds, intervalDays) =>
               setQuickScheduleDraft({ machineIds, intervalDays })
             }
@@ -336,11 +340,15 @@ export function RemoteMachineFleet({
         open={scheduleModalOpen}
         branchId={branchId}
         schedules={schedules}
+        loadError={schedulesError}
         onClose={() => setScheduleModalOpen(false)}
         onOpenScheduleForm={() => {
           setQuickScheduleDraft({ machineIds: [], intervalDays: 14 });
         }}
-        onSchedulesUpdated={(updated) => setSchedules(updated)}
+        onSchedulesUpdated={(updated) => {
+          setSchedules(updated);
+          setSchedulesError(null);
+        }}
       />
 
       <ScheduleMaintenanceModal
@@ -355,7 +363,10 @@ export function RemoteMachineFleet({
         initialSelectedIds={quickScheduleDraft?.machineIds ?? []}
         initialIntervalDays={quickScheduleDraft?.intervalDays ?? 14}
         onClose={() => setQuickScheduleDraft(null)}
-        onScheduled={(updated) => setSchedules(updated)}
+        onScheduled={(updated) => {
+          setSchedules(updated);
+          setSchedulesError(null);
+        }}
       />
 
       <MachineDetailModal

@@ -20,22 +20,40 @@ function tierBadgeClass(tier: BranchHealthTier, theme: ReportThemeMode): string 
   return palette.badgeNeutral;
 }
 
-function tierStrokeColor(tier: BranchHealthTier, theme: ReportThemeMode): string {
+function tierStrokeProps(
+  tier: BranchHealthTier,
+  theme: ReportThemeMode
+): { className?: string; stroke?: string } {
+  if (theme === "dark") {
+    if (tier === "healthy") return { className: "stroke-positive" };
+    if (tier === "fair" || tier === "needs_attention") {
+      return { className: "stroke-warning" };
+    }
+    if (tier === "critical") return { className: "stroke-negative" };
+    return { className: "stroke-control" };
+  }
   const palette = getReportSheetPalette(theme);
-  if (tier === "healthy") return palette.meterArcPositive;
-  if (tier === "fair" || tier === "needs_attention") return palette.meterArcWarning;
-  if (tier === "critical") return palette.meterArcNegative;
-  return palette.meterArcNeutral;
+  if (tier === "healthy") return { stroke: palette.meterArcPositive };
+  if (tier === "fair" || tier === "needs_attention") {
+    return { stroke: palette.meterArcWarning };
+  }
+  if (tier === "critical") return { stroke: palette.meterArcNegative };
+  return { stroke: palette.meterArcNeutral };
 }
 
-function factorBarColor(
+function factorBarFillProps(
   ratio: number,
   theme: ReportThemeMode
-): string {
+): { className?: string; fill?: string } {
+  if (theme === "dark") {
+    if (ratio >= 0.75) return { className: "fill-positive" };
+    if (ratio >= 0.45) return { className: "fill-warning" };
+    return { className: "fill-negative" };
+  }
   const palette = getReportSheetPalette(theme);
-  if (ratio >= 0.75) return palette.meterArcPositive;
-  if (ratio >= 0.45) return palette.meterArcWarning;
-  return palette.meterArcNegative;
+  if (ratio >= 0.75) return { fill: palette.meterArcPositive };
+  if (ratio >= 0.45) return { fill: palette.meterArcWarning };
+  return { fill: palette.meterArcNegative };
 }
 
 const ARC_RADIUS = 72;
@@ -53,14 +71,22 @@ export function HealthScoreMeter({
 
   const progressRatio = numericScore !== null ? numericScore / 100 : 0;
   const dashOffset = ARC_LENGTH * (1 - progressRatio);
-  const arcStroke = tierStrokeColor(health.tier, theme);
+  const arcStroke = tierStrokeProps(health.tier, theme);
+  const trackStrokeProps =
+    theme === "dark"
+      ? { className: "stroke-rule" }
+      : { stroke: palette.meterArcTrack };
+  const trackFillProps =
+    theme === "dark"
+      ? { className: "fill-rule" }
+      : { fill: palette.meterArcTrack };
 
   return (
     <div
       className={`report-card-avoid-break flex h-full flex-col justify-between rounded-xl border p-4 print:h-full ${palette.card}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className={`text-sm font-semibold ${palette.ink}`}>Branch health</h3>
+        <h3 className={`text-sm font-semibold ${palette.ink}`}>Overall Health</h3>
         <span
           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tierBadgeClass(
             health.tier,
@@ -73,10 +99,10 @@ export function HealthScoreMeter({
 
       <div
         role="meter"
-        aria-label="Branch health score"
+        aria-label="Overall health score"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={numericScore ?? 0}
+        aria-valuenow={numericScore ?? undefined}
         aria-valuetext={
           numericScore !== null ? `${numericScore}% (${health.label})` : health.label
         }
@@ -91,14 +117,14 @@ export function HealthScoreMeter({
             <path
               d="M 18 90 A 72 72 0 0 1 162 90"
               fill="none"
-              stroke={palette.meterArcTrack}
+              {...trackStrokeProps}
               strokeWidth="12"
               strokeLinecap="round"
             />
             <path
               d="M 18 90 A 72 72 0 0 1 162 90"
               fill="none"
-              stroke={arcStroke}
+              {...arcStroke}
               strokeWidth="12"
               strokeLinecap="round"
               strokeDasharray={ARC_LENGTH}
@@ -147,7 +173,7 @@ export function HealthScoreMeter({
                     width="100"
                     height="6"
                     rx="3"
-                    fill={palette.meterArcTrack}
+                    {...trackFillProps}
                   />
                   {factorScore !== null && pct > 0 && (
                     <rect
@@ -156,7 +182,7 @@ export function HealthScoreMeter({
                       width={pct}
                       height="6"
                       rx="3"
-                      fill={factorBarColor(ratio, theme)}
+                      {...factorBarFillProps(ratio, theme)}
                     />
                   )}
                 </svg>

@@ -193,7 +193,7 @@ String topicResultAcks = topicBase + "command-result-acks";
 String topicEvents = topicBase + "cycle-events";
 String topicEventAcks = topicBase + "cycle-event-acks";
 String requestId, checkoutUrl, programLabel, priceLabel, checkoutState, machineState;
-String commandStatus, cycleOutcome;
+String commandStatus, cycleOutcome, rejectReason;
 int selectedProgramIndex = 0;
 unsigned long selectedAt = 0;
 unsigned long resultShownAt = 0;
@@ -783,7 +783,12 @@ void render() {
     return;
   }
   if (checkoutState == "rejected" || checkoutState == "expired") {
-    heading("Checkout unavailable", "Press a program button again");
+    String detail = rejectReason.length()
+                        ? rejectReason
+                        : (checkoutState == "expired" ? String("Checkout expired") : String("Pi checkout rejected"));
+    drawStatusBoxScreen("Checkout unavailable", "Press any button to retry", warning,
+                        "REASON", checkoutState == "expired" ? "EXPIRED" : "RETRY",
+                        detail, "Returning to programs shortly");
     return;
   }
   heading("Choose program", "UP / DOWN browse   SELECT opens QR");
@@ -824,7 +829,21 @@ String selectedProgramId() {
   return "";
 }
 
+void clearCheckoutState() {
+  requestId = "";
+  checkoutUrl = "";
+  checkoutState = "";
+  commandStatus = "";
+  cycleOutcome = "";
+  rejectReason = "";
+  resultShownAt = 0;
+  remainingSeconds = -1;
+}
+
 void moveProgram(int direction) {
+  if (checkoutState == "rejected" || checkoutState == "expired") {
+    clearCheckoutState();
+  }
   if (!checkoutState.isEmpty() || String(machine.data["state"] | "unknown") != "idle") return;
   int count = machine.data["programs"].as<JsonObjectConst>().size();
   if (!count) return;
@@ -874,8 +893,16 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
     if (doc["checkout_request_id"].is<String>()) requestId = doc["checkout_request_id"].as<String>();
     checkoutState = responseState;
     if (checkoutState == "ready") {
+      rejectReason = "";
+      resultShownAt = 0;
       checkoutUrl = doc["checkout_url"].as<String>();
       priceLabel = doc["price_myr"].as<String>();
+    } else if (checkoutState == "rejected" || checkoutState == "expired") {
+      rejectReason = doc["reason"] | "";
+      if (resultShownAt == 0) resultShownAt = millis();
+      Serial.printf("[Checkout] %s req=%s reason=%s\n",
+                    checkoutState.c_str(), requestId.c_str(),
+                    rejectReason.isEmpty() ? "<none>" : rejectReason.c_str());
     }
     render();
   } else if (topicStatus == topic) {
@@ -892,14 +919,20 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
     if (priceLabel.isEmpty()) priceLabel = doc["price_myr"] | "";
     String reportedCheckout = doc["checkout_status"] | "unknown";
     if (checkoutState == "cancelling" && reportedCheckout == "awaiting_demo_payment") return;
+    if (reportedCheckout == "none" || reportedCheckout == "cancelled") {
+      clearCheckoutState();
+      render();
+      return;
+    }
     if (checkoutState == "cancelling" && reportedCheckout == "expired") {
-      requestId = "";
-      checkoutUrl = "";
-      checkoutState = "";
+      clearCheckoutState();
       render();
       return;
     }
     checkoutState = reportedCheckout == "awaiting_demo_payment" ? "ready" : reportedCheckout;
+    if ((checkoutState == "rejected" || checkoutState == "expired") && resultShownAt == 0) {
+      resultShownAt = millis();
+    }
     commandStatus = doc["command_status"] | "";
     // ArduinoJson as<String>() turns JSON null into the literal "null".
     // An absent outcome must not start the completion-screen timer.
@@ -917,18 +950,21 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
 }
 
 void selectProgram(const char *program) {
-  if (!mqtt.connected()) return;
+  if (!mqtt.connected()) {
+    clearCheckoutState();
+    checkoutState = "rejected";
+    rejectReason = "Gateway MQTT reconnecting";
+    resultShownAt = millis();
+    Serial.println("[Checkout] Blocked: MQTT disconnected");
+    render();
+    return;
+  }
   if (checkoutState == "waiting" || checkoutState == "ready") return;
+  clearCheckoutState();
   requestId = newUuid();
   programLabel = machine.program(program)["name"] | "";
   if (!programLabel.length()) programLabel = String(program) == "quick" ? "Quick" :
     String(program) == "standard" ? "Standard" : program;
-  checkoutUrl = "";
-  priceLabel = "";
-  commandStatus = "";
-  cycleOutcome = "";
-  resultShownAt = 0;
-  remainingSeconds = -1;
   checkoutState = "waiting";
   selectedAt = millis();
   StaticJsonDocument<128> request;
@@ -1357,6 +1393,10 @@ void loop() {
     if (checkoutState == "ready") {
       Serial.println("[Btn] SELECT -> returnToPrograms()");
       returnToPrograms();
+    } else if (checkoutState == "rejected" || checkoutState == "expired") {
+      Serial.println("[Btn] SELECT -> dismiss Checkout unavailable");
+      clearCheckoutState();
+      render();
     } else if (checkoutState.isEmpty() && !quickPressed && !standardPressed &&
                strcmp(machine.data["state"] | "unknown", "idle") == 0) {
       String id = selectedProgramId();
@@ -1372,11 +1412,14 @@ void loop() {
   quickWasPressed = quickPressed;
   standardWasPressed = standardPressed;
   backWasPressed = backPressed;
-  if (checkoutState == "waiting" && millis() - selectedAt > 10000) {
+  if (checkoutState == "waiting" && millis() - selectedAt > 20000) {
     checkoutState = "rejected";
+    rejectReason = "Waiting for Pi timed out";
+    resultShownAt = millis();
+    Serial.printf("[Checkout] Timed out waiting >20s req=%s\n", requestId.c_str());
     render();
   }
-  if (checkoutState == "cancelling" && millis() - selectedAt > 10000) {
+  if (checkoutState == "cancelling" && millis() - selectedAt > 15000) {
     checkoutState = "ready";
     render();
   }
@@ -1392,22 +1435,12 @@ void loop() {
   if (remoteFinishedAt && millis() - remoteFinishedAt >= 5000) {
     remoteFinishedAt = 0;
     if (checkoutState == "confirmed" && strcmp(machine.data["state"] | "unknown", "idle") == 0) {
-      requestId = "";
-      checkoutUrl = "";
-      checkoutState = "";
-      commandStatus = "";
-      cycleOutcome = "";
-      resultShownAt = 0;
+      clearCheckoutState();
     }
     render();
   }
   if (resultShownAt && millis() - resultShownAt >= 5000) {
-    requestId = "";
-    checkoutUrl = "";
-    checkoutState = "";
-    commandStatus = "";
-    cycleOutcome = "";
-    resultShownAt = 0;
+    clearCheckoutState();
     render();
   }
   delay(35);

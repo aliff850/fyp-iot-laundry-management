@@ -22,7 +22,7 @@ export default async function BranchesPage() {
   if (!member.ok) return <WorkspaceShell title="Branches"><Notice>{member.message}</Notice></WorkspaceShell>;
   if (member.value.state !== "active" && member.value.state !== "approved_unassigned") redirect("/membership-status");
   const owner = member.value.state === "active" && member.value.role === "owner";
-  const analyticsRes = owner && directory.ok ? await getOrganizationAnalytics("day") : null;
+  const analyticsRes = owner && directory.ok ? await getOrganizationAnalytics("week") : null;
   return (
     <WorkspaceShell
       title="Branches"
@@ -81,20 +81,19 @@ export default async function BranchesPage() {
             </MetricGrid>
           </Panel>
         )}
-        <BranchDirectoryView branches={directory.value.branches} owner={owner} />
         {owner && (
           <PerformanceChart
             branchId="all"
             branches={directory.value.branches}
-            showMachineMetrics={false}
-            showBusinessInsights={true}
             showReportGenerator={true}
+            showAiSummary={true}
             organizationName={member.value.organization?.name ?? "Organization"}
             initialAnalytics={analyticsRes?.ok ? analyticsRes.value : null}
             initialError={analyticsRes && !analyticsRes.ok ? analyticsRes.message : null}
             onFetchPeriod={fetchBranchesAnalytics}
           />
         )}
+        <BranchDirectoryView branches={directory.value.branches} owner={owner} />
       </>}
     </div>
   </WorkspaceShell>

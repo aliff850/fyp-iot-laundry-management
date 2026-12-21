@@ -29,7 +29,7 @@ export default async function BranchMachinesPage({ params }: BranchMachinesPageP
     getRemoteMachines(branchId),
     getBranchRecords(branchId, "machines", "all", 1, 10),
     getBranchMaintenanceSchedules(branchId),
-    getBranchOverviewAnalytics(branchId, "day"),
+    getBranchOverviewAnalytics(branchId, "week"),
   ]);
 
   if (!membershipRes.ok && membershipRes.status === 401) {
@@ -121,6 +121,7 @@ export default async function BranchMachinesPage({ params }: BranchMachinesPageP
         <RemoteMachineFleet
           initialMachines={machines}
           initialSchedules={schedulesRes.ok ? schedulesRes.value : []}
+          initialSchedulesError={schedulesRes.ok ? null : schedulesRes.message}
           initialAnalytics={analyticsRes.ok ? analyticsRes.value : null}
           initialAnalyticsError={analyticsRes.ok ? null : analyticsRes.message}
           branchId={branchId}

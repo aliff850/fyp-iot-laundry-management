@@ -649,6 +649,23 @@ def test_lpg_device_statistics_role_guards_and_aggregation(monkeypatch):
     assert all_res["series"][1]["sample_count"] == 0
     assert all_res["series"][2]["avg_gas_ppm"] == 18.0
 
+    biweek_res = lpg.aggregate_lpg_device_statistics(
+        source_id="lpg-node-02",
+        period="biweek",
+        now_utc=fixed_all_now,
+        rows=[
+            {
+                "gateway_receipt_at": fixed_all_now - timedelta(days=13),
+                "source_recorded_at": None,
+                "payload": {"estimated_ppm": 15.0, "lpg_weight_kg": 11.0, "temperature": 28.0, "humidity": 65.0},
+                "quality": {"ppm_calibrated": True, "gas_condition": "normal", "weight_valid": True, "temperature_valid": True, "humidity_valid": True},
+            },
+        ],
+    )
+    assert biweek_res["period"] == "biweek"
+    assert biweek_res["granularity"] == "day"
+    assert len(biweek_res["series"]) == 14
+
 
 def test_update_lpg_node_label_validates_bounds_and_permissions(monkeypatch):
     # Role enforcement: machine_maintenance cannot access LPG node rename

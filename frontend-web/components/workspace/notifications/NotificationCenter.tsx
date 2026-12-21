@@ -39,6 +39,7 @@ import {
   computeUnreadNotifications,
   detectNotificationTransitions,
   formatNotificationTimestamp,
+  isNotificationUnread,
   mergeNotificationEvents,
   NOTIFICATIONS_PAGE_SIZE,
   notificationHref,
@@ -184,6 +185,7 @@ export function NotificationCenter({
   const lastReadRef = useRef(lastReadAt);
   const readMarkersRef = useRef(readEventMarkers);
   const markReadSeqRef = useRef(0);
+  const pollOnceRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     scopeRef.current = scopeKey;
@@ -434,6 +436,7 @@ export function NotificationCenter({
       }
     };
 
+    pollOnceRef.current = pollOnce;
     void pollOnce();
     const interval = setInterval(() => {
       void pollOnce();
@@ -448,6 +451,7 @@ export function NotificationCenter({
 
     return () => {
       cancelled = true;
+      pollOnceRef.current = null;
       activeController?.abort();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -547,6 +551,14 @@ export function NotificationCenter({
     [events, lastReadAt, readEventMarkers],
   );
 
+  const handleToggleDropdown = () => {
+    const next = !isDropdownOpen;
+    setIsDropdownOpen(next);
+    if (next) {
+      void pollOnceRef.current?.();
+    }
+  };
+
   const openModal = () => {
     setIsDropdownOpen(false);
     void markNotificationsRead();
@@ -570,12 +582,12 @@ export function NotificationCenter({
           ref={triggerRef}
           id="notificationsButton"
           type="button"
-          aria-haspopup="dialog"
+          aria-haspopup="true"
           aria-expanded={isDropdownOpen}
           aria-controls="notificationsDropdown"
           aria-label="Notifications"
           title="Notifications"
-          onClick={() => setIsDropdownOpen((prev) => !prev)}
+          onClick={handleToggleDropdown}
           className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-control/40 bg-raised/40 text-ink transition-colors duration-150 hover:border-control hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent motion-reduce:transition-none"
         >
           <Bell className="size-5 shrink-0" aria-hidden="true" />
@@ -603,6 +615,7 @@ export function NotificationCenter({
               <span className="text-sm font-semibold text-ink">Notifications</span>
               <Button variant="subtle" size="sm"
                 id="notificationsMarkRead"
+                disabled={unreadCount === 0}
                 onClick={() => void markNotificationsRead()}
               >
                 Mark read
@@ -610,7 +623,10 @@ export function NotificationCenter({
             </div>
 
             {pollError && (
-              <div className="border-b border-rule bg-negative/10 px-4 py-2 text-xs text-negative">
+              <div
+                role="alert"
+                className="border-b border-rule bg-negative/10 px-4 py-2 text-xs text-negative"
+              >
                 {pollError}
               </div>
             )}
@@ -627,13 +643,18 @@ export function NotificationCenter({
                   const isCurrentBranch = Boolean(
                     currentBranchId && currentBranchId === item.branch_id,
                   );
+                  const isUnread = isNotificationUnread(item, lastReadAt, readEventMarkers);
                   return (
                     <li key={item.id}>
                       <Link
                         href={notificationHref(item)}
                         onClick={() => setIsDropdownOpen(false)}
-                        className={`block px-4 py-3 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent ${
-                          isCurrentBranch ? "bg-raised/25" : ""
+                        className={`block border-l-2 px-4 py-3 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent ${
+                          isUnread
+                            ? "border-accent bg-raised/35"
+                            : isCurrentBranch
+                              ? "border-transparent bg-raised/20"
+                              : "border-transparent"
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -780,7 +801,10 @@ export function NotificationCenter({
             />
 
             {pollError && (
-              <div className="border-b border-rule bg-negative/10 px-4 py-2.5 text-xs text-negative sm:px-5">
+              <div
+                role="alert"
+                className="border-b border-rule bg-negative/10 px-4 py-2.5 text-xs text-negative sm:px-5"
+              >
                 {pollError}
               </div>
             )}

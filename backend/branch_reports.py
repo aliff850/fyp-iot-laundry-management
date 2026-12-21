@@ -39,6 +39,11 @@ PERIOD_LABELS: dict[ReportPeriod, str] = {
     "all": "All-Time",
 }
 
+ANALYTICS_PERIOD_LABELS: dict[AnalyticsPeriod, str] = {
+    "day": "Today",
+    **PERIOD_LABELS,
+}
+
 INTERVAL_TO_PERIOD: dict[int, ReportPeriod] = {
     7: "week",
     14: "biweek",
@@ -299,7 +304,7 @@ def _extract_llm_facts(
     organization_name: str,
     scope: str,
     scope_label: str,
-    period: ReportPeriod,
+    period: AnalyticsPeriod,
     analytics: dict[str, Any],
     health: dict[str, Any],
 ) -> dict[str, Any]:
@@ -340,7 +345,7 @@ def _extract_llm_facts(
     facts: dict[str, Any] = {
         "organization_name": organization_name,
         "scope": "All Branches" if scope == "all" else scope_label,
-        "timeframe": PERIOD_LABELS[period],
+        "timeframe": ANALYTICS_PERIOD_LABELS[period],
         "health_score_pct": health.get("score"),
         "health_tier": health.get("label"),
         "estimated_revenue_myr": summary.get("estimated_revenue_myr", "0.00"),
@@ -407,12 +412,7 @@ def build_fallback_narrative(facts: dict[str, Any]) -> str:
     comp = facts.get("customer_reports") or {}
 
     if score is None:
-        return (
-            f"During the {timeframe} window for {scope}, no completed cycles, incidents, or customer "
-            "reports were recorded, so a health percentage score is currently unavailable. "
-            f"Estimated revenue stands at RM {revenue} across 0 completed cycles; verify gateway connectivity "
-            "or select a broader timeframe to evaluate operational performance."
-        )
+        return "No data available."
 
     opening = (
         f"During the {timeframe} period, {scope} recorded an overall health score of {score}% ({tier}), "
@@ -499,6 +499,14 @@ def _llm_settings() -> tuple[str | None, str | None, str, float, str | None]:
 
 def synthesize_report_narrative(facts: dict[str, Any]) -> dict[str, Any]:
     """Generate a single-paragraph executive summary via OpenAI-compatible open-source LLM or deterministic fallback."""
+    if facts.get("health_score_pct") is None:
+        return {
+            "summary": "No data available.",
+            "source": "rule_based",
+            "model": None,
+            "fallback_reason": None,
+        }
+
     base_url, api_key, model, timeout_seconds, config_reason = _llm_settings()
     fallback_summary = build_fallback_narrative(facts)
 

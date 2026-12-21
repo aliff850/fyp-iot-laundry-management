@@ -19,6 +19,9 @@ const int I2C_SDA_PIN = 21;
 const int I2C_SCL_PIN = 22;
 const int DHT_PIN = 18;
 const int MQ6_ANALOG_PIN = 34;
+const int BUZZER_PIN = 26;
+const uint8_t BUZZER_LEDC_CH = 0;
+#define BUZZER_ACTIVE_LOW false // set true only if module buzzes/warms while idle
 
 // --- Network & MQTT Configuration ---
 const char *WIFI_SSID = SPINSENSE_WIFI_SSID;
@@ -99,6 +102,40 @@ unsigned long eventBurstUntilMs = 0;
 volatile bool wifiNeedsReset = false;
 volatile bool publishTelemetryNow = false;
 String pendingTareAckId = "";
+String pendingBuzzerAckId = "";
+
+// --- Passive Buzzer Settings & State (NVS-persisted, Option A defaults) ---
+const float BUZZER_HYSTERESIS_V = 0.05f;
+const unsigned long BUZZER_ACK_CHIRP_MS = 60;
+const unsigned long BUZZER_WARN_ON_MS = 150;
+const unsigned long BUZZER_WARN_PERIOD_MS = 2000;
+const unsigned long BUZZER_ALARM_TOGGLE_MS = 250;
+const unsigned long BUZZER_DEFAULT_TEST_ALARM_MS = 2000;
+const uint32_t BUZZER_FREQ_ACK_HZ = 2500;
+const uint32_t BUZZER_FREQ_WARN_HZ = 1800;
+const uint32_t BUZZER_FREQ_ALARM_LOW_HZ = 2400;
+const uint32_t BUZZER_FREQ_ALARM_HIGH_HZ = 3200;
+
+enum BuzzerTestMode {
+  BUZZER_TEST_NONE = 0,
+  BUZZER_TEST_CHIRP = 1,
+  BUZZER_TEST_WARN = 2,
+  BUZZER_TEST_ALARM = 3
+};
+
+bool buzzerEnabled = true;
+float buzzerWarnV = 0.0f;  // 0.00 V = disabled until set via MQTT/Serial
+float buzzerAlarmV = 0.0f; // 0.00 V = disabled until set via MQTT/Serial
+String remoteBuzzerAlert = "none"; // "none" | "warning" | "alarm"
+bool localGasWarnActive = false;
+bool localGasAlarmActive = false;
+BuzzerTestMode buzzerTestMode = BUZZER_TEST_NONE;
+unsigned long buzzerTestStartedAt = 0;
+unsigned long buzzerTestUntilMs = 0;
+unsigned long buzzerAckUntilMs = 0;
+unsigned long buzzerPatternStartMs = 0;
+uint32_t buzzerLastFreqHz = 0;
+const char *buzzerStateStr = "off";
 
 // Monotonic sequence counter for Ingestion Worker deduplication (PRD TI-02)
 unsigned long telemetrySequence = 0;
@@ -287,6 +324,161 @@ bool extractJsonString(const String &body, const char *key, String &outValue) {
   return outValue.length() > 0;
 }
 
+bool extractJsonBool(const String &body, const char *key, bool &outValue) {
+  String needle = String("\"") + key + "\"";
+  int keyIdx = body.indexOf(needle);
+  if (keyIdx < 0) return false;
+  int idx = keyIdx + needle.length();
+  const int len = body.length();
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) idx++;
+  if (idx >= len || body[idx] != ':') return false;
+  idx++;
+  while (idx < len && (body[idx] == ' ' || body[idx] == '\t' || body[idx] == '\r' || body[idx] == '\n')) idx++;
+  if (body.startsWith("true", idx)) {
+    outValue = true;
+    return true;
+  }
+  if (body.startsWith("false", idx)) {
+    outValue = false;
+    return true;
+  }
+  return false;
+}
+
+void buzzerOff() {
+  if (buzzerLastFreqHz != 0) {
+    ledcWrite(BUZZER_LEDC_CH, BUZZER_ACTIVE_LOW ? 255 : 0);
+    buzzerLastFreqHz = 0;
+  }
+}
+
+void buzzerTone(uint32_t freqHz) {
+  if (freqHz == 0) {
+    buzzerOff();
+    return;
+  }
+  if (buzzerLastFreqHz != freqHz) {
+    ledcWriteTone(BUZZER_LEDC_CH, freqHz);
+    buzzerLastFreqHz = freqHz;
+  }
+}
+
+void triggerAckChirp() {
+  if (!buzzerEnabled) return;
+  buzzerAckUntilMs = millis() + BUZZER_ACK_CHIRP_MS;
+}
+
+bool isValidBuzzerThreshold(float value) {
+  return value == 0.0f || (isfinite(value) && value >= 0.05f && value <= 3.30f);
+}
+
+void startBuzzerTest(BuzzerTestMode mode, unsigned long durationMs = 0) {
+  if (mode == BUZZER_TEST_NONE) {
+    buzzerTestMode = BUZZER_TEST_NONE;
+    buzzerOff();
+    return;
+  }
+  if (!buzzerEnabled) {
+    Serial.println("[Buzzer] Test skipped: buzzer is muted.");
+    return;
+  }
+  unsigned long now = millis();
+  buzzerTestMode = mode;
+  buzzerTestStartedAt = now;
+  if (mode == BUZZER_TEST_CHIRP) {
+    buzzerTestUntilMs = now + BUZZER_ACK_CHIRP_MS;
+  } else if (mode == BUZZER_TEST_WARN) {
+    buzzerTestUntilMs = now + BUZZER_WARN_ON_MS;
+  } else {
+    unsigned long dur = durationMs > 0 ? durationMs : BUZZER_DEFAULT_TEST_ALARM_MS;
+    if (dur < 500UL) dur = 500UL;
+    if (dur > 5000UL) dur = 5000UL;
+    buzzerTestUntilMs = now + dur;
+  }
+  Serial.printf("[Buzzer] Starting test mode=%d duration=%lu ms\n",
+                static_cast<int>(mode), buzzerTestUntilMs - now);
+}
+
+void updateBuzzer(unsigned long nowMs, float gasVoltage) {
+  if (buzzerAlarmV >= 0.05f) {
+    if (!localGasAlarmActive && gasVoltage >= buzzerAlarmV) {
+      localGasAlarmActive = true;
+      buzzerPatternStartMs = nowMs;
+    } else if (localGasAlarmActive && gasVoltage < (buzzerAlarmV - BUZZER_HYSTERESIS_V)) {
+      localGasAlarmActive = false;
+    }
+  } else {
+    localGasAlarmActive = false;
+  }
+
+  if (buzzerWarnV >= 0.05f) {
+    if (!localGasWarnActive && gasVoltage >= buzzerWarnV) {
+      localGasWarnActive = true;
+      buzzerPatternStartMs = nowMs;
+    } else if (localGasWarnActive && gasVoltage < (buzzerWarnV - BUZZER_HYSTERESIS_V)) {
+      localGasWarnActive = false;
+    }
+  } else {
+    localGasWarnActive = false;
+  }
+
+  if (!buzzerEnabled) {
+    buzzerTestMode = BUZZER_TEST_NONE;
+    buzzerAckUntilMs = 0;
+    buzzerStateStr = "off";
+    buzzerOff();
+    return;
+  }
+
+  if (buzzerTestMode != BUZZER_TEST_NONE) {
+    if ((long)(buzzerTestUntilMs - nowMs) > 0) {
+      if (buzzerTestMode == BUZZER_TEST_CHIRP) {
+        buzzerStateStr = "test";
+        buzzerTone(BUZZER_FREQ_ACK_HZ);
+      } else if (buzzerTestMode == BUZZER_TEST_WARN) {
+        buzzerStateStr = "test";
+        buzzerTone(BUZZER_FREQ_WARN_HZ);
+      } else {
+        buzzerStateStr = "test_alarm";
+        bool highPhase = (((nowMs - buzzerTestStartedAt) / BUZZER_ALARM_TOGGLE_MS) & 1UL) != 0UL;
+        buzzerTone(highPhase ? BUZZER_FREQ_ALARM_HIGH_HZ : BUZZER_FREQ_ALARM_LOW_HZ);
+      }
+      return;
+    }
+    buzzerTestMode = BUZZER_TEST_NONE;
+    buzzerOff();
+  }
+
+  const bool autoMuted = (nodeMode == "maintenance");
+  const bool alarmActive = (remoteBuzzerAlert == "alarm") || (!autoMuted && localGasAlarmActive);
+  const bool warnActive = (remoteBuzzerAlert == "warning") || (!autoMuted && localGasWarnActive);
+
+  if (alarmActive) {
+    buzzerStateStr = "alarm";
+    bool highPhase = (((nowMs - buzzerPatternStartMs) / BUZZER_ALARM_TOGGLE_MS) & 1UL) != 0UL;
+    buzzerTone(highPhase ? BUZZER_FREQ_ALARM_HIGH_HZ : BUZZER_FREQ_ALARM_LOW_HZ);
+    return;
+  }
+
+  if (warnActive) {
+    buzzerStateStr = "warning";
+    unsigned long elapsed = (nowMs - buzzerPatternStartMs) % BUZZER_WARN_PERIOD_MS;
+    if (elapsed < BUZZER_WARN_ON_MS) {
+      buzzerTone(BUZZER_FREQ_WARN_HZ);
+    } else {
+      buzzerOff();
+    }
+    return;
+  }
+
+  buzzerStateStr = "off";
+  if ((long)(buzzerAckUntilMs - nowMs) > 0) {
+    buzzerTone(BUZZER_FREQ_ACK_HZ);
+    return;
+  }
+  buzzerOff();
+}
+
 void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   if (String(topic) != mqttModeTopic || length == 0) {
     return;
@@ -352,12 +544,112 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length) {
       if (extractJsonString(body, "tare_request_id", reqId)) {
         pendingTareAckId = reqId;
       }
+      triggerAckChirp();
       publishTelemetryNow = true;
       Serial.print("Remote tare complete. Saved NVS offset: ");
       Serial.println(newOffset);
     } else {
       Serial.println("Remote tare skipped: HX711 not ready within 500ms.");
     }
+  }
+
+  bool buzzerConfigChanged = false;
+  bool incomingBuzzerEnabled = buzzerEnabled;
+  if (extractJsonBool(body, "buzzer_enabled", incomingBuzzerEnabled)) {
+    if (incomingBuzzerEnabled != buzzerEnabled) {
+      buzzerEnabled = incomingBuzzerEnabled;
+      scalePrefs.putBool("bz_en", buzzerEnabled);
+      buzzerConfigChanged = true;
+      if (!buzzerEnabled) {
+        buzzerTestMode = BUZZER_TEST_NONE;
+        buzzerAckUntilMs = 0;
+        buzzerOff();
+      }
+      Serial.printf("[Buzzer] Remote buzzer_enabled=%s\n", buzzerEnabled ? "true" : "false");
+    }
+  }
+
+  float incomingWarnV = buzzerWarnV;
+  float incomingAlarmV = buzzerAlarmV;
+  bool hasWarnV = extractJsonFloat(body, "buzzer_warn_v", incomingWarnV);
+  bool hasAlarmV = extractJsonFloat(body, "buzzer_alarm_v", incomingAlarmV);
+  if (hasWarnV || hasAlarmV) {
+    float candidateWarn = hasWarnV ? roundf(incomingWarnV * 100.0f) / 100.0f : buzzerWarnV;
+    float candidateAlarm = hasAlarmV ? roundf(incomingAlarmV * 100.0f) / 100.0f : buzzerAlarmV;
+    bool validPair = isValidBuzzerThreshold(candidateWarn) &&
+                     isValidBuzzerThreshold(candidateAlarm) &&
+                     (candidateWarn == 0.0f || candidateAlarm == 0.0f || candidateAlarm >= candidateWarn);
+    if (validPair) {
+      if (hasWarnV && fabsf(candidateWarn - buzzerWarnV) > 0.001f) {
+        buzzerWarnV = candidateWarn;
+        scalePrefs.putFloat("bz_warn_v", buzzerWarnV);
+        buzzerConfigChanged = true;
+      }
+      if (hasAlarmV && fabsf(candidateAlarm - buzzerAlarmV) > 0.001f) {
+        buzzerAlarmV = candidateAlarm;
+        scalePrefs.putFloat("bz_alarm_v", buzzerAlarmV);
+        buzzerConfigChanged = true;
+      }
+      Serial.printf("[Buzzer] Thresholds warnV=%.2f alarmV=%.2f\n", buzzerWarnV, buzzerAlarmV);
+    } else {
+      Serial.printf("[Buzzer] Rejected invalid thresholds warnV=%.2f alarmV=%.2f\n",
+                    candidateWarn, candidateAlarm);
+    }
+  }
+
+  String alertMode;
+  if (extractJsonString(body, "buzzer_alert", alertMode)) {
+    alertMode.toLowerCase();
+    if (alertMode == "none" || alertMode == "off" || alertMode == "warning" || alertMode == "alarm") {
+      String normalized = (alertMode == "off") ? "none" : alertMode;
+      if (normalized != remoteBuzzerAlert) {
+        remoteBuzzerAlert = normalized;
+        buzzerPatternStartMs = millis();
+        Serial.printf("[Buzzer] Remote alert=%s\n", remoteBuzzerAlert.c_str());
+      }
+    }
+  }
+
+  float testMsRaw = static_cast<float>(BUZZER_DEFAULT_TEST_ALARM_MS);
+  unsigned long testDurationMs = BUZZER_DEFAULT_TEST_ALARM_MS;
+  if (extractJsonFloat(body, "buzzer_test_ms", testMsRaw) && isfinite(testMsRaw)) {
+    if (testMsRaw < 500.0f) testMsRaw = 500.0f;
+    if (testMsRaw > 5000.0f) testMsRaw = 5000.0f;
+    testDurationMs = static_cast<unsigned long>(testMsRaw);
+  }
+
+  bool testTriggered = false;
+  bool testAlarmFlag = false;
+  if (extractJsonBool(body, "buzzer_test_alarm", testAlarmFlag) && testAlarmFlag) {
+    startBuzzerTest(BUZZER_TEST_ALARM, testDurationMs);
+    testTriggered = true;
+  } else {
+    String testCmd;
+    if (extractJsonString(body, "buzzer_test", testCmd)) {
+      testCmd.toLowerCase();
+      if (testCmd == "stop" || testCmd == "off") {
+        startBuzzerTest(BUZZER_TEST_NONE);
+      } else if (testCmd == "chirp") {
+        startBuzzerTest(BUZZER_TEST_CHIRP);
+        testTriggered = true;
+      } else if (testCmd == "warning" || testCmd == "warn") {
+        startBuzzerTest(BUZZER_TEST_WARN);
+        testTriggered = true;
+      } else if (testCmd == "alarm") {
+        startBuzzerTest(BUZZER_TEST_ALARM, testDurationMs);
+        testTriggered = true;
+      }
+    }
+  }
+
+  String buzzerReqId;
+  bool hasBuzzerReqId = extractJsonString(body, "buzzer_request_id", buzzerReqId);
+  if (hasBuzzerReqId) {
+    pendingBuzzerAckId = buzzerReqId;
+    publishTelemetryNow = true;
+  }
+  if ((buzzerConfigChanged || hasBuzzerReqId) && !testTriggered) {
+    triggerAckChirp();
   }
 }
 
@@ -408,6 +700,12 @@ void setup() {
   delay(1000);
   Serial.println("\n--- SpinSense LPG Edge Node Starting ---");
 
+  // Initialize Passive Buzzer on GPIO26 (LEDC PWM)
+  ledcSetup(BUZZER_LEDC_CH, 2000, 8);
+  ledcAttachPin(BUZZER_PIN, BUZZER_LEDC_CH);
+  buzzerLastFreqHz = 1; // force buzzerOff() to write idle duty immediately
+  buzzerOff();
+
   // Configure ADC for MQ-6
   analogReadResolution(12);       // 0 - 4095
   analogSetAttenuation(ADC_11db); // Full-scale range up to ~3.3V
@@ -447,6 +745,16 @@ void setup() {
 
   scale.set_scale(CALIBRATION_FACTOR);
   scalePrefs.begin("spinsense", false);
+  buzzerEnabled = scalePrefs.getBool("bz_en", true);
+  buzzerWarnV = scalePrefs.getFloat("bz_warn_v", 0.0f);
+  buzzerAlarmV = scalePrefs.getFloat("bz_alarm_v", 0.0f);
+  if (!isValidBuzzerThreshold(buzzerWarnV)) buzzerWarnV = 0.0f;
+  if (!isValidBuzzerThreshold(buzzerAlarmV)) buzzerAlarmV = 0.0f;
+  if (buzzerWarnV > 0.0f && buzzerAlarmV > 0.0f && buzzerAlarmV < buzzerWarnV) {
+    buzzerAlarmV = buzzerWarnV;
+  }
+  Serial.printf("[Buzzer] GPIO%d ready (enabled=%s warnV=%.2f alarmV=%.2f)\n",
+                BUZZER_PIN, buzzerEnabled ? "on" : "off", buzzerWarnV, buzzerAlarmV);
   if (scalePrefs.getBool("has_tare", false)) {
     float savedTare = scalePrefs.getFloat("tare_kg", activeTareKg);
     if (isfinite(savedTare) && savedTare >= 0.0f && savedTare <= 200.0f) {
@@ -538,6 +846,51 @@ void handleSerialCommands(float grossKg) {
     Serial.printf("[Scale] offset=%ld cal=%.2f gross=%.2f tareKg=%.3f capKg=%.3f mode=%s\n",
                   scale.get_offset(), CALIBRATION_FACTOR, grossKg, activeTareKg,
                   activeCapacityKg, nodeMode.c_str());
+    Serial.printf("[Buzzer] enabled=%s state=%s warnV=%.2f alarmV=%.2f remote=%s\n",
+                  buzzerEnabled ? "on" : "off", buzzerStateStr,
+                  buzzerWarnV, buzzerAlarmV, remoteBuzzerAlert.c_str());
+  } else if (cmd == "BUZZER ON") {
+    buzzerEnabled = true;
+    scalePrefs.putBool("bz_en", true);
+    triggerAckChirp();
+    Serial.println("[Buzzer] Enabled (saved to NVS).");
+  } else if (cmd == "BUZZER OFF") {
+    buzzerEnabled = false;
+    scalePrefs.putBool("bz_en", false);
+    buzzerTestMode = BUZZER_TEST_NONE;
+    buzzerAckUntilMs = 0;
+    buzzerOff();
+    Serial.println("[Buzzer] Muted (saved to NVS).");
+  } else if (cmd == "BUZZER STOP") {
+    startBuzzerTest(BUZZER_TEST_NONE);
+    remoteBuzzerAlert = "none";
+    Serial.println("[Buzzer] Test/remote alert stopped.");
+  } else if (cmd == "TEST_ALARM" || cmd == "BUZZER TEST ALARM") {
+    startBuzzerTest(BUZZER_TEST_ALARM, BUZZER_DEFAULT_TEST_ALARM_MS);
+  } else if (cmd == "BUZZER TEST WARN" || cmd == "BUZZER TEST WARNING") {
+    startBuzzerTest(BUZZER_TEST_WARN);
+  } else if (cmd == "BUZZER TEST CHIRP") {
+    startBuzzerTest(BUZZER_TEST_CHIRP);
+  } else if (cmd.startsWith("BUZZER WARN ")) {
+    float v = cmd.substring(12).toFloat();
+    if (isValidBuzzerThreshold(v) && (v == 0.0f || buzzerAlarmV == 0.0f || v <= buzzerAlarmV)) {
+      buzzerWarnV = roundf(v * 100.0f) / 100.0f;
+      scalePrefs.putFloat("bz_warn_v", buzzerWarnV);
+      triggerAckChirp();
+      Serial.printf("[Buzzer] Saved warnV=%.2f V\n", buzzerWarnV);
+    } else {
+      Serial.println("[Buzzer] Invalid warnV (use 0 or 0.05..3.30, <= alarmV).");
+    }
+  } else if (cmd.startsWith("BUZZER ALARM ")) {
+    float v = cmd.substring(13).toFloat();
+    if (isValidBuzzerThreshold(v) && (v == 0.0f || buzzerWarnV == 0.0f || v >= buzzerWarnV)) {
+      buzzerAlarmV = roundf(v * 100.0f) / 100.0f;
+      scalePrefs.putFloat("bz_alarm_v", buzzerAlarmV);
+      triggerAckChirp();
+      Serial.printf("[Buzzer] Saved alarmV=%.2f V\n", buzzerAlarmV);
+    } else {
+      Serial.println("[Buzzer] Invalid alarmV (use 0 or 0.05..3.30, >= warnV).");
+    }
   }
 }
 
@@ -579,6 +932,7 @@ void loop() {
   static float percentage = 0.0f;
 
   handleSerialCommands(grossKg);
+  updateBuzzer(currentMillis, cachedGasVoltage);
 
   auto refreshScaleAndFuel = [&]() {
     if (scale.wait_ready_timeout(120)) {
@@ -676,11 +1030,13 @@ void loop() {
       telemetrySequence++;
 
       // Build JSON payload adhering to pi5/ingestion_worker.py schema
-      char payloadBuffer[640];
+      char payloadBuffer[832];
       char temperatureText[24];
       char humidityText[24];
       char voltageText[24], gasText[24], grossText[24], percentText[24];
       char tareAckClause[128] = "";
+      char buzzerAckClause[128] = "";
+      char buzzerStatusClause[128] = "";
       auto jsonNumber = [](float value, char *output, size_t length) {
         if (isfinite(value)) snprintf(output, length, "%.2f", value);
         else strcpy(output, "null");
@@ -696,12 +1052,20 @@ void loop() {
                  "\"tare_ack\":\"%s\",\"scale_offset\":%ld,",
                  pendingTareAckId.c_str(), scale.get_offset());
       }
+      if (pendingBuzzerAckId.length() > 0) {
+        snprintf(buzzerAckClause, sizeof(buzzerAckClause),
+                 "\"buzzer_ack\":\"%s\",",
+                 pendingBuzzerAckId.c_str());
+      }
+      snprintf(buzzerStatusClause, sizeof(buzzerStatusClause),
+               "\"buzzer\":{\"enabled\":%s,\"warn_v\":%.2f,\"alarm_v\":%.2f,\"state\":\"%s\"},",
+               buzzerEnabled ? "true" : "false", buzzerWarnV, buzzerAlarmV, buzzerStateStr);
       int payloadLength = snprintf(
           payloadBuffer, sizeof(payloadBuffer),
-          "{\"device_id\":\"%s\",\"boot_id\":\"%08lX\",%s\"quality\":{\"temperature_valid\":%s,\"humidity_valid\":%s,\"weight_valid\":%s},"
+          "{\"device_id\":\"%s\",\"boot_id\":\"%08lX\",%s%s%s\"quality\":{\"temperature_valid\":%s,\"humidity_valid\":%s,\"weight_valid\":%s},"
           "\"data\":{\"mq6_raw_adc\":%d,\"voltage\":%s,\"temperature\":%s,\"humidity\":%s,\"lpg_weight_kg\":%s,\"gross_weight_kg\":%s,"
           "\"lpg_percent\":%s,\"sequence\":%lu}}",
-          DEVICE_ID, static_cast<unsigned long>(bootId), tareAckClause,
+          DEVICE_ID, static_cast<unsigned long>(bootId), tareAckClause, buzzerAckClause, buzzerStatusClause,
           isnan(cachedTemp) ? "false" : "true",
           isnan(cachedHumidity) ? "false" : "true",
           (scaleReadingValid && isfinite(grossKg)) ? "true" : "false",
@@ -713,6 +1077,7 @@ void loop() {
       if (payloadLength > 0 && payloadLength < static_cast<int>(sizeof(payloadBuffer))) {
         if (mqttClient.publish(mqttTopic.c_str(), payloadBuffer)) {
           pendingTareAckId = "";
+          pendingBuzzerAckId = "";
           if (scaleReadingValid && isfinite(grossKg)) {
             lastPublishedGrossKg = grossKg;
           }

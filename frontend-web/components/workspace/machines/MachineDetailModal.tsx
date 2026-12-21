@@ -67,8 +67,10 @@ import {
   TimeframeSelect,
   type TimeframeOption,
 } from "@/components/workspace/common/TimeframeSelect";
+import { LpgBuzzerSettingsSection } from "@/components/workspace/lpg/LpgBuzzerSettingsSection";
 import type { LpgMaintenanceOption } from "@/components/workspace/common/ServiceAndIncidentModal";
 import type {
+  LpgAlertSettings,
   LpgStatisticsPayload,
   LpgStatisticsPeriod,
   SafetyNodeDevice,
@@ -103,7 +105,7 @@ export interface MachineStatisticsEvent {
 
 export interface MachineStatisticsPayload {
   source_id: string;
-  period: "day" | "week" | "month" | "all";
+  period: "day" | "week" | "biweek" | "month" | "all";
   summary: MachineStatisticsSummary;
   series: MachineStatisticsSeriesRow[];
   events: MachineStatisticsEvent[];
@@ -120,7 +122,7 @@ export interface MachineDetailModalProps {
   schedules?: MaintenanceScheduleItem[];
   onFetchStatistics?: (
     sourceId: string,
-    period: "day" | "week" | "month" | "all",
+    period: "day" | "week" | "biweek" | "month" | "all",
   ) => Promise<MachineStatisticsPayload | null>;
   onOpenServiceModal?: (machine: RemoteMachine) => void;
   onClose: () => void;
@@ -141,9 +143,9 @@ const COMMAND_ACTIONS = [
   "stop",
 ] as const;
 
-type HistoryPeriod = "today" | "week" | "month" | "all";
+type HistoryPeriod = "today" | "week" | "biweek" | "month" | "all";
 type StatsMetric = "cycles" | "running" | "revenue";
-type StatsPeriod = "day" | "week" | "month" | "all";
+type StatsPeriod = "day" | "week" | "biweek" | "month" | "all";
 
 type PendingMachineConfirm =
   | { kind: "start"; programId: string }
@@ -250,6 +252,8 @@ function filterCommandsByPeriod(
     cutoffMs = startOfDay.getTime();
   } else if (period === "week") {
     cutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  } else if (period === "biweek") {
+    cutoffMs = now.getTime() - 14 * 24 * 60 * 60 * 1000;
   } else {
     cutoffMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
   }
@@ -1690,6 +1694,7 @@ export function MachineDetailModal({
                 >
                   <option value="today">Today</option>
                   <option value="week">Past 7 days</option>
+                  <option value="biweek">Past 14 days</option>
                   <option value="month">Past 30 days</option>
                   <option value="all">All time</option>
                 </Select>
@@ -1798,6 +1803,7 @@ export function MachineDetailModal({
               >
                 <option value="day">Today</option>
                 <option value="week">Past 7 days</option>
+                <option value="biweek">Past 14 days</option>
                 <option value="month">Past 30 days</option>
                 <option value="all">All time</option>
               </Select>
@@ -2222,6 +2228,8 @@ export type LpgStatsPeriod = LpgStatisticsPeriod;
 export interface LpgDetailModalProps {
   device: SafetyNodeDevice | null;
   branchId: string;
+  alertSettings?: LpgAlertSettings | null;
+  actorName?: string;
   onFetchStatistics?: (
     sourceId: string,
     period: LpgStatisticsPeriod,
@@ -2230,6 +2238,7 @@ export interface LpgDetailModalProps {
     device: SafetyNodeDevice,
     initialOption?: LpgMaintenanceOption,
   ) => void;
+  onBuzzerUpdated?: () => Promise<void> | void;
   onDeviceRenamed?: (sourceId: string, label: string) => void;
   onClose: () => void;
 }
@@ -2243,6 +2252,7 @@ const LPG_METRIC_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsMetric>> = [
 const LPG_PERIOD_OPTIONS: ReadonlyArray<TimeframeOption<LpgStatsPeriod>> = [
   { value: "day", label: "Today" },
   { value: "week", label: "Past 7 days" },
+  { value: "biweek", label: "Past 14 days" },
   { value: "month", label: "Past 30 days" },
   { value: "all", label: "All time" },
 ];
@@ -2258,8 +2268,11 @@ function formatLpgMetric(value: number | null | undefined, digits = 1): string {
 export function LpgDetailModal({
   device,
   branchId,
+  alertSettings,
+  actorName,
   onFetchStatistics,
   onOpenServiceModal,
+  onBuzzerUpdated,
   onDeviceRenamed,
   onClose,
 }: LpgDetailModalProps) {
@@ -2757,6 +2770,20 @@ export function LpgDetailModal({
             )}
           </div>
         </section>
+
+        {/* Direct Local Buzzer Alarm Settings (no maintenance mode required) */}
+        <LpgBuzzerSettingsSection
+          branchId={branchId}
+          device={device}
+          alertSettings={alertSettings}
+          actorName={actorName}
+          onOpenGasCalibration={
+            onOpenServiceModal
+              ? () => onOpenServiceModal(device, "gas_calibration")
+              : undefined
+          }
+          onUpdated={onBuzzerUpdated}
+        />
 
         {/* Dedicated Maintenance / Log Service Section */}
         <section className="space-y-4 rounded-xl border border-line bg-surface p-4">

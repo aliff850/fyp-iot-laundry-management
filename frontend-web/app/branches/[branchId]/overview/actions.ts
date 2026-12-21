@@ -11,9 +11,9 @@ import {
 } from "@/lib/auth/business";
 
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-const ALLOWED_PERIODS = new Set<OverviewAnalyticsPeriod>(["day", "week", "month", "all"]);
+const ALLOWED_PERIODS = new Set<OverviewAnalyticsPeriod>(["day", "week", "biweek", "month", "all"]);
 const ALLOWED_RECORD_SCOPES = new Set<BranchRecordsScope>(["lpg", "env", "machines"]);
-const ALLOWED_RECORD_PERIODS = new Set<BranchRecordsPeriod>(["all", "today", "week", "month"]);
+const ALLOWED_RECORD_PERIODS = new Set<BranchRecordsPeriod>(["all", "today", "week", "biweek", "month"]);
 
 export type FetchOverviewAnalyticsResult =
   | { ok: true; data: BranchOverviewAnalytics }
@@ -21,13 +21,14 @@ export type FetchOverviewAnalyticsResult =
 
 export async function fetchBranchOverviewAnalytics(
   branchId: string,
-  period: OverviewAnalyticsPeriod
+  period: OverviewAnalyticsPeriod,
+  useLlm = false
 ): Promise<FetchOverviewAnalyticsResult> {
   if (!UUID_REGEX.test(branchId)) {
     return { ok: false, status: 400, message: "Invalid branch identifier." };
   }
-  const safePeriod: OverviewAnalyticsPeriod = ALLOWED_PERIODS.has(period) ? period : "day";
-  const result = await getBranchOverviewAnalytics(branchId, safePeriod);
+  const safePeriod: OverviewAnalyticsPeriod = ALLOWED_PERIODS.has(period) ? period : "week";
+  const result = await getBranchOverviewAnalytics(branchId, safePeriod, useLlm);
   if (!result.ok) {
     return { ok: false, status: result.status, message: result.message };
   }

@@ -199,7 +199,7 @@ def upload_machine_cycles(body: EdgeCycleBatch, gateway=Depends(_gateway)):
 def machine_statistics(
     branch_id: UUID,
     source_id: str,
-    period: Literal["day", "week", "month", "all"] = "week",
+    period: Literal["day", "week", "biweek", "month", "all"] = "week",
     user=Depends(_user),
 ):
     zone = ZoneInfo("Asia/Kuala_Lumpur")
@@ -207,7 +207,7 @@ def machine_statistics(
     first = (
         None
         if period == "all"
-        else today - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        else today - timedelta(days={"day": 1, "week": 7, "biweek": 14, "month": 30}[period] - 1)
     )
     start = (
         None

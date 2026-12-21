@@ -10,10 +10,14 @@ import {
   getLpgMaintenanceStatus,
   setLpgTareWeight,
   startLpgServiceMaintenance,
+  testLpgBuzzer,
   updateLpgAlertSettings,
+  updateLpgBuzzerSettings,
   updateLpgNodeLabel,
   zeroLpgEmptyScale,
   type LpgAlertSettingsPayload,
+  type LpgBuzzerSettingsPayload,
+  type LpgBuzzerTestPayload,
   type LpgCompleteServiceMaintenancePayload,
   type LpgGasBaselinePayload,
   type LpgStartServiceMaintenancePayload,
@@ -180,4 +184,30 @@ export async function updateBranchLpgAlertSettings(
     revalidatePath(`/branches/${branchId}/alerts`);
   }
   return result;
+}
+
+export async function updateBranchLpgBuzzerSettings(
+  branchId: string,
+  sourceId: string,
+  payload: LpgBuzzerSettingsPayload,
+) {
+  if (!validBranch(branchId) || !validSource(sourceId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  }
+  const result = await updateLpgBuzzerSettings(branchId, sourceId, payload);
+  if (result.ok) {
+    revalidatePath(`/branches/${branchId}/lpg`);
+  }
+  return result;
+}
+
+export async function testBranchLpgBuzzer(
+  branchId: string,
+  sourceId: string,
+  payload: LpgBuzzerTestPayload,
+) {
+  if (!validBranch(branchId) || !validSource(sourceId)) {
+    return { ok: false as const, status: 400, message: "Invalid branch or LPG node identity." };
+  }
+  return testLpgBuzzer(branchId, sourceId, payload);
 }

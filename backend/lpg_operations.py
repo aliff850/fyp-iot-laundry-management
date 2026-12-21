@@ -23,7 +23,7 @@ STALE_WINDOW_SECONDS = 90
 LPG_COMMAND_TTL_SECONDS = 45
 DEFAULT_STABILITY_TOLERANCE_KG = 0.25
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
-LpgStatsPeriod = Literal["day", "week", "month", "all"]
+LpgStatsPeriod = Literal["day", "week", "biweek", "month", "all"]
 SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 TELEMETRY_KEYS = (
     "lpg_weight_kg",
@@ -330,6 +330,29 @@ def _serialize_lpg_config(row: dict[str, Any], branch_alert_settings: dict[str, 
         "cylinder_tare_kg": _finite_number(row.get("cylinder_tare_kg")),
         "rated_capacity_kg": rated_cap,
         "stability_tolerance_kg": _finite_number(row.get("stability_tolerance_kg")) or DEFAULT_STABILITY_TOLERANCE_KG,
+        "buzzer_enabled": True if row.get("buzzer_enabled") is None else bool(row.get("buzzer_enabled")),
+        "buzzer_match_branch": True if row.get("buzzer_match_branch") is None else bool(row.get("buzzer_match_branch")),
+        "buzzer_warn_ppm": _finite_number(row.get("buzzer_warn_ppm")),
+        "buzzer_crit_ppm": _finite_number(row.get("buzzer_crit_ppm")),
+        "buzzer_warn_v": _finite_number(row.get("buzzer_warn_v")),
+        "buzzer_alarm_v": _finite_number(row.get("buzzer_alarm_v")),
+    }
+
+
+def _extract_buzzer_status(obs: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(obs, dict):
+        return None
+    quality = obs.get("quality")
+    raw = quality.get("buzzer") if isinstance(quality, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    state_raw = str(raw.get("state") or "off").strip().lower()
+    state = state_raw if state_raw in ("off", "warning", "alarm", "test", "test_alarm") else "off"
+    return {
+        "enabled": bool(raw.get("enabled", True)),
+        "warn_v": _finite_number(raw.get("warn_v")),
+        "alarm_v": _finite_number(raw.get("alarm_v")),
+        "state": state,
     }
 
 
@@ -417,6 +440,9 @@ def load_branch_safety_nodes(
                   cfg.mq6_ro_kohm, cfg.mq6_baseline_v, cfg.gas_warn_ppm, cfg.gas_crit_ppm,
                   cfg.cylinder_tare_kg, cfg.rated_capacity_kg as cfg_rated_capacity_kg,
                   cfg.stability_tolerance_kg,
+                  cfg.buzzer_enabled, cfg.buzzer_match_branch,
+                  cfg.buzzer_warn_ppm, cfg.buzzer_crit_ppm,
+                  cfg.buzzer_warn_v, cfg.buzzer_alarm_v,
                   ms.session_id as maintenance_session_id,
                   ms.session_kind as maintenance_session_kind,
                   ms.incident_id as maintenance_incident_id,
@@ -530,6 +556,7 @@ def load_branch_safety_nodes(
             "maintenance_mode": is_maint,
             "maintenance_session": maint_session,
             "lpg_config": lpg_cfg,
+            "buzzer_status": _extract_buzzer_status(obs),
             "pending_command": pending_command,
             "gas_interpretation": _gas_interpretation_from_observation(
                 obs,
@@ -692,6 +719,30 @@ class LpgAlertSettingsRequest(BaseModel):
         return self
 
 
+class LpgBuzzerSettingsRequest(BaseModel):
+    request_id: UUID
+    enabled: bool = True
+    match_branch: bool = True
+    warn_ppm: float | None = Field(default=None, gt=0.0, le=10000.0)
+    crit_ppm: float | None = Field(default=None, gt=0.0, le=20000.0)
+    updated_by: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_buzzer_thresholds(self):
+        if not self.match_branch:
+            if self.warn_ppm is None or self.crit_ppm is None:
+                raise ValueError("Enter both warning and critical PPM thresholds when not matching branch settings")
+            if self.crit_ppm <= self.warn_ppm:
+                raise ValueError("Critical buzzer threshold must exceed warning threshold")
+        return self
+
+
+class LpgBuzzerTestRequest(BaseModel):
+    request_id: UUID
+    mode: Literal["chirp", "warning", "alarm", "stop"] = "chirp"
+    duration_ms: int = Field(default=2000, ge=500, le=5000)
+
+
 class EdgeLpgCommandResult(BaseModel):
     command_id: UUID
     status: Literal["succeeded", "failed", "expired", "unknown"]
@@ -713,6 +764,12 @@ class EdgeLpgNodeConfigSync(BaseModel):
     cylinder_tare_kg: float | None = None
     rated_capacity_kg: float | None = None
     stability_tolerance_kg: float = Field(default=0.25, gt=0.0, le=10.0)
+    buzzer_enabled: bool | None = None
+    buzzer_match_branch: bool | None = None
+    buzzer_warn_ppm: float | None = Field(default=None, gt=0.0, le=10000.0)
+    buzzer_crit_ppm: float | None = Field(default=None, gt=0.0, le=20000.0)
+    buzzer_warn_v: float | None = Field(default=None, ge=0.0, le=3.30)
+    buzzer_alarm_v: float | None = Field(default=None, ge=0.0, le=3.30)
     updated_by: str | None = Field(default=None, max_length=80)
 
 
@@ -1409,6 +1466,78 @@ def zero_lpg_empty_scale(branch_id: UUID, source_id: str, body: LpgZeroEmptyScal
     return resp
 
 
+@router.post("/branches/{branch_id}/lpg/{source_id}/buzzer-settings", status_code=202)
+def update_lpg_buzzer_settings(branch_id: UUID, source_id: str, body: LpgBuzzerSettingsRequest, user=Depends(_user)):
+    source_id = _validate_source_id(source_id)
+    with _database() as conn:
+        member, _ = _authorize_lpg_access(
+            conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
+        )
+        organization_id = member["organization_id"]
+        device = _load_lpg_device_for_branch(conn, organization_id, branch_id, source_id, for_update=True)
+        actor_label = _actor_label(conn, user["id"], body.updated_by)
+
+        if body.enabled:
+            cfg_row = conn.execute(
+                "select mq6_ro_kohm from public.lpg_node_config where device_id=%s",
+                (device["id"],),
+            ).fetchone()
+            if not cfg_row or _finite_number(cfg_row.get("mq6_ro_kohm")) is None:
+                raise HTTPException(
+                    422,
+                    "Calibrate the MQ-6 gas baseline before syncing PPM buzzer thresholds.",
+                )
+
+        args: dict[str, Any] = {
+            "enabled": bool(body.enabled),
+            "match_branch": bool(body.match_branch),
+            "warn_ppm": None if body.match_branch else round(float(body.warn_ppm), 1),
+            "crit_ppm": None if body.match_branch else round(float(body.crit_ppm), 1),
+            "updated_by": actor_label,
+        }
+        resp, _created = _enqueue_lpg_command(
+            conn,
+            request_id=body.request_id,
+            device=device,
+            organization_id=organization_id,
+            branch_id=branch_id,
+            action="update_buzzer_settings",
+            arguments=args,
+            actor_user_id=user["id"],
+            actor_label=actor_label,
+        )
+    return resp
+
+
+@router.post("/branches/{branch_id}/lpg/{source_id}/buzzer-test", status_code=202)
+def test_lpg_buzzer(branch_id: UUID, source_id: str, body: LpgBuzzerTestRequest, user=Depends(_user)):
+    source_id = _validate_source_id(source_id)
+    with _database() as conn:
+        member, _ = _authorize_lpg_access(
+            conn, user["id"], branch_id, ("owner", "branch_manager", "lpg_maintenance")
+        )
+        organization_id = member["organization_id"]
+        device = _load_lpg_device_for_branch(conn, organization_id, branch_id, source_id, for_update=True)
+        actor_label = _actor_label(conn, user["id"], None)
+        args: dict[str, Any] = {
+            "mode": body.mode,
+            "duration_ms": int(body.duration_ms),
+            "updated_by": actor_label,
+        }
+        resp, _created = _enqueue_lpg_command(
+            conn,
+            request_id=body.request_id,
+            device=device,
+            organization_id=organization_id,
+            branch_id=branch_id,
+            action="test_buzzer",
+            arguments=args,
+            actor_user_id=user["id"],
+            actor_label=actor_label,
+        )
+    return resp
+
+
 @router.get("/branches/{branch_id}/lpg/{source_id}/commands/{command_id}")
 def get_lpg_command_status(branch_id: UUID, source_id: str, command_id: UUID, user=Depends(_user)):
     source_id = _validate_source_id(source_id)
@@ -1756,6 +1885,46 @@ def report_edge_lpg_command_result(body: EdgeLpgCommandResult, gateway=Depends(_
                         cmd["actor_user_id"],
                     ),
                 )
+            elif action == "update_buzzer_settings":
+                bz_enabled = bool(result_payload.get("buzzer_enabled", args.get("enabled", True)))
+                bz_match = bool(result_payload.get("buzzer_match_branch", args.get("match_branch", True)))
+                bz_warn_ppm = None if bz_match else _finite_number(result_payload.get("buzzer_warn_ppm", args.get("warn_ppm")))
+                bz_crit_ppm = None if bz_match else _finite_number(result_payload.get("buzzer_crit_ppm", args.get("crit_ppm")))
+                bz_warn_v = _finite_number(result_payload.get("buzzer_warn_v"))
+                bz_alarm_v = _finite_number(result_payload.get("buzzer_alarm_v"))
+                updated_by = _clean_label(cmd.get("actor_label"), "Operator")
+                conn.execute(
+                    """insert into public.lpg_node_config
+                       (device_id, organization_id, branch_id, gateway_id, source_id,
+                        buzzer_enabled, buzzer_match_branch, buzzer_warn_ppm, buzzer_crit_ppm,
+                        buzzer_warn_v, buzzer_alarm_v, updated_by_label, updated_by_user_id, updated_at)
+                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                       on conflict (device_id) do update set
+                           buzzer_enabled=excluded.buzzer_enabled,
+                           buzzer_match_branch=excluded.buzzer_match_branch,
+                           buzzer_warn_ppm=excluded.buzzer_warn_ppm,
+                           buzzer_crit_ppm=excluded.buzzer_crit_ppm,
+                           buzzer_warn_v=excluded.buzzer_warn_v,
+                           buzzer_alarm_v=excluded.buzzer_alarm_v,
+                           updated_by_label=excluded.updated_by_label,
+                           updated_by_user_id=excluded.updated_by_user_id,
+                           updated_at=now()""",
+                    (
+                        cmd["device_id"],
+                        cmd["organization_id"],
+                        cmd["branch_id"],
+                        cmd["gateway_id"],
+                        cmd["source_id"],
+                        bz_enabled,
+                        bz_match,
+                        bz_warn_ppm,
+                        bz_crit_ppm,
+                        bz_warn_v,
+                        bz_alarm_v,
+                        updated_by,
+                        cmd["actor_user_id"],
+                    ),
+                )
 
             conn.execute(
                 """update public.lpg_commands
@@ -1825,8 +1994,10 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                    (device_id, organization_id, branch_id, gateway_id, source_id,
                     mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm, mq6_baseline_v,
                     gas_warn_ppm, gas_crit_ppm,
-                    cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg, updated_by_label, updated_at)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                    cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg,
+                    buzzer_enabled, buzzer_match_branch, buzzer_warn_ppm, buzzer_crit_ppm,
+                    buzzer_warn_v, buzzer_alarm_v, updated_by_label, updated_at)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
                    on conflict (device_id) do update set
                        mq6_vcc_v=excluded.mq6_vcc_v,
                        mq6_rl_kohm=excluded.mq6_rl_kohm,
@@ -1836,6 +2007,20 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                        cylinder_tare_kg=coalesce(excluded.cylinder_tare_kg, public.lpg_node_config.cylinder_tare_kg),
                        rated_capacity_kg=coalesce(excluded.rated_capacity_kg, public.lpg_node_config.rated_capacity_kg),
                        stability_tolerance_kg=excluded.stability_tolerance_kg,
+                       buzzer_enabled=coalesce(excluded.buzzer_enabled, public.lpg_node_config.buzzer_enabled),
+                       buzzer_match_branch=coalesce(excluded.buzzer_match_branch, public.lpg_node_config.buzzer_match_branch),
+                       buzzer_warn_ppm=case
+                           when excluded.buzzer_match_branch is true then null
+                           when excluded.buzzer_match_branch is false then excluded.buzzer_warn_ppm
+                           else public.lpg_node_config.buzzer_warn_ppm
+                       end,
+                       buzzer_crit_ppm=case
+                           when excluded.buzzer_match_branch is true then null
+                           when excluded.buzzer_match_branch is false then excluded.buzzer_crit_ppm
+                           else public.lpg_node_config.buzzer_crit_ppm
+                       end,
+                       buzzer_warn_v=coalesce(excluded.buzzer_warn_v, public.lpg_node_config.buzzer_warn_v),
+                       buzzer_alarm_v=coalesce(excluded.buzzer_alarm_v, public.lpg_node_config.buzzer_alarm_v),
                        updated_by_label=coalesce(excluded.updated_by_label, public.lpg_node_config.updated_by_label),
                        updated_at=now()""",
                 (
@@ -1854,6 +2039,12 @@ def sync_edge_lpg_state(body: EdgeLpgStateSyncRequest, gateway=Depends(_gateway)
                     cfg.cylinder_tare_kg,
                     cfg.rated_capacity_kg,
                     cfg.stability_tolerance_kg,
+                    True if cfg.buzzer_enabled is None else cfg.buzzer_enabled,
+                    True if cfg.buzzer_match_branch is None else cfg.buzzer_match_branch,
+                    cfg.buzzer_warn_ppm,
+                    cfg.buzzer_crit_ppm,
+                    cfg.buzzer_warn_v,
+                    cfg.buzzer_alarm_v,
                     _clean_label(cfg.updated_by, "Local staff") if cfg.updated_by else None,
                 ),
             )
@@ -2047,7 +2238,7 @@ def aggregate_lpg_device_statistics(
     first_day = (
         None
         if period == "all"
-        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        else today_myt - timedelta(days={"day": 1, "week": 7, "biweek": 14, "month": 30}[period] - 1)
     )
     start_utc = (
         None
@@ -2262,7 +2453,7 @@ def get_lpg_device_statistics(
     first_day = (
         None
         if period == "all"
-        else today_myt - timedelta(days={"day": 1, "week": 7, "month": 30}[period] - 1)
+        else today_myt - timedelta(days={"day": 1, "week": 7, "biweek": 14, "month": 30}[period] - 1)
     )
     start_utc = (
         None

@@ -336,19 +336,36 @@ class EdgeSyncWorker:
             return
         read_conn = self.get_state_db_connection()
         with read_conn.cursor() as cursor:
-            cursor.execute(
-                """SELECT c.source_id, c.mq6_vcc_v, c.mq6_rl_kohm, c.mq6_divider_ratio,
-                          c.mq6_ro_kohm, c.mq6_baseline_v, c.gas_warn_ppm, c.gas_crit_ppm,
-                          c.cylinder_tare_kg, c.rated_capacity_kg, c.stability_tolerance_kg, c.updated_by
-                   FROM lpg_node_config c
-                   JOIN device_registry d
-                     ON d.gateway_id=c.gateway_id AND d.source_id=c.source_id
-                   WHERE c.gateway_id=%s
-                     AND d.status IN ('active', 'maintenance')
-                     AND d.cloud_sync_state='synced'
-                   ORDER BY c.source_id ASC""",
-                (self.gateway_id,),
-            )
+            try:
+                cursor.execute(
+                    """SELECT c.source_id, c.mq6_vcc_v, c.mq6_rl_kohm, c.mq6_divider_ratio,
+                              c.mq6_ro_kohm, c.mq6_baseline_v, c.gas_warn_ppm, c.gas_crit_ppm,
+                              c.cylinder_tare_kg, c.rated_capacity_kg, c.stability_tolerance_kg, c.updated_by,
+                              c.buzzer_enabled, c.buzzer_match_branch, c.buzzer_warn_ppm, c.buzzer_crit_ppm,
+                              c.buzzer_warn_v, c.buzzer_alarm_v
+                       FROM lpg_node_config c
+                       JOIN device_registry d
+                         ON d.gateway_id=c.gateway_id AND d.source_id=c.source_id
+                       WHERE c.gateway_id=%s
+                         AND d.status IN ('active', 'maintenance')
+                         AND d.cloud_sync_state='synced'
+                       ORDER BY c.source_id ASC""",
+                    (self.gateway_id,),
+                )
+            except Exception:
+                cursor.execute(
+                    """SELECT c.source_id, c.mq6_vcc_v, c.mq6_rl_kohm, c.mq6_divider_ratio,
+                              c.mq6_ro_kohm, c.mq6_baseline_v, c.gas_warn_ppm, c.gas_crit_ppm,
+                              c.cylinder_tare_kg, c.rated_capacity_kg, c.stability_tolerance_kg, c.updated_by
+                       FROM lpg_node_config c
+                       JOIN device_registry d
+                         ON d.gateway_id=c.gateway_id AND d.source_id=c.source_id
+                       WHERE c.gateway_id=%s
+                         AND d.status IN ('active', 'maintenance')
+                         AND d.cloud_sync_state='synced'
+                       ORDER BY c.source_id ASC""",
+                    (self.gateway_id,),
+                )
             cfg_rows = cursor.fetchall()
             cursor.execute(
                 """SELECT s.session_id, s.source_id, s.status, s.session_kind, s.incident_id,
@@ -650,6 +667,95 @@ class EdgeSyncWorker:
             except Exception:
                 pass
 
+    def _dispatch_buzzer_mqtt(
+        self,
+        source_id: str,
+        wire_fields: Dict[str, Any],
+        command_id: str,
+        timeout_seconds: float = 12.0,
+    ) -> Tuple[str, Optional[str], Dict[str, Any]]:
+        if mqtt is None:
+            return "failed", "MQTT client library is unavailable on gateway", {}
+        broker = os.getenv("MQTT_BROKER", os.getenv("SPINSENSE_MQTT_HOST", "10.42.0.1"))
+        port = int(os.getenv("MQTT_PORT", "1883"))
+        username = os.getenv("MQTT_USERNAME", "")
+        password = os.getenv("MQTT_PASSWORD", "")
+
+        ack_event = threading.Event()
+        ack_payload: Dict[str, Any] = {}
+        connected_event = threading.Event()
+        sub_topic = f"local/devices/{source_id}/telemetry"
+        pub_topic = f"local/devices/{source_id}/mode"
+
+        try:
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        except AttributeError:
+            client = mqtt.Client()
+
+        if username:
+            client.username_pw_set(username, password)
+
+        def on_connect(cli, userdata, flags, rc, *args):
+            code = getattr(rc, "value", rc)
+            if code == 0:
+                cli.subscribe(sub_topic, qos=1)
+                connected_event.set()
+
+        def on_message(cli, userdata, msg):
+            if msg.topic != sub_topic:
+                return
+            try:
+                parsed = json.loads(msg.payload.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return
+            if not isinstance(parsed, dict) or parsed.get("buzzer_ack") != command_id:
+                return
+            ack_payload.clear()
+            bz = lpg_interpreter.normalize_buzzer_telemetry(parsed.get("buzzer"))
+            if bz is not None:
+                ack_payload["hardware_buzzer"] = bz
+            ack_event.set()
+
+        client.on_connect = on_connect
+        client.on_message = on_message
+
+        try:
+            client.connect(broker, port, keepalive=15)
+            client.loop_start()
+            if not connected_event.wait(timeout=2.0):
+                return "failed", "Could not connect to gateway MQTT broker", {}
+            payload_obj = dict(wire_fields)
+            payload_obj["buzzer_request_id"] = command_id
+            wire_cmd = json.dumps(payload_obj, separators=(",", ":"))
+            info = client.publish(pub_topic, wire_cmd, qos=1, retain=False)
+            info.wait_for_publish(timeout=2.0)
+            if self.branch_id:
+                client.publish(
+                    f"branches/{self.branch_id}/devices/{source_id}/mode",
+                    wire_cmd,
+                    qos=1,
+                    retain=False,
+                )
+            if ack_event.wait(timeout=max(1.0, float(timeout_seconds))):
+                return "succeeded", None, ack_payload
+            return (
+                "failed",
+                "LPG node did not confirm buzzer command; verify Wi-Fi, MQTT, and firmware.",
+                {},
+            )
+        except Exception as err:
+            logger.warning("Buzzer MQTT dispatch error: %s", type(err).__name__)
+            return "failed", f"Buzzer MQTT error ({type(err).__name__})", {}
+        finally:
+            try:
+                client.loop_stop()
+            except Exception:
+                pass
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+
     def _execute_lpg_command(
         self, command: Dict[str, Any]
     ) -> Tuple[str, Optional[str], Dict[str, Any]]:
@@ -672,14 +778,26 @@ class EdgeSyncWorker:
                     conn.rollback()
                     return "failed", "Approved LPG node not found on gateway", {}
 
-                cursor.execute(
-                    """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm,
-                              mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
-                              cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg
-                       FROM lpg_node_config
-                       WHERE gateway_id=%s AND source_id=%s""",
-                    (self.gateway_id, source_id),
-                )
+                try:
+                    cursor.execute(
+                        """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm,
+                                  mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
+                                  cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg,
+                                  buzzer_enabled, buzzer_match_branch, buzzer_warn_ppm, buzzer_crit_ppm,
+                                  buzzer_warn_v, buzzer_alarm_v
+                           FROM lpg_node_config
+                           WHERE gateway_id=%s AND source_id=%s""",
+                        (self.gateway_id, source_id),
+                    )
+                except Exception:
+                    cursor.execute(
+                        """SELECT mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio, mq6_ro_kohm,
+                                  mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
+                                  cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg
+                           FROM lpg_node_config
+                           WHERE gateway_id=%s AND source_id=%s""",
+                        (self.gateway_id, source_id),
+                    )
                 cfg_row = cursor.fetchone()
                 cfg = lpg_interpreter.normalize_node_config(cfg_row)
 
@@ -1058,6 +1176,126 @@ class EdgeSyncWorker:
                     conn.rollback()
                     return self._dispatch_zero_empty_scale_mqtt(source_id, str(command["command_id"]))
 
+                if action == "update_buzzer_settings":
+                    enabled = bool(args.get("enabled", True))
+                    match_branch = bool(args.get("match_branch", True))
+                    warn_ppm_arg = lpg_interpreter.finite_float(args.get("warn_ppm")) if args.get("warn_ppm") is not None else None
+                    crit_ppm_arg = lpg_interpreter.finite_float(args.get("crit_ppm")) if args.get("crit_ppm") is not None else None
+                    updated_by = str(args.get("updated_by") or "Cloud operator")[:80]
+                    if not match_branch:
+                        if warn_ppm_arg is None or warn_ppm_arg <= 0 or crit_ppm_arg is None or crit_ppm_arg <= warn_ppm_arg:
+                            conn.rollback()
+                            return "failed", "Custom buzzer thresholds require critical PPM > warning PPM > 0", {}
+                    gw_alert_row = None
+                    try:
+                        cursor.execute(
+                            """SELECT lpg_gas_warn_ppm, lpg_gas_crit_ppm, lpg_low_warn_kg, lpg_low_crit_kg
+                               FROM gateway_configuration WHERE gateway_id=%s""",
+                            (self.gateway_id,),
+                        )
+                        grow = cursor.fetchone()
+                        if isinstance(grow, dict):
+                            gw_alert_row = grow
+                    except Exception:
+                        gw_alert_row = None
+
+                    merged_cfg = dict(cfg)
+                    merged_cfg["buzzer_enabled"] = enabled
+                    merged_cfg["buzzer_match_branch"] = match_branch
+                    merged_cfg["buzzer_warn_ppm"] = None if match_branch else round(warn_ppm_arg, 1)
+                    merged_cfg["buzzer_crit_ppm"] = None if match_branch else round(crit_ppm_arg, 1)
+                    eff_bz = lpg_interpreter.resolve_effective_buzzer_config(merged_cfg, alert_settings=gw_alert_row)
+                    if enabled and eff_bz["buzzer_warn_ppm"] is not None and eff_bz["buzzer_warn_v"] is None:
+                        if cfg.get("mq6_ro_kohm") is None:
+                            conn.rollback()
+                            return "failed", "Calibrate MQ-6 gas baseline before syncing PPM buzzer thresholds", {}
+                        conn.rollback()
+                        return "failed", "Computed buzzer warning voltage is outside ESP32 0.05-3.30V range", {}
+                    if enabled and eff_bz["buzzer_crit_ppm"] is not None and eff_bz["buzzer_alarm_v"] is None:
+                        conn.rollback()
+                        return "failed", "Computed buzzer critical voltage is outside ESP32 0.05-3.30V range", {}
+
+                    cursor.execute(
+                        """INSERT INTO lpg_node_config
+                           (gateway_id, source_id, mq6_vcc_v, mq6_rl_kohm, mq6_divider_ratio,
+                            mq6_ro_kohm, mq6_baseline_v, gas_warn_ppm, gas_crit_ppm,
+                            cylinder_tare_kg, rated_capacity_kg, stability_tolerance_kg,
+                            buzzer_enabled, buzzer_match_branch, buzzer_warn_ppm, buzzer_crit_ppm,
+                            buzzer_warn_v, buzzer_alarm_v, updated_by, updated_at)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP())
+                           ON DUPLICATE KEY UPDATE
+                             buzzer_enabled=VALUES(buzzer_enabled),
+                             buzzer_match_branch=VALUES(buzzer_match_branch),
+                             buzzer_warn_ppm=VALUES(buzzer_warn_ppm),
+                             buzzer_crit_ppm=VALUES(buzzer_crit_ppm),
+                             buzzer_warn_v=VALUES(buzzer_warn_v),
+                             buzzer_alarm_v=VALUES(buzzer_alarm_v),
+                             updated_by=VALUES(updated_by),
+                             updated_at=UTC_TIMESTAMP()""",
+                        (
+                            self.gateway_id,
+                            source_id,
+                            cfg["mq6_vcc_v"],
+                            cfg["mq6_rl_kohm"],
+                            cfg["mq6_divider_ratio"],
+                            cfg["mq6_ro_kohm"],
+                            cfg["mq6_baseline_v"],
+                            cfg["gas_warn_ppm"],
+                            cfg["gas_crit_ppm"],
+                            cfg["cylinder_tare_kg"],
+                            cfg["rated_capacity_kg"],
+                            cfg["stability_tolerance_kg"],
+                            1 if eff_bz["buzzer_enabled"] else 0,
+                            1 if eff_bz["buzzer_match_branch"] else 0,
+                            None if eff_bz["buzzer_match_branch"] else eff_bz["buzzer_warn_ppm"],
+                            None if eff_bz["buzzer_match_branch"] else eff_bz["buzzer_crit_ppm"],
+                            eff_bz["buzzer_warn_v"],
+                            eff_bz["buzzer_alarm_v"],
+                            updated_by,
+                        ),
+                    )
+                    conn.commit()
+                    self.last_lpg_state_digest = None
+                    mqtt_status, mqtt_reason, ack_info = self._dispatch_buzzer_mqtt(
+                        source_id,
+                        {
+                            "buzzer_enabled": eff_bz["buzzer_enabled"],
+                            "buzzer_warn_v": eff_bz["wire_warn_v"],
+                            "buzzer_alarm_v": eff_bz["wire_alarm_v"],
+                        },
+                        str(command["command_id"]),
+                    )
+                    result_obj = {
+                        "buzzer_enabled": eff_bz["buzzer_enabled"],
+                        "buzzer_match_branch": eff_bz["buzzer_match_branch"],
+                        "buzzer_warn_ppm": None if eff_bz["buzzer_match_branch"] else eff_bz["buzzer_warn_ppm"],
+                        "buzzer_crit_ppm": None if eff_bz["buzzer_match_branch"] else eff_bz["buzzer_crit_ppm"],
+                        "buzzer_warn_v": eff_bz["buzzer_warn_v"],
+                        "buzzer_alarm_v": eff_bz["buzzer_alarm_v"],
+                        "updated_by": updated_by,
+                    }
+                    result_obj.update(ack_info)
+                    if mqtt_status != "succeeded":
+                        return "failed", mqtt_reason, result_obj
+                    return "succeeded", None, result_obj
+
+                if action == "test_buzzer":
+                    mode = str(args.get("mode") or "chirp").strip().lower()
+                    if mode not in {"chirp", "warning", "alarm", "stop"}:
+                        conn.rollback()
+                        return "failed", f"Unsupported buzzer test mode: {mode}", {}
+                    duration_raw = lpg_interpreter.finite_float(args.get("duration_ms"))
+                    duration_ms = int(max(500, min(5000, duration_raw if duration_raw is not None else 2000)))
+                    conn.rollback()
+                    wire_fields: Dict[str, Any] = {"buzzer_test": mode}
+                    if mode == "alarm":
+                        wire_fields["buzzer_test_ms"] = duration_ms
+                    return self._dispatch_buzzer_mqtt(
+                        source_id,
+                        wire_fields,
+                        str(command["command_id"]),
+                    )
+
                 conn.rollback()
                 return "failed", f"Unsupported LPG action: {action}", {}
         except Exception as err:
@@ -1174,6 +1412,8 @@ class EdgeSyncWorker:
                         "zero_empty_scale",
                         "start_maintenance",
                         "complete_maintenance",
+                        "update_buzzer_settings",
+                        "test_buzzer",
                     }
                     or not isinstance(arguments, dict)
                 ):

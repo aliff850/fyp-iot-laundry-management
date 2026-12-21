@@ -225,6 +225,9 @@ def test_apply_lpg_edge_state_publishes_retained_tare_and_capacity_updates():
         "paused": True,
         "tare_kg": 15.2,
         "rated_capacity_kg": 14.0,
+        "buzzer_enabled": True,
+        "buzzer_warn_v": 1.42,
+        "buzzer_alarm_v": 2.07,
     }
     assert worker.client.publish.call_args_list[0].kwargs.get("retain") is True
     assert worker.client.publish.call_args_list[0].kwargs.get("qos") == 1
@@ -247,4 +250,7 @@ def test_apply_lpg_edge_state_publishes_retained_tare_and_capacity_updates():
         "paused": True,
         "tare_kg": 0.4,
         "rated_capacity_kg": 5.0,
+        "buzzer_enabled": True,
+        "buzzer_warn_v": 1.42,
+        "buzzer_alarm_v": 2.07,
     }

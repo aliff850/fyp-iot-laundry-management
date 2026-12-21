@@ -52,11 +52,26 @@ export interface WorkspaceVerticalNavProps {
   ariaLabel?: string;
   className?: string;
   defaultCollapsed?: boolean;
+  stickyTopClassName?: string;
 }
 
 const NAV_COLLAPSED_STORAGE_KEY = "spinsense_branch_nav_collapsed";
 const NAV_COLLAPSED_EVENT = "spinsense-nav-collapsed-change";
+export const INCIDENTS_BANNER_EVENT = "spinsense-incidents-banner-change";
 let memoryCollapsedFallback: boolean | null = null;
+
+function subscribeIncidentsBanner(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(INCIDENTS_BANNER_EVENT, callback);
+  return () => {
+    window.removeEventListener(INCIDENTS_BANNER_EVENT, callback);
+  };
+}
+
+function readIncidentsBannerPresent(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.querySelector('[data-active-incidents-banner="true"]') !== null;
+}
 
 function subscribeNavCollapsed(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
@@ -123,11 +138,17 @@ export function WorkspaceVerticalNav({
   ariaLabel = "Branch workspace navigation",
   className = "",
   defaultCollapsed = false,
+  stickyTopClassName,
 }: WorkspaceVerticalNavProps) {
   const isCollapsed = useSyncExternalStore(
     subscribeNavCollapsed,
     () => readStoredNavCollapsed(defaultCollapsed),
     () => defaultCollapsed,
+  );
+  const bannerPresent = useSyncExternalStore(
+    subscribeIncidentsBanner,
+    readIncidentsBannerPresent,
+    () => false,
   );
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
@@ -151,11 +172,16 @@ export function WorkspaceVerticalNav({
 
   const visibleItems = items.filter(item => item.visible !== false);
   const activeItem = visibleItems.find(item => item.id === activeId) ?? visibleItems[0];
+  const resolvedStickyClasses =
+    stickyTopClassName ??
+    (bannerPresent
+      ? "md:sticky md:top-40 md:max-h-[calc(100dvh-11rem)] md:overflow-y-auto"
+      : "md:sticky md:top-24 md:max-h-[calc(100dvh-7rem)] md:overflow-y-auto");
 
   return (
     <nav
       aria-label={ariaLabel}
-      className={`flex flex-col rounded-xl border border-line bg-surface p-2.5 transition-[width] duration-200 md:sticky md:top-24 md:max-h-[calc(100dvh-7rem)] md:overflow-y-auto shrink-0 ${
+      className={`flex flex-col rounded-xl border border-line bg-surface p-2.5 transition-[width] duration-200 ${resolvedStickyClasses} shrink-0 ${
         isCollapsed ? "w-full md:w-16" : "w-full md:w-56"
       } ${className}`.trim()}
     >

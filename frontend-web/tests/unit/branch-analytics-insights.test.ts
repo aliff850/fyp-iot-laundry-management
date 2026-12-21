@@ -7,18 +7,24 @@ import {
   PerformanceChart,
 } from "@/components/workspace/branches/PerformanceChart";
 import {
-  BusinessInsightsSections,
   buildBranchComparisonDonutConfig,
   buildBranchReliabilityComboConfig,
   buildProgramMixDonutConfig,
-} from "@/components/workspace/branches/BusinessInsightsSections";
+} from "@/components/workspace/branches/analyticsChartConfigs";
 import {
   LpgTankLevelsChart,
   deriveLpgTankEntries,
 } from "@/components/workspace/branches/LpgTankLevelsChart";
+import {
+  STANDARD_TIMEFRAME_OPTIONS,
+  TimeframeSelect,
+} from "@/components/workspace/common/TimeframeSelect";
+import { BranchRecordsTable } from "@/components/workspace/records/BranchRecordsTable";
+import { BranchIncidentsClient } from "@/components/workspace/incidents/BranchIncidentsClient";
 import type { ResolvedTheme } from "@/components/workspace/branches/ChartCanvas";
 import type {
   BranchOverviewAnalytics,
+  IncidentSummary,
   SafetyNodeDevice,
 } from "@/lib/auth/business";
 
@@ -168,29 +174,43 @@ describe("PerformanceChart removes Average Environmental Gas across organization
           { id: BRANCH_A, name: "MSU Shah Alam" },
           { id: BRANCH_B, name: "Subang SS15" },
         ],
-        showMachineMetrics: false,
-        showBusinessInsights: true,
         initialAnalytics: makeAnalytics(),
       }),
     );
 
+    expect(html).toContain("Organization Analytics");
+    expect(html).toContain("Overall Health");
+    expect(html).toContain("Executive breakdown");
+    expect(html).toContain("No data available.");
+    expect(html).not.toContain("max-w-prose");
+    expect(html).not.toContain("verify gateway connectivity");
+    expect(html).toContain("Standard");
+    expect(html).toContain("AI Summary");
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");
-    expect(html).toContain("Branch Activity Comparison");
-    expect(html).toContain("Branch Reliability");
+    expect(html).toContain("Incidents");
+    expect(html).toContain("Customer reports");
+    expect(html).toContain("Branch activity comparison");
+    expect(html).toContain("Branch reliability");
     expect(html).toContain("Program mix");
     expect(html).toContain("sm:w-auto");
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("Sections (");
+    expect(html).not.toContain(">Dark<");
+    expect(html).not.toContain(">Light<");
     expect(html).not.toContain("Machine / ");
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
   });
 
-  it("omits Average environmental gas chart and Avg gas PPM KPI in specific branch overview", () => {
+  it("omits Average environmental gas chart, Avg gas PPM KPI, and machine table in specific branch overview", () => {
     const html = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
         branchId: BRANCH_A,
+        branches: [{ id: BRANCH_A, name: "MSU Shah Alam" }],
+        showReportGenerator: true,
         initialAnalytics: makeAnalytics({ branch_id: BRANCH_A }),
       }),
     );
@@ -198,12 +218,81 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Completed cycles");
     expect(html).toContain("Total runtime");
     expect(html).toContain("Est. revenue");
-    expect(html).toContain("Number of breakdowns");
+    expect(html).toContain("Machine performance");
     expect(html).toContain("Program mix");
-    expect(html).toContain("Most selected (Cycles)");
+    expect(html).toContain("Cycle reliability");
+    expect(html).toContain("Save Report");
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain('aria-valuenow="0"');
     expect(html).not.toContain("Average environmental gas");
     expect(html).not.toContain("Avg gas PPM");
     expect(html).not.toContain("Peak node avg gas");
+  });
+
+  it("omits Follow-up open tasks and linked reports on active incidents while keeping Resolved by on resolved incidents", () => {
+    const baseIncident: IncidentSummary = {
+      id: "11111111-1111-1111-1111-111111111111",
+      reference_code: "INC-001",
+      branch_id: BRANCH_A,
+      branch_name: "MSU Shah Alam",
+      device_id: "22222222-2222-2222-2222-222222222222",
+      source_id: "washer-sim-01",
+      asset_name: "Washer 01",
+      domain: "machine",
+      condition_key: "fault_code:E01",
+      severity: "warning",
+      edge_condition_state: "active",
+      workflow_state: "open",
+      fault_code: "E01",
+      fault_name: "Drain timeout",
+      summary: "Drain pump exceeded timeout threshold.",
+      rule_version: "1.0",
+      revision: 1,
+      opened_at: "2026-12-20T08:00:00Z",
+      last_sample_at: "2026-12-20T08:05:00Z",
+      cleared_at: null,
+      acknowledged_at: null,
+      resolved_at: null,
+      resolution_note: null,
+      linked_reports_count: 2,
+      open_tasks_count: 3,
+      diagnosis: null,
+    };
+
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(BranchIncidentsClient, {
+        branchId: BRANCH_A,
+        userRole: "owner",
+        initialIncidents: [baseIncident],
+      }),
+    );
+    expect(activeHtml).toContain("Hardware ID");
+    expect(activeHtml).toContain("Opened");
+    expect(activeHtml).toContain("sm:grid-cols-2");
+    expect(activeHtml).not.toContain("Follow-up");
+    expect(activeHtml).not.toContain("open tasks");
+    expect(activeHtml).not.toContain("linked reports");
+
+    const resolvedHtml = renderToStaticMarkup(
+      React.createElement(BranchIncidentsClient, {
+        branchId: BRANCH_A,
+        userRole: "owner",
+        initialIncidents: [
+          {
+            ...baseIncident,
+            id: "33333333-3333-3333-3333-333333333333",
+            workflow_state: "resolved",
+            edge_condition_state: "cleared",
+            resolved_at: "2026-12-20T09:00:00Z",
+            resolved_by_name: "Aina",
+            resolved_by_role: "owner",
+          },
+        ],
+      }),
+    );
+    expect(resolvedHtml).toContain("Resolved by");
+    expect(resolvedHtml).toContain("Aina");
+    expect(resolvedHtml).not.toContain("Follow-up");
   });
 
   it("renders Number of breakdowns in machineMetricsOnly mode even for machine_maintenance when revenue is hidden", () => {
@@ -241,8 +330,8 @@ describe("PerformanceChart removes Average Environmental Gas across organization
   });
 });
 
-describe("BusinessInsightsSections donut charts and Branch Reliability combi bar chart", () => {
-  it("builds doughnut configs for Branch Activity Comparison and Program Mix and combo bar+line for Branch Reliability", () => {
+describe("Business insight chart config builders", () => {
+  it("builds doughnut configs for branch activity comparison and program mix and combo bar+line for branch reliability", () => {
     const analytics = makeAnalytics();
     const branchCfg = buildBranchComparisonDonutConfig(
       analytics.branch_breakdown ?? [],
@@ -271,19 +360,6 @@ describe("BusinessInsightsSections donut charts and Branch Reliability combi bar
       ["LPG incidents", "bar"],
       ["Total incidents", "line"],
     ]);
-
-    const html = renderToStaticMarkup(
-      React.createElement(BusinessInsightsSections, {
-        analytics,
-        viewingAllBranches: true,
-        hasLoadedData: true,
-      }),
-    );
-    expect(html).toContain("Branch Activity Comparison");
-    expect(html).toContain("Branch Reliability");
-    expect(html).toContain("Machine incidents");
-    expect(html).toContain("LPG incidents");
-    expect(html).toContain("Program mix");
 
     const machineCfg = buildMachineMetricsChartConfig(
       [
@@ -425,5 +501,66 @@ describe("LpgTankLevelsChart live per-node Gas PPM projection", () => {
     expect(html).toContain("14.2 ppm");
     expect(html).toContain("Normal");
     expect(html).toContain("11.20 kg");
+  });
+
+  it("includes 14 days (biweek) across TimeframeSelect, PerformanceChart, BranchRecordsTable and defaults PerformanceChart & /branches layout to 7 days first", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+
+    expect(STANDARD_TIMEFRAME_OPTIONS.some((opt) => opt.value === "biweek" && opt.label === "14 days")).toBe(true);
+
+    const selectHtml = renderToStaticMarkup(
+      React.createElement(TimeframeSelect, {
+        value: "week",
+        onChange: () => {},
+      }),
+    );
+    expect(selectHtml).toContain('value="biweek"');
+    expect(selectHtml).toContain("14 days");
+    expect(selectHtml).toMatch(/<option[^>]*value="week"[^>]*selected/);
+
+    const fallbackChartHtml = renderToStaticMarkup(
+      React.createElement(PerformanceChart, {
+        branchId: BRANCH_A,
+        initialAnalytics: null,
+      }),
+    );
+    expect(fallbackChartHtml).toContain('value="biweek"');
+    expect(fallbackChartHtml).toContain("14 days");
+    expect(fallbackChartHtml).toMatch(/<option[^>]*value="week"[^>]*selected/);
+
+    const recordsHtml = renderToStaticMarkup(
+      React.createElement(BranchRecordsTable, {
+        branchId: BRANCH_A,
+        allowedScopes: ["machines"],
+        initialData: null,
+      }),
+    );
+    expect(recordsHtml).toContain('value="biweek"');
+    expect(recordsHtml).toContain("14 days");
+
+    const branchesPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/page.tsx"),
+      "utf8",
+    );
+    expect(branchesPage).toContain('getOrganizationAnalytics("week")');
+    const orgOverviewIdx = branchesPage.indexOf("Organization overview");
+    const chartIdx = branchesPage.indexOf("<PerformanceChart");
+    const directoryIdx = branchesPage.indexOf("<BranchDirectoryView");
+    expect(orgOverviewIdx).toBeGreaterThan(-1);
+    expect(chartIdx).toBeGreaterThan(orgOverviewIdx);
+    expect(directoryIdx).toBeGreaterThan(chartIdx);
+
+    const branchOverviewPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/[branchId]/overview/page.tsx"),
+      "utf8",
+    );
+    expect(branchOverviewPage).toContain('getBranchOverviewAnalytics(branchId, "week")');
+
+    const machinesPage = fs.readFileSync(
+      path.resolve(process.cwd(), "app/branches/[branchId]/machines/page.tsx"),
+      "utf8",
+    );
+    expect(machinesPage).toContain('getBranchOverviewAnalytics(branchId, "week")');
   });
 });

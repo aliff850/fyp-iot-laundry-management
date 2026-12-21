@@ -1,9 +1,8 @@
 import React, { Suspense, type ReactNode } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { ArrowLeft, Clock, Phone } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
-import { Heading, StatusBadge } from "@/components/ui";
+import { Heading, LinkButton, StatusBadge } from "@/components/ui";
 import {
   WorkspaceVerticalNav,
   type WorkspaceVerticalNavItem,
@@ -41,7 +40,7 @@ interface BranchWorkspaceShellProps {
 
 async function BranchActiveIncidentsSlot({ branchId }: { branchId: string }) {
   const summaryRes = await getBranchActiveIncidentsSummary(branchId, 5);
-  if (!summaryRes.ok || summaryRes.value.incidents.length === 0) {
+  if (!summaryRes.ok || summaryRes.value.total_count <= 0) {
     return null;
   }
   return (
@@ -62,6 +61,17 @@ export function BranchWorkspaceShell({
   initialActiveIncidents,
   children,
 }: BranchWorkspaceShellProps) {
+  const hasKnownActiveIncidents =
+    !hideIncidentsBanner &&
+    Boolean(
+      initialActiveIncidents &&
+        (initialActiveIncidents.totalCount > 0 ||
+          initialActiveIncidents.incidents.length > 0),
+    );
+  const navStickyTopClassName = hasKnownActiveIncidents
+    ? "md:sticky md:top-40 md:max-h-[calc(100dvh-11rem)] md:overflow-y-auto"
+    : undefined;
+
   const isOwner = userRole === "owner";
   const isManager = userRole === "branch_manager";
   const isMachineTech = userRole === "machine_maintenance";
@@ -147,17 +157,29 @@ export function BranchWorkspaceShell({
     >
       <div className="space-y-6 md:space-y-8">
         {/* Breadcrumb Bar */}
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-muted">
-          <Link
-            href="/branches"
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <LinkButton href="/branches" variant="secondary" size="sm">
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Branches</span>
-          </Link>
-          <span className="text-line">/</span>
-          <span className="font-medium text-ink truncate max-w-xs">{branch.name}</span>
+          </LinkButton>
+          <span className="text-line" aria-hidden="true">/</span>
+          <span className="min-w-0 max-w-xs truncate font-medium text-ink">
+            {branch.name}
+          </span>
         </nav>
+
+        {!hideIncidentsBanner &&
+          (initialActiveIncidents ? (
+            <ActiveIncidentsBanner
+              branchId={branch.id}
+              incidents={initialActiveIncidents.incidents}
+              totalCount={initialActiveIncidents.totalCount}
+            />
+          ) : (
+            <Suspense fallback={null}>
+              <BranchActiveIncidentsSlot branchId={branch.id} />
+            </Suspense>
+          ))}
 
         {/* Main Branch Workspace Layout with Vertical Navigation on Left */}
         <div className="flex flex-col gap-6 md:flex-row md:items-start">
@@ -166,6 +188,7 @@ export function BranchWorkspaceShell({
             items={tabs}
             activeId={activeTab}
             ariaLabel="Branch workspace navigation"
+            stickyTopClassName={navStickyTopClassName}
           />
 
           {/* Right Column: Hero Card & Active Tab Content */}
@@ -224,20 +247,6 @@ export function BranchWorkspaceShell({
                 </div>
               </div>
             </div>
-
-            {!hideIncidentsBanner && (
-              initialActiveIncidents ? (
-                <ActiveIncidentsBanner
-                  branchId={branch.id}
-                  incidents={initialActiveIncidents.incidents}
-                  totalCount={initialActiveIncidents.totalCount}
-                />
-              ) : (
-                <Suspense fallback={null}>
-                  <BranchActiveIncidentsSlot branchId={branch.id} />
-                </Suspense>
-              )
-            )}
 
             {/* Content Area */}
             <main id="branch-content" className="space-y-6">

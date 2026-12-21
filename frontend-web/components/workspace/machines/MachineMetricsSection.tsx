@@ -1,8 +1,11 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useId, useMemo } from "react";
 import { AlertTriangle, CalendarClock, CalendarPlus } from "lucide-react";
-import type { RemoteMachine } from "@/app/branches/[branchId]/machines/actions";
+import type {
+  MaintenanceScheduleItem,
+  RemoteMachine,
+} from "@/app/branches/[branchId]/machines/actions";
 import type { BranchOverviewAnalytics } from "@/lib/auth/business";
 import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
 import { Button } from "@/components/ui";
@@ -28,8 +31,25 @@ export function recommendIntervalForUsage(
   return { days: 28, label: "4-week" };
 }
 
+function isCoveredBySchedule(
+  sourceId: string,
+  recommendedIntervalDays: number,
+  schedules: MaintenanceScheduleItem[],
+): boolean {
+  return schedules.some((schedule) => {
+    if (schedule.interval_days <= 0 || schedule.interval_days > recommendedIntervalDays) {
+      return false;
+    }
+    return (
+      schedule.machine_source_ids.includes(sourceId) ||
+      schedule.machines.some((machine) => machine.source_id === sourceId)
+    );
+  });
+}
+
 export function evaluateMachineUsageAdvisory(
   machines: RemoteMachine[],
+  schedules: MaintenanceScheduleItem[] = [],
 ): MachineUsageAdvisory | null {
   if (machines.length === 0) return null;
 
@@ -96,13 +116,29 @@ export function evaluateMachineUsageAdvisory(
   );
   const interval = recommendIntervalForUsage(topCycles, topMinutes);
 
-  const machineIds = targets.map((t) => t.machine.source_id);
-  const machineLabels = targets.map((t) => t.machine.label);
+  const uncoveredTargets = targets.filter(
+    (item) => !isCoveredBySchedule(item.machine.source_id, interval.days, schedules),
+  );
+  if (uncoveredTargets.length === 0) return null;
 
+  const displayCycles = uncoveredTargets.reduce(
+    (acc, item) => Math.max(acc, item.completedCycles),
+    0,
+  );
+  const displayMinutes = uncoveredTargets.reduce(
+    (acc, item) => Math.max(acc, item.totalRunningMinutes),
+    0,
+  );
+  const cycleUnit = displayCycles === 1 ? "cycle" : "cycles";
+
+  const machineIds = uncoveredTargets.map((t) => t.machine.source_id);
+  const machineLabels = uncoveredTargets.map((t) => t.machine.label);
+
+  const partiallySuppressed = uncoveredTargets.length < targets.length;
   const message =
-    targets.length === 1
-      ? `${machineLabels[0]} has the highest number of cycles and runtime — consider setting a ${interval.label} maintenance interval for it.`
-      : `Machines ${machineLabels.join(", ")} have the highest number of cycles and runtime — consider setting a ${interval.label} maintenance interval for them.`;
+    uncoveredTargets.length === 1
+      ? `${machineLabels[0]} ${partiallySuppressed ? "is among the highest-usage machines" : "has the highest usage"} (${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`
+      : `${machineLabels.join(", ")} ${partiallySuppressed ? "are among the highest-usage machines" : "have the highest usage"} (up to ${displayCycles} ${cycleUnit}, ${displayMinutes.toFixed(1)} min). Consider setting a ${interval.label} maintenance interval.`;
 
   return {
     machineIds,
@@ -117,9 +153,11 @@ export interface MachineMetricsSectionProps {
   branchId: string;
   role: "owner" | "branch_manager" | "machine_maintenance";
   machines: RemoteMachine[];
+  schedules?: MaintenanceScheduleItem[];
+  schedulesError?: string | null;
   initialAnalytics: BranchOverviewAnalytics | null;
   initialAnalyticsError?: string | null;
-  upcomingScheduleCount: number;
+  upcomingScheduleCount?: number;
   onOpenQuickSchedule: (
     preselectedMachineIds: string[],
     recommendedIntervalDays: number,
@@ -131,50 +169,71 @@ export function MachineMetricsSection({
   branchId,
   role,
   machines,
+  schedules = [],
+  schedulesError = null,
   initialAnalytics,
   initialAnalyticsError = null,
   upcomingScheduleCount,
   onOpenQuickSchedule,
   onOpenScheduleModal,
 }: MachineMetricsSectionProps) {
-  const advisory = useMemo(() => evaluateMachineUsageAdvisory(machines), [machines]);
+  const headingId = useId();
+  const scheduleCount = upcomingScheduleCount ?? schedules.length;
+  const advisory = useMemo(
+    () => (schedulesError ? null : evaluateMachineUsageAdvisory(machines, schedules)),
+    [machines, schedules, schedulesError],
+  );
 
   if (machines.length === 0) return null;
 
   return (
     <section
-      aria-label="Machine Metrics"
-      className="space-y-5 rounded-xl border border-line bg-surface p-4 sm:p-5"
+      aria-labelledby={headingId}
+      className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:p-5"
     >
-      <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h3 className="text-base font-semibold tracking-tight text-ink">
-          Machine Metrics
+      <div className="flex flex-col gap-3 border-b border-rule pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <h3
+          id={headingId}
+          className="text-base font-semibold tracking-tight text-ink"
+        >
+          Machine metrics
         </h3>
 
-        <Button variant="secondary" fullWidthOnMobile
+        <Button
+          variant="secondary"
+          size="sm"
+          fullWidthOnMobile
           onClick={onOpenScheduleModal}
         >
           <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
-          <span>
-            Maintenance schedule
-            {upcomingScheduleCount > 0 ? ` (${upcomingScheduleCount})` : ""}
-          </span>
+          <span>Maintenance schedule</span>
+          {scheduleCount > 0 && (
+            <span className="rounded-full bg-surface px-1.5 text-xs font-semibold tabular-nums text-muted">
+              {scheduleCount}
+            </span>
+          )}
         </Button>
       </div>
 
       {advisory && (
         <div
           role="status"
-          className="flex flex-col gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4"
+          className="flex flex-col gap-3 rounded-xl border border-warning/50 bg-warning/10 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4"
         >
           <div className="flex min-w-0 items-start gap-2.5">
             <AlertTriangle
               className="mt-0.5 size-4 shrink-0 text-warning"
               aria-hidden="true"
             />
-            <p className="text-sm font-medium text-ink">{advisory.message}</p>
+            <p className="max-w-prose break-words text-sm font-medium leading-relaxed text-ink">
+              {advisory.message}
+            </p>
           </div>
-          <Button variant="primary" fullWidthOnMobile className="shrink-0"
+          <Button
+            variant="warning-subtle"
+            size="sm"
+            fullWidthOnMobile
+            className="shrink-0"
             onClick={() =>
               onOpenQuickSchedule(
                 advisory.machineIds,
