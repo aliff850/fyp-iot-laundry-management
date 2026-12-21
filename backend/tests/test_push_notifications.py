@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 from pywebpush import WebPushException
 
@@ -14,6 +15,15 @@ import branches
 import edge
 import main
 import push_notifications
+
+
+@pytest.fixture(autouse=True)
+def _reset_push_cooldowns_and_sweeps():
+    push_notifications._LPG_ALERT_LAST_SENT_MONOTONIC.clear()
+    push_notifications._LAST_RETRY_SWEEP_MONOTONIC = 0.0
+    push_notifications._LAST_MAINT_PUSH_SWEEP_MONOTONIC = 0.0
+    yield
+    push_notifications._LPG_ALERT_LAST_SENT_MONOTONIC.clear()
 
 USER = UUID("11111111-1111-1111-1111-111111111111")
 TARGET_USER = UUID("22222222-2222-2222-2222-222222222222")
@@ -1191,3 +1201,117 @@ def test_lpg_scale_fault_push_triggers_and_routes_to_lpg_workspace(monkeypatch):
     assert sent_payloads[0]["severity"] == "warning"
     assert sent_payloads[0]["url"] == f"/branches/{BRANCH_A}/lpg"
     assert "negative scale reading" in sent_payloads[0]["body"]
+
+
+def test_dispatch_post_commit_async_throttles_schedule_and_retry_sweeps(monkeypatch):
+    monkeypatch.setattr(
+        push_notifications,
+        "_vapid_config",
+        lambda: {"public_key": "pub", "private_key": "priv", "subject": "mailto:test@example.com"},
+    )
+    spawned: list[object] = []
+
+    class FakeThread:
+        def __init__(self, target, daemon=True, name=None):
+            self.target = target
+            self.name = name
+
+        def start(self):
+            spawned.append(self.name)
+
+    monkeypatch.setattr(push_notifications.threading, "Thread", FakeThread)
+
+    push_notifications._LAST_RETRY_SWEEP_MONOTONIC = 0.0
+    push_notifications._LAST_MAINT_PUSH_SWEEP_MONOTONIC = 0.0
+
+    # First idle call spawns one sweep thread
+    push_notifications.dispatch_post_commit_async(include_schedule_sweep=True)
+    assert len(spawned) == 1
+
+    # Immediate repeat inside 60s/900s windows must NOT spawn a thread
+    push_notifications._LAST_MAINT_PUSH_SWEEP_MONOTONIC = push_notifications.time.monotonic()
+    push_notifications.dispatch_post_commit_async(include_schedule_sweep=True)
+    assert len(spawned) == 1
+
+
+def test_lpg_noise_alert_cooldown_and_unchanged_state_write_skip(monkeypatch):
+    conn = MagicMock()
+    now_dt = datetime(2026, 12, 20, 17, 0, 10, tzinfo=timezone.utc)
+    conn.execute.return_value.fetchone.side_effect = [
+        None,
+        {
+            "last_lpg_band": "normal",
+            "last_gas_condition": "normal",
+            "last_maintenance_mode": False,
+            "last_scale_fault": False,
+            "last_sample_at": now_dt - timedelta(seconds=10),
+        },
+        {
+            "last_lpg_band": "low",
+            "last_gas_condition": "normal",
+            "last_maintenance_mode": False,
+            "last_scale_fault": False,
+            "last_sample_at": now_dt + timedelta(seconds=10),
+        },
+    ]
+    dispatched: list[str] = []
+    monkeypatch.setattr(
+        push_notifications,
+        "_dispatch_alerts_for_device",
+        lambda _c, **kwargs: dispatched.extend(a["kind"] for a in kwargs["alerts"]) or len(kwargs["alerts"]),
+    )
+    device = {
+        "id": DEV_L1,
+        "organization_id": ORG,
+        "branch_id": BRANCH_A,
+        "source_id": "lpg-node-01",
+        "label": "LPG Node 01",
+        "status": "active",
+    }
+
+    # First low alert fires
+    sent1 = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={"freshness": "fresh", "sample_at": now_dt.isoformat(), "values": {"lpg_percent": 12.0}, "quality": {}},
+        gas_info={"ppm_calibrated": True, "gas_condition": "normal", "estimated_ppm": 1.0},
+    )
+    assert sent1 == 1
+    assert dispatched == ["lpg_low"]
+
+    # Unchanged normal sample within 300s skips DB state write
+    writes_before = sum(1 for c in conn.execute.call_args_list if "insert into public.device_notification_states" in c.args[0])
+    sent2 = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={"freshness": "fresh", "sample_at": (now_dt + timedelta(seconds=5)).isoformat(), "values": {"lpg_percent": 50.0}, "quality": {}},
+        gas_info={"ppm_calibrated": True, "gas_condition": "normal", "estimated_ppm": 1.0},
+    )
+    writes_after = sum(1 for c in conn.execute.call_args_list if "insert into public.device_notification_states" in c.args[0])
+    assert sent2 == 0
+    assert writes_after == writes_before
+
+    # Flapping back to low within 300s cooldown is suppressed
+    sent3 = push_notifications.evaluate_and_dispatch_lpg_observation(
+        conn,
+        device=device,
+        observation={"freshness": "fresh", "sample_at": (now_dt + timedelta(seconds=20)).isoformat(), "values": {"lpg_percent": 11.0}, "quality": {}},
+        gas_info={"ppm_calibrated": True, "gas_condition": "normal", "estimated_ppm": 1.0},
+    )
+    assert sent3 == 0
+    assert dispatched == ["lpg_low"]
+
+
+def test_maintenance_schedule_sweep_queries_service_status_open(monkeypatch):
+    monkeypatch.setattr(
+        push_notifications,
+        "_vapid_config",
+        lambda: {"public_key": "pub", "private_key": "priv", "subject": "mailto:test@example.com"},
+    )
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = []
+    monkeypatch.setattr(push_notifications, "_database", _mock_db(conn))
+    push_notifications.evaluate_due_maintenance_schedules_push(force=True)
+    sql = conn.execute.call_args_list[0].args[0].lower()
+    assert "service_status = 'open'" in sql
+    assert "where status = 'active'" not in sql

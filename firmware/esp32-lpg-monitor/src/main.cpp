@@ -934,10 +934,37 @@ void loop() {
   handleSerialCommands(grossKg);
   updateBuzzer(currentMillis, cachedGasVoltage);
 
+  auto readMedianGrossKg = [&]() -> bool {
+    float samples[5];
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < 5; i++) {
+      if (scale.wait_ready_timeout(120)) {
+        float reading = scale.get_units(1);
+        if (isfinite(reading)) {
+          samples[count++] = reading;
+        }
+      }
+    }
+    if (count == 0) {
+      return false;
+    }
+    // Insertion sort ascending to pick hardware-agnostic median (rejects spikes of any size).
+    for (uint8_t i = 1; i < count; i++) {
+      float key = samples[i];
+      int8_t j = static_cast<int8_t>(i) - 1;
+      while (j >= 0 && samples[j] > key) {
+        samples[j + 1] = samples[j];
+        j--;
+      }
+      samples[j + 1] = key;
+    }
+    grossKg = samples[count / 2];
+    return true;
+  };
+
   auto refreshScaleAndFuel = [&]() {
-    if (scale.wait_ready_timeout(120)) {
+    if (readMedianGrossKg()) {
       scaleMissCount = 0;
-      grossKg = scale.get_units(3); // 3-sample average for responsive updates
       if (grossKg < 0.03f && grossKg > -0.03f) {
         grossKg = 0.0f;
       }
@@ -965,13 +992,21 @@ void loop() {
     }
   };
 
+  static uint8_t weightBurstStreak = 0;
   if (forceDisplayRefresh || (currentMillis - lastDisplayTime >= DISPLAY_INTERVAL_MS)) {
     forceDisplayRefresh = false;
     lastDisplayTime = currentMillis;
     refreshScaleAndFuel();
     if (scaleReadingValid && isfinite(lastPublishedGrossKg) &&
-        fabsf(grossKg - lastPublishedGrossKg) >= 0.10f) {
-      eventBurstUntilMs = currentMillis + EVENT_BURST_HOLD_MS;
+        fabsf(grossKg - lastPublishedGrossKg) >= 0.50f) {
+      if (weightBurstStreak < 255) {
+        weightBurstStreak++;
+      }
+      if (weightBurstStreak >= 2) {
+        eventBurstUntilMs = currentMillis + EVENT_BURST_HOLD_MS;
+      }
+    } else {
+      weightBurstStreak = 0;
     }
 
     // Update OLED display

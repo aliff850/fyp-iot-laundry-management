@@ -50,6 +50,7 @@ export interface BranchReportModalProps {
   initialBranchId: string;
   initialPeriod: OverviewAnalyticsPeriod;
   initialUseLlm?: boolean;
+  allowEmailSchedule?: boolean;
   initialReport?: BranchReportPayload | null;
 }
 
@@ -113,6 +114,7 @@ function BranchReportModalContent({
   initialBranchId,
   initialPeriod,
   initialUseLlm = false,
+  allowEmailSchedule = initialBranchId === "all",
   initialReport = null,
 }: BranchReportModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -267,11 +269,13 @@ function BranchReportModalContent({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchReportEmailScheduleAction().then((res) => {
-      if (!cancelled && res.ok) {
-        setEmailSchedule(res.data);
-      }
-    });
+    if (allowEmailSchedule) {
+      void fetchReportEmailScheduleAction().then((res) => {
+        if (!cancelled && res.ok) {
+          setEmailSchedule(res.data);
+        }
+      });
+    }
     if (!initialReport) {
       const targetScope = initialBranchId || "all";
       const targetPeriod = resolveInitialReportPeriod(initialPeriod);
@@ -299,9 +303,10 @@ function BranchReportModalContent({
     return () => {
       cancelled = true;
     };
-  }, [initialBranchId, initialPeriod, initialReport, initialUseLlm, notify]);
+  }, [allowEmailSchedule, initialBranchId, initialPeriod, initialReport, initialUseLlm, notify]);
 
   const viewingAllBranches = (report?.scope ?? scope) === "all";
+  const showEmailPdfControls = allowEmailSchedule && viewingAllBranches;
   const availableModules = getVisibleModuleDefinitions(viewingAllBranches);
   const enabledCount = availableModules.filter(
     (def) => enabledModules[def.key] !== false
@@ -310,6 +315,9 @@ function BranchReportModalContent({
 
   const handleScopeChange = (nextScope: string) => {
     setScope(nextScope);
+    if (nextScope !== "all") {
+      setEmailMenuOpen(false);
+    }
     void loadReport(nextScope, period, useLlm, false);
   };
 
@@ -580,7 +588,8 @@ function BranchReportModalContent({
                 Regenerate
               </Button>
 
-              <div ref={emailMenuRef} className="relative">
+              {showEmailPdfControls && (
+                <div ref={emailMenuRef} className="relative">
                 <Button
                   variant={emailSchedule?.enabled ? "accent-subtle" : "secondary"}
                   size="sm"
@@ -670,7 +679,8 @@ function BranchReportModalContent({
                     )}
                   </div>
                 )}
-              </div>
+                </div>
+              )}
 
               <Button
                 variant="primary"
@@ -787,75 +797,77 @@ function BranchReportModalContent({
         </div>
       </div>
 
-      <ConfirmDialog
-        open={emailConfirmAction !== null}
-        title={
-          emailConfirmAction?.kind === "disable"
-            ? "Turn Off Automated Report Emails"
-            : emailConfirmAction?.kind === "send_now"
-              ? "Send Report PDF Now"
-              : emailSchedule?.enabled
-                ? "Update Report Email Schedule"
-                : `Enable ${emailConfirmAction?.intervalDays ?? 7}-Day Report Emails`
-        }
-        description={
-          emailConfirmAction?.kind === "disable"
-            ? "SpinSense will stop sending scheduled All Branches PDF performance reports by email. You can re-enable automated emails here anytime."
-            : emailConfirmAction?.kind === "send_now"
-              ? `SpinSense will generate an All Branches Landscape PDF report for the past ${emailConfirmAction.intervalDays} days and email it to your owner account (~20-35 seconds).`
-              : `SpinSense will generate an All Branches Landscape PDF report covering the past ${emailConfirmAction?.intervalDays ?? 7} days and email it automatically every ${emailConfirmAction?.intervalDays ?? 7} days.`
-        }
-        tone={emailConfirmAction?.kind === "disable" ? "warning" : "accent"}
-        confirmLabel={
-          emailConfirmAction?.kind === "disable"
-            ? "Turn off"
-            : emailConfirmAction?.kind === "send_now"
-              ? "Send PDF now"
-              : "Confirm schedule"
-        }
-        loadingLabel={emailConfirmAction?.kind === "send_now" ? "Queuing…" : "Saving…"}
-        loading={emailSubmitting}
-        details={
-          emailConfirmAction?.kind === "disable"
-            ? [
-                {
-                  label: "Recipient",
-                  value: emailSchedule?.recipient_email || "Confirmed owner email",
-                },
-              ]
-            : emailConfirmAction
+      {showEmailPdfControls && (
+        <ConfirmDialog
+          open={emailConfirmAction !== null}
+          title={
+            emailConfirmAction?.kind === "disable"
+              ? "Turn Off Automated Report Emails"
+              : emailConfirmAction?.kind === "send_now"
+                ? "Send Report PDF Now"
+                : emailSchedule?.enabled
+                  ? "Update Report Email Schedule"
+                  : `Enable ${emailConfirmAction?.intervalDays ?? 7}-Day Report Emails`
+          }
+          description={
+            emailConfirmAction?.kind === "disable"
+              ? "SpinSense will stop sending scheduled All Branches PDF performance reports by email. You can re-enable automated emails here anytime."
+              : emailConfirmAction?.kind === "send_now"
+                ? `SpinSense will generate an All Branches Landscape PDF report for the past ${emailConfirmAction.intervalDays} days and email it to your owner account (~20-35 seconds).`
+                : `SpinSense will generate an All Branches Landscape PDF report covering the past ${emailConfirmAction?.intervalDays ?? 7} days and email it automatically every ${emailConfirmAction?.intervalDays ?? 7} days.`
+          }
+          tone={emailConfirmAction?.kind === "disable" ? "warning" : "accent"}
+          confirmLabel={
+            emailConfirmAction?.kind === "disable"
+              ? "Turn off"
+              : emailConfirmAction?.kind === "send_now"
+                ? "Send PDF now"
+                : "Confirm schedule"
+          }
+          loadingLabel={emailConfirmAction?.kind === "send_now" ? "Queuing…" : "Saving…"}
+          loading={emailSubmitting}
+          details={
+            emailConfirmAction?.kind === "disable"
               ? [
-                  { label: "Scope", value: "All Branches" },
-                  {
-                    label: "Report window",
-                    value: `Last ${emailConfirmAction.intervalDays} Days`,
-                  },
-                  {
-                    label: "First delivery",
-                    value:
-                      emailConfirmAction.kind === "send_now"
-                        ? "Queued immediately"
-                        : `In ${emailConfirmAction.intervalDays} days`,
-                  },
-                  { label: "Summary mode", value: "Standard" },
-                  {
-                    label: "PDF theme",
-                    value: reportTheme === "light" ? "Light sheet" : "Dark sheet",
-                  },
                   {
                     label: "Recipient",
                     value: emailSchedule?.recipient_email || "Confirmed owner email",
                   },
                 ]
-              : undefined
-        }
-        onConfirm={() => void handleConfirmEmailAction()}
-        onCancel={() => {
-          if (!emailSubmitting) {
-            setEmailConfirmAction(null);
+              : emailConfirmAction
+                ? [
+                    { label: "Scope", value: "All Branches" },
+                    {
+                      label: "Report window",
+                      value: `Last ${emailConfirmAction.intervalDays} Days`,
+                    },
+                    {
+                      label: "First delivery",
+                      value:
+                        emailConfirmAction.kind === "send_now"
+                          ? "Queued immediately"
+                          : `In ${emailConfirmAction.intervalDays} days`,
+                    },
+                    { label: "Summary mode", value: "Standard" },
+                    {
+                      label: "PDF theme",
+                      value: reportTheme === "light" ? "Light sheet" : "Dark sheet",
+                    },
+                    {
+                      label: "Recipient",
+                      value: emailSchedule?.recipient_email || "Confirmed owner email",
+                    },
+                  ]
+                : undefined
           }
-        }}
-      />
+          onConfirm={() => void handleConfirmEmailAction()}
+          onCancel={() => {
+            if (!emailSubmitting) {
+              setEmailConfirmAction(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 

@@ -886,6 +886,13 @@ class EdgeIngestionWorker:
                                 str(lpg_interpreter.DEFAULT_LPG_HISTORY_CHECKPOINT_SECONDS),
                             )
                         )
+                        min_weight_history_seconds = int(
+                            os.getenv(
+                                "LPG_MIN_WEIGHT_HISTORY_SECONDS",
+                                str(lpg_interpreter.DEFAULT_LPG_MIN_WEIGHT_HISTORY_SECONDS),
+                            )
+                        )
+                        last_saved_quality_dict = _json_dict(pres_row.get("last_history_quality"))
                         persist_history, persist_reason = lpg_interpreter.should_persist_lpg_history(
                             sensor_data,
                             quality,
@@ -894,9 +901,50 @@ class EdgeIngestionWorker:
                             last_saved_at=pres_row.get("last_history_saved_at"),
                             last_saved_boot_id=pres_row.get("last_history_boot_id"),
                             last_saved_payload=_json_dict(pres_row.get("last_history_payload")),
-                            last_saved_quality=_json_dict(pres_row.get("last_history_quality")),
+                            last_saved_quality=last_saved_quality_dict,
                             checkpoint_seconds=checkpoint_seconds,
+                            min_weight_history_seconds=min_weight_history_seconds,
                         )
+                        # Debounce single-sample HX711 operating_mode / weight_valid flickers
+                        # before writing durable history rows.
+                        if (
+                            persist_history
+                            and persist_reason == "mode_or_quality_change"
+                            and isinstance(last_saved_quality_dict, dict)
+                        ):
+                            volatile_keys = ("operating_mode", "weight_valid")
+                            stable_keys = (
+                                "maintenance_mode",
+                                "maintenance_session_kind",
+                                "gas_condition",
+                                "ppm_calibrated",
+                                "temperature_valid",
+                                "humidity_valid",
+                            )
+                            only_volatile_changed = all(
+                                quality.get(k) == last_saved_quality_dict.get(k) for k in stable_keys
+                            ) and any(
+                                quality.get(k) != last_saved_quality_dict.get(k) for k in volatile_keys
+                            )
+                            if only_volatile_changed:
+                                flip_tracker = getattr(self, "_lpg_volatile_flip_tracker", None)
+                                if not isinstance(flip_tracker, dict):
+                                    flip_tracker = {}
+                                    self._lpg_volatile_flip_tracker = flip_tracker
+                                sig = tuple(quality.get(k) for k in volatile_keys)
+                                prev_sig, prev_cnt = flip_tracker.get(source_id, (None, 0))
+                                curr_cnt = prev_cnt + 1 if prev_sig == sig else 1
+                                flip_tracker[source_id] = (sig, curr_cnt)
+                                if curr_cnt < 3:
+                                    persist_history, persist_reason = False, "volatile_mode_debounced"
+                            else:
+                                flip_tracker = getattr(self, "_lpg_volatile_flip_tracker", None)
+                                if isinstance(flip_tracker, dict):
+                                    flip_tracker.pop(source_id, None)
+                        else:
+                            flip_tracker = getattr(self, "_lpg_volatile_flip_tracker", None)
+                            if isinstance(flip_tracker, dict):
+                                flip_tracker.pop(source_id, None)
                         existing_recent = pres_row.get("recent_samples_json")
                     else:
                         existing_recent = None

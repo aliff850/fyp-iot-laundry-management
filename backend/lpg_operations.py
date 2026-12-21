@@ -1,9 +1,12 @@
 """Protected cloud LPG & safety telemetry and gateway-confirmed service endpoints."""
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import math
 import re
+import threading
+import time
 from typing import Any, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -22,6 +25,89 @@ FRESH_WINDOW_SECONDS = 30
 STALE_WINDOW_SECONDS = 90
 LPG_COMMAND_TTL_SECONDS = 45
 DEFAULT_STABILITY_TOLERANCE_KG = 0.25
+_ALERT_SETTINGS_CACHE_TTL_SECONDS = 60.0
+_ALERT_SETTINGS_CACHE_LOCK = threading.Lock()
+_ALERT_SETTINGS_CACHE: dict[str, tuple[float, dict[str, Any], str]] = {}
+_LPG_EXPIRY_SWEEP_INTERVAL_SECONDS = 60.0
+_LPG_EXPIRY_SWEEP_LOCK = threading.Lock()
+_LAST_LPG_EXPIRY_SWEEP: dict[str, float] = {}
+
+
+def _alert_settings_digest(settings: dict[str, Any]) -> str:
+    payload = {
+        "gas_warn_ppm": settings["gas_warn_ppm"],
+        "gas_crit_ppm": settings["gas_crit_ppm"],
+        "low_lpg_warn_kg": settings["low_lpg_warn_kg"],
+        "low_lpg_crit_kg": settings["low_lpg_crit_kg"],
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+
+
+def invalidate_branch_lpg_alert_settings_cache(branch_id: UUID | str | None = None) -> None:
+    with _ALERT_SETTINGS_CACHE_LOCK:
+        if branch_id is None:
+            _ALERT_SETTINGS_CACHE.clear()
+        else:
+            _ALERT_SETTINGS_CACHE.pop(str(branch_id), None)
+
+
+def get_cached_branch_lpg_alert_settings(
+    conn,
+    branch_id: UUID | None,
+    organization_id: UUID | None = None,
+) -> tuple[dict[str, Any], str]:
+    if branch_id is None:
+        defaults = _serialize_branch_alert_settings(None)
+        return defaults, _alert_settings_digest(defaults)
+    cache_key = str(branch_id)
+    now_m = time.monotonic()
+    with _ALERT_SETTINGS_CACHE_LOCK:
+        cached = _ALERT_SETTINGS_CACHE.get(cache_key)
+        if cached and (now_m - cached[0]) < _ALERT_SETTINGS_CACHE_TTL_SECONDS:
+            return cached[1], cached[2]
+    if organization_id is not None:
+        branch_row = conn.execute(
+            """select lpg_alert_settings
+               from public.branches
+               where id = %s and organization_id = %s""",
+            (branch_id, organization_id),
+        ).fetchone()
+    else:
+        branch_row = conn.execute(
+            """select lpg_alert_settings
+               from public.branches
+               where id = %s""",
+            (branch_id,),
+        ).fetchone()
+    serialized = _serialize_branch_alert_settings(
+        branch_row.get("lpg_alert_settings") if isinstance(branch_row, dict) else None
+    )
+    digest = _alert_settings_digest(serialized)
+    with _ALERT_SETTINGS_CACHE_LOCK:
+        if len(_ALERT_SETTINGS_CACHE) > 256:
+            _ALERT_SETTINGS_CACHE.clear()
+        _ALERT_SETTINGS_CACHE[cache_key] = (now_m, serialized, digest)
+    return serialized, digest
+
+
+def maybe_expire_lpg_commands(conn, gateway_id: UUID) -> None:
+    gw_key = str(gateway_id)
+    now_m = time.monotonic()
+    with _LPG_EXPIRY_SWEEP_LOCK:
+        last_m = _LAST_LPG_EXPIRY_SWEEP.get(gw_key)
+        if last_m is not None and (now_m - last_m) < _LPG_EXPIRY_SWEEP_INTERVAL_SECONDS:
+            return
+        _LAST_LPG_EXPIRY_SWEEP[gw_key] = now_m
+    conn.execute(
+        """update public.lpg_commands
+           set status='expired',
+               reason=coalesce(reason, 'Timed out awaiting gateway confirmation'),
+               result_at=coalesce(result_at, now())
+           where gateway_id=%s
+             and status in ('queued', 'dispatched')
+             and expires_at <= now()""",
+        (gateway_id,),
+    )
 MYT_ZONE = ZoneInfo("Asia/Kuala_Lumpur")
 LpgStatsPeriod = Literal["day", "week", "biweek", "month", "all"]
 SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -1321,6 +1407,7 @@ def update_branch_lpg_alert_settings(branch_id: UUID, body: LpgAlertSettingsRequ
             if not updated_row:
                 raise HTTPException(404, "Branch not found")
             alert_settings = _serialize_branch_alert_settings(updated_row.get("lpg_alert_settings") or raw_settings)
+            invalidate_branch_lpg_alert_settings_cache(branch_id)
 
             branch_devices = conn.execute(
                 """select d.id, d.source_id, d.source_kind, d.label, d.status,
@@ -1582,16 +1669,7 @@ def poll_edge_lpg_commands(gateway=Depends(_gateway)):
     if gateway["status"] != "active":
         raise HTTPException(403, "Gateway is not active")
     with _database() as conn:
-        conn.execute(
-            """update public.lpg_commands
-               set status='expired',
-                   reason=coalesce(reason, 'Timed out awaiting gateway confirmation'),
-                   result_at=coalesce(result_at, now())
-               where gateway_id=%s
-                 and status in ('queued', 'dispatched')
-                 and expires_at <= now()""",
-            (gateway["id"],),
-        )
+        maybe_expire_lpg_commands(conn, gateway["id"])
         rows = conn.execute(
             """select c.id, d.source_id, c.action, c.arguments, c.issued_at, c.expires_at
                from public.lpg_commands c
@@ -1610,14 +1688,10 @@ def poll_edge_lpg_commands(gateway=Depends(_gateway)):
                 "update public.lpg_commands set status='dispatched', dispatched_at=now() where id=%s",
                 (row["id"],),
             )
-        branch_row = conn.execute(
-            """select lpg_alert_settings
-               from public.branches
-               where id=%s""",
-            (gateway.get("branch_id"),),
-        ).fetchone()
-        branch_alerts = _serialize_branch_alert_settings(
-            branch_row.get("lpg_alert_settings") if isinstance(branch_row, dict) else None
+        branch_alerts, _digest = get_cached_branch_lpg_alert_settings(
+            conn,
+            gateway.get("branch_id"),
+            gateway.get("organization_id"),
         )
     return {
         "commands": [

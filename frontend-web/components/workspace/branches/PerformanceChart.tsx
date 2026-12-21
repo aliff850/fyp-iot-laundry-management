@@ -515,7 +515,7 @@ export function PerformanceChart({
           id="branch-analytics-heading"
           className="text-base font-semibold text-ink"
         >
-          Organization Analytics
+          {viewingAllBranches ? "Organization Analytics" : "Branch Analytics"}
         </h2>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -683,6 +683,7 @@ export function PerformanceChart({
           initialBranchId={selectedBranchId}
           initialPeriod={period}
           initialUseLlm={useLlm}
+          allowEmailSchedule={branchId === "all"}
         />
       )}
     </section>

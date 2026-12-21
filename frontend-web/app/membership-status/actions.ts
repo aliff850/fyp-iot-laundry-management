@@ -24,3 +24,21 @@ export async function decideJoinRequest(_state: BusinessActionState, form: FormD
   revalidatePath("/personnel");
   return { success: true, message: result.value.state === "rejected" ? "Request rejected." : "Request approved. Member added to organization." };
 }
+
+export async function reapplyJoinRequest(organizationId: string): Promise<BusinessActionState> {
+  if (typeof organizationId !== "string" || !/^[0-9a-fA-F-]{36}$/.test(organizationId)) {
+    return { success: false, message: "Select a valid organization." };
+  }
+  const result = await businessRequest<{ state?: string }>("/join-requests/reapply", "POST", {
+    organization_id: organizationId,
+  });
+  if (!result.ok) {
+    return { success: false, message: result.message };
+  }
+  if (result.value?.state !== "pending") {
+    return { success: false, message: "The business service returned an unexpected status." };
+  }
+  revalidatePath("/membership-status");
+  revalidatePath("/personnel");
+  return { success: true, message: "Join request sent." };
+}

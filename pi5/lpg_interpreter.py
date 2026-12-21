@@ -22,8 +22,9 @@ BUZZER_MAX_VOLTAGE_V = 3.30
 BUZZER_VALID_STATES = frozenset({"off", "warning", "alarm", "test", "test_alarm"})
 
 DEFAULT_LPG_HISTORY_CHECKPOINT_SECONDS = 900
-DEFAULT_DEADBAND_WEIGHT_KG = 0.10
-DEFAULT_DEADBAND_PERCENT = 1.0
+DEFAULT_LPG_MIN_WEIGHT_HISTORY_SECONDS = 30
+DEFAULT_DEADBAND_WEIGHT_KG = 0.25
+DEFAULT_DEADBAND_PERCENT = 2.0
 DEFAULT_DEADBAND_VOLTAGE_V = 0.08
 DEFAULT_DEADBAND_PPM = 3.0
 DEFAULT_DEADBAND_TEMP_C = 1.0
@@ -506,6 +507,7 @@ def should_persist_lpg_history(
     last_saved_payload: Optional[Dict[str, Any]] = None,
     last_saved_quality: Optional[Dict[str, Any]] = None,
     checkpoint_seconds: int = DEFAULT_LPG_HISTORY_CHECKPOINT_SECONDS,
+    min_weight_history_seconds: int = DEFAULT_LPG_MIN_WEIGHT_HISTORY_SECONDS,
     weight_deadband_kg: float = DEFAULT_DEADBAND_WEIGHT_KG,
     percent_deadband: float = DEFAULT_DEADBAND_PERCENT,
     voltage_deadband_v: float = DEFAULT_DEADBAND_VOLTAGE_V,
@@ -552,7 +554,10 @@ def should_persist_lpg_history(
         finite_float(last_saved_payload.get("lpg_percent")),
         percent_deadband,
     ):
-        return True, "weight_change"
+        now_utc = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
+        if (now_utc - saved_at_utc).total_seconds() >= max(0, int(min_weight_history_seconds)):
+            return True, "weight_change"
+        return False, "weight_rate_limited"
 
     if _presence_delta_exceeded(
         _extract_first_float(sensor_data, "voltage", "gas_voltage_v"),
@@ -574,7 +579,10 @@ def should_persist_lpg_history(
         finite_float(last_saved_payload.get("humidity")),
         humidity_deadband_pct,
     ):
-        return True, "env_delta"
+        now_utc = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
+        if (now_utc - saved_at_utc).total_seconds() >= max(0, int(min_weight_history_seconds)):
+            return True, "env_delta"
+        return False, "env_rate_limited"
 
     now_utc = _to_utc_datetime(sample_at) or datetime.now(timezone.utc)
     if (now_utc - saved_at_utc).total_seconds() >= max(60, int(checkpoint_seconds)):

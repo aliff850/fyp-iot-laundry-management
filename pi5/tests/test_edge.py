@@ -17,17 +17,28 @@ from sync_worker import EdgeSyncWorker, run_worker_iteration
 def test_sync_iteration_keeps_machine_state_commands_and_cycles():
     worker = MagicMock()
     worker.status = "active"
+    worker.poll_combined_commands.return_value = True
     run_worker_iteration(worker)
     assert worker.mock_calls == [
         call.refresh_gateway_state(),
         call.sync_local_devices(),
-        call.sync_machine_operations(),
-        call.sync_lpg_operations(),
+        call.poll_combined_commands(),
+        call.sync_machine_operations(poll_commands=False),
+        call.sync_lpg_operations(poll_commands=False),
         call.sync_lpg_presence(),
         call.run_sync_cycle(),
         call.sync_machine_cycles(),
         call.sync_incidents(),
     ]
+
+
+def test_sync_iteration_falls_back_to_legacy_polls_when_combined_poll_unavailable():
+    worker = MagicMock()
+    worker.status = "active"
+    worker.poll_combined_commands.return_value = False
+    run_worker_iteration(worker)
+    assert call.sync_machine_operations(poll_commands=True) in worker.mock_calls
+    assert call.sync_lpg_operations(poll_commands=True) in worker.mock_calls
 
 
 def test_machine_presence_upload_uses_gateway_auth_and_current_local_identity(monkeypatch):
@@ -479,4 +490,55 @@ def test_empty_sync_heartbeat_is_throttled(monkeypatch):
     clock["t"] = 111.0
     worker.run_sync_cycle()
     assert worker.session.post.call_count == 2  # sent after 10s elapsed
+
+
+def test_combined_poll_caches_alert_settings_digest_and_falls_back_on_404(monkeypatch):
+    import sync_worker
+
+    worker = EdgeSyncWorker()
+    worker.status = "active"
+    worker.gateway_id = "gateway-1"
+    worker.credential = "token"
+    worker.config_revision = 1
+    worker.session = MagicMock()
+    monkeypatch.setattr(sync_worker, "CLOUD_BASE_URL", "https://example.invalid")
+    applied = []
+    monkeypatch.setattr(worker, "_apply_cloud_alert_settings", lambda s: applied.append(s))
+    monkeypatch.setattr(worker, "_ingest_machine_commands", lambda cmds: bool(cmds))
+    monkeypatch.setattr(worker, "_process_lpg_commands", lambda _h, cmds: bool(cmds))
+
+    worker.session.post.return_value = MagicMock(
+        status_code=200,
+        json=lambda: {
+            "machine_commands": [],
+            "lpg_commands": [],
+            "config_revision": 1,
+            "alert_settings_digest": "abc123",
+            "alert_settings": {"gas_warn_ppm": 20.0, "gas_crit_ppm": 80.0, "low_lpg_warn_kg": 3.0, "low_lpg_crit_kg": 1.5},
+        },
+    )
+    assert worker.poll_combined_commands() is True
+    assert worker.last_alert_settings_digest == "abc123"
+    assert len(applied) == 1
+
+    # Second call sends digest and accepts null alert_settings
+    worker.session.post.return_value = MagicMock(
+        status_code=200,
+        json=lambda: {
+            "machine_commands": [],
+            "lpg_commands": [],
+            "config_revision": 1,
+            "alert_settings_digest": "abc123",
+            "alert_settings": None,
+        },
+    )
+    assert worker.poll_combined_commands() is True
+    sent_body = worker.session.post.call_args.kwargs["json"]
+    assert sent_body["alert_settings_digest"] == "abc123"
+    assert len(applied) == 1
+
+    # 404 disables combined poll and signals fallback
+    worker.session.post.return_value = MagicMock(status_code=404)
+    assert worker.poll_combined_commands() is False
+    assert worker._combined_poll_supported is False
 

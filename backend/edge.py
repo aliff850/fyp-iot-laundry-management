@@ -5,6 +5,8 @@ import json
 import logging
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
@@ -20,6 +22,29 @@ logger = logging.getLogger(__name__)
 _MACHINE_DEVICE_TYPES = frozenset({"washer", "dryer", "washer_dryer"})
 _SOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _LAST_TELEMETRY_PRUNE_AT: datetime | None = None
+_DEFAULT_DATABASE = _database
+_GATEWAY_AUTH_CACHE_TTL_SECONDS = 30.0
+_GATEWAY_AUTH_CACHE_MAX = 256
+_GATEWAY_AUTH_CACHE_LOCK = threading.Lock()
+_GATEWAY_AUTH_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def invalidate_gateway_auth_cache(gateway_id: UUID | str | None = None, branch_id: UUID | str | None = None) -> None:
+    """Evict cached gateway auth rows after revoke, replacement, activation, or config revision changes."""
+    with _GATEWAY_AUTH_CACHE_LOCK:
+        if gateway_id is None and branch_id is None:
+            _GATEWAY_AUTH_CACHE.clear()
+            return
+        gw_str = str(gateway_id) if gateway_id is not None else None
+        br_str = str(branch_id) if branch_id is not None else None
+        stale_keys = [
+            key
+            for key, (_ts, row) in _GATEWAY_AUTH_CACHE.items()
+            if (gw_str is not None and str(row.get("id")) == gw_str)
+            or (br_str is not None and str(row.get("branch_id")) == br_str)
+        ]
+        for key in stale_keys:
+            _GATEWAY_AUTH_CACHE.pop(key, None)
 
 
 def _effective_observation_time(
@@ -45,6 +70,17 @@ def _gateway(authorization: Optional[str] = Header(None)) -> dict:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or invalid gateway authorization header")
     token = authorization.split("Bearer ", 1)[1].strip()
     verifier = _hash_token(token)
+    use_cache = _database is _DEFAULT_DATABASE
+
+    if use_cache:
+        now_m = time.monotonic()
+        with _GATEWAY_AUTH_CACHE_LOCK:
+            cached = _GATEWAY_AUTH_CACHE.get(verifier)
+            if cached and (now_m - cached[0]) < _GATEWAY_AUTH_CACHE_TTL_SECONDS:
+                gw = dict(cached[1])
+                if gw["organization_state"] != "active":
+                    raise HTTPException(status.HTTP_403_FORBIDDEN, "Gateway organization is inactive")
+                return gw
 
     with _database(read_only=True) as conn:
         gw = conn.execute(
@@ -59,6 +95,11 @@ def _gateway(authorization: Optional[str] = Header(None)) -> dict:
 
     if not gw:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid gateway credentials")
+    if use_cache:
+        with _GATEWAY_AUTH_CACHE_LOCK:
+            if len(_GATEWAY_AUTH_CACHE) >= _GATEWAY_AUTH_CACHE_MAX:
+                _GATEWAY_AUTH_CACHE.clear()
+            _GATEWAY_AUTH_CACHE[verifier] = (time.monotonic(), dict(gw))
     if gw["organization_state"] != "active":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Gateway organization is inactive")
     return gw
@@ -149,6 +190,11 @@ class EdgeCommissionedDevice(BaseModel):
 
 class EdgeDevicesSyncRequest(BaseModel):
     devices: List[EdgeCommissionedDevice] = Field(default_factory=list, max_length=50)
+
+
+class EdgePollRequest(BaseModel):
+    alert_settings_digest: Optional[str] = Field(default=None, max_length=64)
+    config_revision: Optional[int] = Field(default=None, ge=0)
 
 
 def _limit_claim_attempts(request: Request) -> None:
@@ -642,20 +688,17 @@ def _upsert_lpg_latest_and_dispatch(
         from lpg_operations import (
             _gas_interpretation_from_observation,
             _project_safety_observation,
-            _serialize_branch_alert_settings,
+            get_cached_branch_lpg_alert_settings,
         )
         from push_notifications import evaluate_and_dispatch_lpg_observation
 
         branch_cfg: Dict[str, Any] | None = None
         try:
-            branch_row = conn.execute(
-                """select lpg_alert_settings
-                   from public.branches
-                   where id = %s and organization_id = %s""",
-                (gw["branch_id"], gw["organization_id"]),
-            ).fetchone()
-            if isinstance(branch_row, dict) and isinstance(branch_row.get("lpg_alert_settings"), dict):
-                branch_cfg = _serialize_branch_alert_settings(branch_row["lpg_alert_settings"])
+            branch_cfg, _digest = get_cached_branch_lpg_alert_settings(
+                conn,
+                gw["branch_id"],
+                gw["organization_id"],
+            )
         except Exception:
             branch_cfg = None
 
@@ -888,4 +931,134 @@ def sync_lpg_presence_batch(batch: EdgeLpgPresenceBatch, gw=Depends(_gateway)):
         "accepted_source_ids": accepted_source_ids,
         "rejected": rejected,
         "config_revision": gw["config_revision"],
+    }
+
+
+@router.post("/poll")
+def poll_edge_commands(body: EdgePollRequest | None = None, gw=Depends(_gateway)):
+    """Consolidated single-transaction edge poll for machine commands, LPG commands, and alert settings."""
+    if gw["status"] != "active":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Gateway is not active")
+
+    from lpg_operations import (
+        _utc_iso,
+        get_cached_branch_lpg_alert_settings,
+        maybe_expire_lpg_commands,
+    )
+    from machine_operations import maybe_expire_machine_commands
+    from push_notifications import dispatch_post_commit_async
+
+    client_digest = (body.alert_settings_digest if body else None) or None
+
+    with _database() as conn:
+        conn.execute(
+            """update public.gateways
+               set last_contact_at=now()
+               where id=%s
+                 and (last_contact_at is null or last_contact_at < now() - interval '60 seconds')""",
+            (gw["id"],),
+        )
+        maybe_expire_machine_commands(conn, gw["id"])
+        maybe_expire_lpg_commands(conn, gw["id"])
+
+        m_rows = conn.execute(
+            """select c.id, c.action, c.arguments, c.expires_at, d.source_id,
+                      dc.request_id as demo_request_id, dc.confirmed_at as demo_confirmed_at
+               from public.machine_commands c
+               join public.devices d on d.id = c.device_id
+               left join public.demo_checkouts dc on dc.command_id = c.id
+               where c.gateway_id=%s
+                 and c.status in ('queued', 'dispatched')
+                 and c.expires_at > now()
+                 and d.status = 'active'
+               order by c.issued_at
+               limit 20""",
+            (gw["id"],),
+        ).fetchall()
+        m_ids = [row["id"] for row in m_rows]
+        if m_ids:
+            conn.execute(
+                """update public.machine_commands
+                   set status='dispatched', dispatched_at=coalesce(dispatched_at, now())
+                   where id = any(%s) and status = 'queued'""",
+                (m_ids,),
+            )
+
+        l_rows = conn.execute(
+            """select c.id, d.source_id, c.action, c.arguments, c.issued_at, c.expires_at
+               from public.lpg_commands c
+               join public.devices d on d.id = c.device_id
+               where c.gateway_id=%s
+                 and c.status='queued'
+                 and c.expires_at > now()
+                 and d.device_type='lpg_edge_node'
+                 and d.status in ('active', 'maintenance')
+               order by c.issued_at asc
+               limit 20""",
+            (gw["id"],),
+        ).fetchall()
+        l_ids = [row["id"] for row in l_rows]
+        if l_ids:
+            conn.execute(
+                """update public.lpg_commands
+                   set status='dispatched', dispatched_at=now()
+                   where id = any(%s) and status = 'queued'""",
+                (l_ids,),
+            )
+
+        branch_alerts, alert_digest = get_cached_branch_lpg_alert_settings(
+            conn,
+            gw.get("branch_id"),
+            gw.get("organization_id"),
+        )
+
+    machine_commands: list[dict[str, Any]] = []
+    for row in m_rows:
+        item: dict[str, Any] = {
+            "command_id": str(row["id"]),
+            "source_id": row["source_id"],
+            "action": row["action"],
+            "arguments": row["arguments"],
+            "expires_at": row["expires_at"].isoformat(),
+        }
+        if row.get("demo_request_id") is not None:
+            confirmed_at = row.get("demo_confirmed_at")
+            item["demo_checkout"] = {
+                "request_id": str(row["demo_request_id"]),
+                "confirmed_at": confirmed_at.astimezone(timezone.utc).isoformat()
+                if isinstance(confirmed_at, datetime)
+                else None,
+            }
+        machine_commands.append(item)
+
+    lpg_commands = [
+        {
+            "command_id": str(row["id"]),
+            "source_id": row["source_id"],
+            "action": row["action"],
+            "arguments": row.get("arguments") or {},
+            "issued_at": _utc_iso(row.get("issued_at")),
+            "expires_at": _utc_iso(row.get("expires_at")),
+        }
+        for row in l_rows
+    ]
+
+    try:
+        dispatch_post_commit_async(include_schedule_sweep=True)
+    except Exception:
+        logger.debug("Scheduled maintenance push sweep skipped", exc_info=True)
+
+    return {
+        "machine_commands": machine_commands,
+        "lpg_commands": lpg_commands,
+        "config_revision": gw["config_revision"],
+        "alert_settings_digest": alert_digest,
+        "alert_settings": None
+        if client_digest == alert_digest
+        else {
+            "gas_warn_ppm": branch_alerts["gas_warn_ppm"],
+            "gas_crit_ppm": branch_alerts["gas_crit_ppm"],
+            "low_lpg_warn_kg": branch_alerts["low_lpg_warn_kg"],
+            "low_lpg_crit_kg": branch_alerts["low_lpg_crit_kg"],
+        },
     }

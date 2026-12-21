@@ -64,8 +64,11 @@ CLOUD_BASE_URL = os.getenv("SPINSENSE_CLOUD_BASE", "").rstrip("/")
 
 API_TIMEOUT_SECONDS = 10
 BATCH_SIZE = 50
-BASE_INTERVAL_SECONDS = 2.0
-EMPTY_SYNC_HEARTBEAT_SECONDS = max(5.0, float(os.getenv("EMPTY_SYNC_HEARTBEAT_SECONDS", "10.0")))
+BASE_INTERVAL_SECONDS = max(2.0, float(os.getenv("SYNC_POLL_INTERVAL_SECONDS", "10.0")))
+ACTIVE_POLL_INTERVAL_SECONDS = 2.0
+ACTIVE_POLL_BURST_SECONDS = 30.0
+EMPTY_SYNC_HEARTBEAT_SECONDS = max(10.0, float(os.getenv("EMPTY_SYNC_HEARTBEAT_SECONDS", "60.0")))
+TELEMETRY_FLUSH_INTERVAL_SECONDS = max(0.0, float(os.getenv("TELEMETRY_FLUSH_INTERVAL_SECONDS", "15.0")))
 MAX_BACKOFF_SECONDS = 60.0
 
 RUNNING = True
@@ -98,6 +101,10 @@ class EdgeSyncWorker:
         self.last_lpg_state_digest: Optional[str] = None
         self.last_lpg_presence_push: Dict[str, Dict[str, Any]] = {}
         self.last_empty_sync_heartbeat_at: Optional[float] = None
+        self.last_alert_settings_digest: Optional[str] = None
+        self.active_poll_until: float = 0.0
+        self.last_telemetry_flush_at: Optional[float] = None
+        self._combined_poll_supported: bool = True
 
     def _clear_sync_caches(self) -> None:
         self.last_machine_state.clear()
@@ -105,6 +112,19 @@ class EdgeSyncWorker:
         self.last_lpg_state_digest = None
         self.last_lpg_presence_push.clear()
         self.last_empty_sync_heartbeat_at = None
+        self.last_alert_settings_digest = None
+        self.active_poll_until = 0.0
+        self.last_telemetry_flush_at = None
+        self._combined_poll_supported = True
+
+    def _mark_active_poll_burst(self) -> None:
+        self.active_poll_until = max(self.active_poll_until, time.monotonic() + ACTIVE_POLL_BURST_SECONDS)
+        self.backoff_delay = ACTIVE_POLL_INTERVAL_SECONDS
+
+    def _next_idle_delay(self) -> float:
+        if time.monotonic() < self.active_poll_until:
+            return ACTIVE_POLL_INTERVAL_SECONDS
+        return BASE_INTERVAL_SECONDS
 
     def _handle_http_forbidden(self, status_code: Optional[int]) -> bool:
         if status_code == 403:
@@ -112,12 +132,68 @@ class EdgeSyncWorker:
             return True
         return False
 
-    def sync_machine_operations(self):
-        """Exchange current state and durable commands through the gateway identity."""
-        if self.status != "active" or not self.credential:
-            return
-        headers = {"Authorization": f"Bearer {self.credential}"}
-        read_conn = self.get_state_db_connection()
+    def _ingest_machine_commands(self, commands: Any) -> bool:
+        if not isinstance(commands, list) or len(commands) > 20:
+            raise ValueError("Invalid cloud command batch")
+        received_any = False
+        for command in commands:
+            try:
+                command_id = str(uuid.UUID(command["command_id"]))
+                source_id = command["source_id"]
+                action = command["action"]
+                arguments = command["arguments"]
+                expires_at = datetime.fromisoformat(command["expires_at"].replace("Z", "+00:00"))
+                if (expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc)
+                        or action not in {"start", "pause", "resume", "stop", "set_settings", "delete_program", "clear_fault", "start_maintenance"}
+                        or not isinstance(arguments, dict)):
+                    continue
+                with self.get_db_connection().cursor() as cursor:
+                    cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s
+                        AND source_id=%s AND status IN ('active', 'maintenance')
+                        AND source_kind='simulated' AND cloud_sync_state='synced'""",
+                        (self.gateway_id, source_id))
+                    if not cursor.fetchone():
+                        self.get_db_connection().rollback()
+                        continue
+                    cursor.execute("""SELECT gateway_id,source_id,action,arguments_json
+                        FROM machine_commands WHERE command_id=%s""", (command_id,))
+                    existing = cursor.fetchone()
+                    if not existing:
+                        cursor.execute("""INSERT IGNORE INTO machine_commands
+                            (command_id,gateway_id,source_id,action,arguments_json,actor,issued_at,expires_at)
+                            VALUES (%s,%s,%s,%s,%s,'cloud operator',UTC_TIMESTAMP(6),%s)""",
+                            (command_id, self.gateway_id, source_id, action, json.dumps(arguments),
+                             expires_at.astimezone(timezone.utc).replace(tzinfo=None)))
+                        received_any = True
+                    elif (existing["gateway_id"] != self.gateway_id or existing["source_id"] != source_id
+                            or existing["action"] != action
+                            or json.loads(existing["arguments_json"]) != arguments):
+                        logger.warning("Conflicting cloud command ID was rejected")
+                        self.get_db_connection().rollback()
+                        continue
+                    dc = command.get("demo_checkout")
+                    if isinstance(dc, dict) and dc.get("request_id"):
+                        demo_req_id = str(uuid.UUID(str(dc["request_id"])))
+                        dc_confirmed_dt = self._utc_dt(dc.get("confirmed_at")) or datetime.now(timezone.utc)
+                        cursor.execute(
+                            """UPDATE demo_checkouts
+                               SET confirmed_at = COALESCE(confirmed_at, %s),
+                                   command_id = COALESCE(command_id, %s)
+                               WHERE gateway_id = %s AND request_id = %s""",
+                            (
+                                dc_confirmed_dt.replace(tzinfo=None),
+                                command_id,
+                                self.gateway_id,
+                                demo_req_id,
+                            ),
+                        )
+                self.get_db_connection().commit()
+            except (KeyError, TypeError, ValueError, pymysql.MySQLError):
+                self.get_db_connection().rollback()
+                logger.warning("Rejected invalid cloud command envelope")
+        return received_any
+
+    def _upload_machine_states(self, headers: Dict[str, str], read_conn: Any) -> None:
         with read_conn.cursor() as cursor:
             cursor.execute("""SELECT p.source_id,p.boot_id,p.sequence,p.state_payload,p.last_seen_at
                 FROM machine_presence p JOIN device_registry d
@@ -151,72 +227,7 @@ class EdgeSyncWorker:
             except (requests.exceptions.RequestException, ValueError) as error:
                 logger.warning("Machine state sync failed: %s", type(error).__name__)
 
-        try:
-            response = self.session.get(f"{CLOUD_BASE_URL}/edge/machine-commands",
-                headers=headers, timeout=API_TIMEOUT_SECONDS)
-            response.raise_for_status()
-            commands = response.json().get("commands", [])
-            if not isinstance(commands, list) or len(commands) > 20:
-                raise ValueError("Invalid cloud command batch")
-            for command in commands:
-                try:
-                    command_id = str(uuid.UUID(command["command_id"]))
-                    source_id = command["source_id"]
-                    action = command["action"]
-                    arguments = command["arguments"]
-                    expires_at = datetime.fromisoformat(command["expires_at"].replace("Z", "+00:00"))
-                    if (expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc)
-                            or action not in {"start", "pause", "resume", "stop", "set_settings", "delete_program", "clear_fault", "start_maintenance"}
-                            or not isinstance(arguments, dict)):
-                        continue
-                    with self.get_db_connection().cursor() as cursor:
-                        cursor.execute("""SELECT source_id FROM device_registry WHERE gateway_id=%s
-                            AND source_id=%s AND status IN ('active', 'maintenance')
-                            AND source_kind='simulated' AND cloud_sync_state='synced'""",
-                            (self.gateway_id, source_id))
-                        if not cursor.fetchone():
-                            self.get_db_connection().rollback()
-                            continue
-                        cursor.execute("""SELECT gateway_id,source_id,action,arguments_json
-                            FROM machine_commands WHERE command_id=%s""", (command_id,))
-                        existing = cursor.fetchone()
-                        if not existing:
-                            cursor.execute("""INSERT IGNORE INTO machine_commands
-                                (command_id,gateway_id,source_id,action,arguments_json,actor,issued_at,expires_at)
-                                VALUES (%s,%s,%s,%s,%s,'cloud operator',UTC_TIMESTAMP(6),%s)""",
-                                (command_id, self.gateway_id, source_id, action, json.dumps(arguments),
-                                 expires_at.astimezone(timezone.utc).replace(tzinfo=None)))
-                        elif (existing["gateway_id"] != self.gateway_id or existing["source_id"] != source_id
-                                or existing["action"] != action
-                                or json.loads(existing["arguments_json"]) != arguments):
-                            logger.warning("Conflicting cloud command ID was rejected")
-                            self.get_db_connection().rollback()
-                            continue
-                        dc = command.get("demo_checkout")
-                        if isinstance(dc, dict) and dc.get("request_id"):
-                            demo_req_id = str(uuid.UUID(str(dc["request_id"])))
-                            dc_confirmed_dt = self._utc_dt(dc.get("confirmed_at")) or datetime.now(timezone.utc)
-                            cursor.execute(
-                                """UPDATE demo_checkouts
-                                   SET confirmed_at = COALESCE(confirmed_at, %s),
-                                       command_id = COALESCE(command_id, %s)
-                                   WHERE gateway_id = %s AND request_id = %s""",
-                                (
-                                    dc_confirmed_dt.replace(tzinfo=None),
-                                    command_id,
-                                    self.gateway_id,
-                                    demo_req_id,
-                                ),
-                            )
-                    self.get_db_connection().commit()
-                except (KeyError, TypeError, ValueError, pymysql.MySQLError):
-                    self.get_db_connection().rollback()
-                    logger.warning("Rejected invalid cloud command envelope")
-        except (requests.exceptions.RequestException, ValueError) as error:
-            logger.warning("Cloud machine-command polling failed: %s", type(error).__name__)
-            if self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None)):
-                return
-
+    def _upload_machine_command_results(self, headers: Dict[str, str], read_conn: Any) -> None:
         with read_conn.cursor() as cursor:
             cursor.execute("""SELECT command_id,status,reason FROM machine_commands
                 WHERE gateway_id=%s AND actor='cloud operator'
@@ -235,6 +246,29 @@ class EdgeSyncWorker:
                     self.reported_machine_results[result["command_id"]] = result["status"]
             except requests.exceptions.RequestException:
                 logger.warning("Cloud machine-command result delivery failed")
+
+    def sync_machine_operations(self, *, poll_commands: bool = True):
+        """Exchange current state and durable commands through the gateway identity."""
+        if self.status != "active" or not self.credential:
+            return
+        headers = {"Authorization": f"Bearer {self.credential}"}
+        read_conn = self.get_state_db_connection()
+        self._upload_machine_states(headers, read_conn)
+
+        if poll_commands:
+            try:
+                response = self.session.get(f"{CLOUD_BASE_URL}/edge/machine-commands",
+                    headers=headers, timeout=API_TIMEOUT_SECONDS)
+                response.raise_for_status()
+                commands = response.json().get("commands", [])
+                if self._ingest_machine_commands(commands):
+                    self._mark_active_poll_burst()
+            except (requests.exceptions.RequestException, ValueError) as error:
+                logger.warning("Cloud machine-command polling failed: %s", type(error).__name__)
+                if self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None)):
+                    return
+
+        self._upload_machine_command_results(headers, read_conn)
 
     @staticmethod
     def _utc_dt(value: Any) -> Optional[datetime]:
@@ -488,7 +522,8 @@ class EdgeSyncWorker:
             return 0
 
         now_utc = datetime.now(timezone.utc)
-        min_push_interval = max(5, int(os.getenv("LPG_PRESENCE_PUSH_INTERVAL_SECONDS", "15")))
+        min_push_interval = max(5, int(os.getenv("LPG_PRESENCE_PUSH_INTERVAL_SECONDS", "30")))
+        min_shift_interval = max(5, int(os.getenv("LPG_PRESENCE_SHIFT_MIN_INTERVAL_SECONDS", "10")))
         to_send: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
         for row in rows:
             src = row["source_id"]
@@ -508,13 +543,14 @@ class EdgeSyncWorker:
                 or prev.get("gas_condition") != quality_wire.get("gas_condition")
                 or prev.get("maintenance_mode") != quality_wire.get("maintenance_mode")
             )
+            elapsed_s = (now_utc - prev["pushed_at"]).total_seconds() if prev is not None else float("inf")
             curr_weight = lpg_interpreter.finite_float(payload_obj.get("gross_weight_kg"))
             curr_volt = lpg_interpreter.finite_float(payload_obj.get("voltage"))
-            value_shifted = prev is not None and (
+            value_shifted = prev is not None and elapsed_s >= min_shift_interval and (
                 (curr_weight is not None and prev.get("weight") is not None and abs(curr_weight - prev["weight"]) >= lpg_interpreter.DEFAULT_DEADBAND_WEIGHT_KG)
                 or (curr_volt is not None and prev.get("voltage") is not None and abs(curr_volt - prev["voltage"]) >= lpg_interpreter.DEFAULT_DEADBAND_VOLTAGE_V)
             )
-            elapsed_ok = prev is None or (now_utc - prev["pushed_at"]).total_seconds() >= min_push_interval
+            elapsed_ok = prev is None or elapsed_s >= min_push_interval
             if not (mode_changed or value_shifted or elapsed_ok):
                 continue
 
@@ -569,6 +605,7 @@ class EdgeSyncWorker:
             if response.status_code == 200:
                 for src, _, meta in to_send:
                     self.last_lpg_presence_push[src] = meta
+                self.last_empty_sync_heartbeat_at = time.monotonic()
                 return len(to_send)
             logger.warning("LPG presence sync returned HTTP %s", response.status_code)
             self._handle_http_forbidden(response.status_code)
@@ -1367,31 +1404,9 @@ class EdgeSyncWorker:
             conn.rollback()
             logger.warning("Failed to apply cloud LPG alert settings locally: %s", type(err).__name__)
 
-    def sync_lpg_operations(self):
-        """Upload Pi LPG maintenance/config state and execute cloud tank-swap / calibration commands."""
-        if self.status != "active" or not self.credential:
-            return
-        headers = {"Authorization": f"Bearer {self.credential}"}
-        self._upload_lpg_state(headers)
-
-        try:
-            response = self.session.get(
-                f"{CLOUD_BASE_URL}/edge/lpg-commands",
-                headers=headers,
-                timeout=API_TIMEOUT_SECONDS,
-            )
-            response.raise_for_status()
-            payload = response.json()
-            commands = payload.get("commands", []) if isinstance(payload, dict) else []
-            if not isinstance(commands, list) or len(commands) > 20:
-                raise ValueError("Invalid cloud LPG command batch")
-        except (requests.exceptions.RequestException, ValueError) as error:
-            logger.warning("Cloud LPG command polling failed: %s", type(error).__name__)
-            self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None))
-            return
-
-        if isinstance(payload, dict) and payload.get("alert_settings"):
-            self._apply_cloud_alert_settings(payload.get("alert_settings"))
+    def _process_lpg_commands(self, headers: Dict[str, str], commands: Any) -> bool:
+        if not isinstance(commands, list) or len(commands) > 20:
+            raise ValueError("Invalid cloud LPG command batch")
 
         any_executed = False
         for command in commands:
@@ -1448,6 +1463,93 @@ class EdgeSyncWorker:
 
         if any_executed:
             self._upload_lpg_state(headers)
+            self._mark_active_poll_burst()
+        return any_executed
+
+    def sync_lpg_operations(self, *, poll_commands: bool = True):
+        """Upload Pi LPG maintenance/config state and execute cloud tank-swap / calibration commands."""
+        if self.status != "active" or not self.credential:
+            return
+        headers = {"Authorization": f"Bearer {self.credential}"}
+        self._upload_lpg_state(headers)
+
+        if not poll_commands:
+            return
+
+        try:
+            response = self.session.get(
+                f"{CLOUD_BASE_URL}/edge/lpg-commands",
+                headers=headers,
+                timeout=API_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            commands = payload.get("commands", []) if isinstance(payload, dict) else []
+            if isinstance(payload, dict) and payload.get("alert_settings"):
+                self._apply_cloud_alert_settings(payload.get("alert_settings"))
+            self._process_lpg_commands(headers, commands)
+        except (requests.exceptions.RequestException, ValueError) as error:
+            logger.warning("Cloud LPG command polling failed: %s", type(error).__name__)
+            self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None))
+            return
+
+    def poll_combined_commands(self) -> bool:
+        """Poll machine + LPG commands and alert settings in one request. Returns False to fall back."""
+        if self.status != "active" or not self.credential or not self._combined_poll_supported:
+            return False
+        headers = {"Authorization": f"Bearer {self.credential}"}
+        try:
+            response = self.session.post(
+                f"{CLOUD_BASE_URL}/edge/poll",
+                headers=headers,
+                json={
+                    "alert_settings_digest": self.last_alert_settings_digest,
+                    "config_revision": self.config_revision,
+                },
+                timeout=API_TIMEOUT_SECONDS,
+            )
+            if response.status_code in (404, 405):
+                logger.info("Cloud does not expose /edge/poll yet (HTTP %s); falling back to legacy endpoints.", response.status_code)
+                self._combined_poll_supported = False
+                return False
+            if response.status_code == 403:
+                self._handle_http_forbidden(response.status_code)
+                return True
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid /edge/poll payload")
+        except (requests.exceptions.RequestException, ValueError) as error:
+            logger.warning("Combined cloud poll failed: %s", type(error).__name__)
+            self._handle_http_forbidden(getattr(getattr(error, "response", None), "status_code", None))
+            return True
+
+        self.last_empty_sync_heartbeat_at = time.monotonic()
+
+        digest = payload.get("alert_settings_digest")
+        if payload.get("alert_settings"):
+            self._apply_cloud_alert_settings(payload.get("alert_settings"))
+        if isinstance(digest, str) and digest:
+            self.last_alert_settings_digest = digest
+
+        revision = payload.get("config_revision")
+        if isinstance(revision, int) and revision > self.config_revision:
+            self.sync_device_config()
+
+        got_machine = False
+        got_lpg = False
+        try:
+            got_machine = self._ingest_machine_commands(payload.get("machine_commands", []))
+        except ValueError:
+            logger.warning("Rejected invalid machine_commands in /edge/poll response")
+        try:
+            got_lpg = self._process_lpg_commands(headers, payload.get("lpg_commands", []))
+        except ValueError:
+            logger.warning("Rejected invalid lpg_commands in /edge/poll response")
+
+        if got_machine or got_lpg:
+            self._mark_active_poll_burst()
+        return True
 
     def _init_http_session(self) -> Any:
         if requests is None:
@@ -1909,8 +2011,26 @@ class EdgeSyncWorker:
                     logger.warning("Heartbeat failed: %s", error)
                     if getattr(error.response, "status_code", None) == 403:
                         self.refresh_cloud_gateway_status()
-            self.backoff_delay = BASE_INTERVAL_SECONDS
+            self.backoff_delay = self._next_idle_delay()
             return 0
+
+        # Coalesce routine normal-gas telemetry rows into small batches before syncing.
+        now_mono = time.monotonic()
+        if (
+            TELEMETRY_FLUSH_INTERVAL_SECONDS > 0
+            and len(records) < BATCH_SIZE
+            and self.last_telemetry_flush_at is not None
+            and (now_mono - self.last_telemetry_flush_at) < TELEMETRY_FLUSH_INTERVAL_SECONDS
+        ):
+            has_urgent = any(
+                str((self._parse_json_obj(r.get("quality_metadata"))).get("gas_condition") or "")
+                in lpg_interpreter.GAS_BURST_CONDITIONS
+                or bool((self._parse_json_obj(r.get("quality_metadata"))).get("maintenance_mode"))
+                for r in records
+            )
+            if not has_urgent:
+                self.backoff_delay = self._next_idle_delay()
+                return 0
 
         logger.info("Preparing sync batch for %d record(s)...", len(records))
 
@@ -1990,11 +2110,15 @@ class EdgeSyncWorker:
                 )
 
                 self.last_empty_sync_heartbeat_at = time.monotonic()
+                self.last_telemetry_flush_at = self.last_empty_sync_heartbeat_at
                 new_rev = body.get("config_revision", self.config_revision)
                 if new_rev > self.config_revision:
                     self.sync_device_config()
 
-                self.backoff_delay = BASE_INTERVAL_SECONDS
+                if len(accepted_ids) >= BATCH_SIZE:
+                    self._mark_active_poll_burst()
+                else:
+                    self.backoff_delay = self._next_idle_delay()
                 return len(accepted_ids)
 
             elif response.status_code == 403:
@@ -2229,8 +2353,9 @@ def run_worker_iteration(worker: EdgeSyncWorker) -> None:
         worker.refresh_cloud_gateway_status()
     if worker.status == "active":
         worker.sync_local_devices()
-    worker.sync_machine_operations()
-    worker.sync_lpg_operations()
+    used_combined_poll = worker.poll_combined_commands() if worker.status == "active" else False
+    worker.sync_machine_operations(poll_commands=not used_combined_poll)
+    worker.sync_lpg_operations(poll_commands=not used_combined_poll)
     worker.sync_lpg_presence()
     worker.run_sync_cycle()
     if worker.status == "active":

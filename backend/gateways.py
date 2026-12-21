@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 from onboarding import _database, _user
+from edge import invalidate_gateway_auth_cache
 
 router = APIRouter()
 
@@ -334,6 +335,7 @@ def confirm_gateway_claim(branch_id: UUID, claim_id: UUID, payload: GatewayClaim
                where id=%s""",
             (user["id"], claim_id),
         )
+    invalidate_gateway_auth_cache(branch_id=branch_id)
 
     return {"message": "Gateway successfully confirmed and activated.", "gateway_id": str(payload.gateway_id)}
 
@@ -391,6 +393,7 @@ def revoke_gateway(branch_id: UUID, gateway_id: UUID, user=Depends(_user)):
             "update public.gateways set status='revoked', revoked_at=now(), updated_at=now() where id=%s",
             (gateway_id,),
         )
+        invalidate_gateway_auth_cache(gateway_id=gateway_id)
         conn.execute(
             """update public.machine_commands
                set status='failed', reason='Gateway revoked', result_at=now()
@@ -522,6 +525,7 @@ def approve_device_discovery(branch_id: UUID, candidate_id: UUID, payload: Devic
             "update public.gateways set config_revision = config_revision + 1, updated_at=now() where id=%s",
             (candidate["gateway_id"],),
         )
+    invalidate_gateway_auth_cache(gateway_id=candidate["gateway_id"])
 
     return {
         "message": "Device successfully approved and commissioned.",
@@ -612,5 +616,6 @@ def retire_device(branch_id: UUID, device_id: UUID, user=Depends(_user)):
                 "update public.gateways set config_revision = config_revision + 1, updated_at=now() where id=%s",
                 (dev["gateway_id"],),
             )
+            invalidate_gateway_auth_cache(gateway_id=dev["gateway_id"])
 
     return {"message": "Device retired."}
