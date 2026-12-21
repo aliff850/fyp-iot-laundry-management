@@ -321,6 +321,7 @@ export function RemoteMachineFleet({
             branchId={branchId}
             role={role}
             machines={machines}
+            schedules={schedules}
             initialAnalytics={initialAnalytics}
             initialAnalyticsError={initialAnalyticsError}
             upcomingScheduleCount={schedules.length}

@@ -332,7 +332,7 @@ export function PerformanceChart({
   const renderMachineMetricsOnlyPanel = () => (
     <div className="rounded-xl border border-rule bg-raised p-4 sm:p-5">
       {topBreakdownMachine && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-3.5 py-2 text-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative/10 px-4 py-2.5 text-sm">
           <span className="font-medium text-muted">Highest errors</span>
           <span className="font-semibold tabular-nums text-negative">
             {topBreakdownMachine.label} ({topBreakdownMachine.count}{" "}
@@ -400,7 +400,7 @@ export function PerformanceChart({
               orderedMachines.map((machine) => (
                 <tr
                   key={`${machine.branch_id ?? ""}:${machine.source_id}`}
-                  className="hover:bg-raised/30"
+                  className="transition-colors hover:bg-raised/30"
                 >
                   <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-ink">
                     {machine.label || machine.source_id}
