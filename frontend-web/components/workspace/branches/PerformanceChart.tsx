@@ -173,13 +173,9 @@ function buildFallbackNarrative(
   analytics: BranchOverviewAnalytics | null,
   hasData: boolean
 ): ReportNarrative {
-  if (analytics?.narrative) {
-    return analytics.narrative;
-  }
   if (!hasData || !analytics) {
     return {
-      summary:
-        "Analytics summary is currently unavailable. Refresh or select another timeframe to evaluate operational performance.",
+      summary: "No data available.",
       source: "rule_based",
       model: null,
       fallback_reason: null,
@@ -189,6 +185,20 @@ function buildFallbackNarrative(
   const cycles = analytics.summary.completed_cycles;
   const incidents = analytics.incident_metrics?.total_incidents ?? analytics.summary.incidents_total ?? 0;
   const complaints = analytics.complaints.total ?? 0;
+  if (
+    analytics.health?.score === null ||
+    (analytics.health === undefined && cycles === 0 && incidents === 0 && complaints === 0)
+  ) {
+    return {
+      summary: "No data available.",
+      source: "rule_based",
+      model: null,
+      fallback_reason: null,
+    };
+  }
+  if (analytics.narrative) {
+    return analytics.narrative;
+  }
   return {
     summary: `Recorded RM ${revenue} in estimated revenue across ${cycles} completed cycles, with ${incidents} incident${incidents === 1 ? "" : "s"} and ${complaints} customer report${complaints === 1 ? "" : "s"} in this timeframe.`,
     source: "rule_based",
@@ -609,12 +619,12 @@ export function PerformanceChart({
               aria-busy={isPending}
               className="flex flex-col justify-between rounded-xl border border-rule bg-raised p-4 sm:p-5 md:col-span-7 lg:col-span-8 xl:col-span-9"
             >
-              <div>
+              <div className="flex flex-1 flex-col">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-ink">
                     Executive breakdown
                   </h3>
-                  {activeNarrative.source === "llm" && (
+                  {activeHealth.score !== null && activeNarrative.source === "llm" && (
                     <span className="inline-flex items-center rounded-full border border-positive/40 bg-positive/12 px-2.5 py-0.5 text-xs font-medium text-positive">
                       {activeNarrative.model || "Open-source LLM"}
                     </span>
@@ -629,9 +639,15 @@ export function PerformanceChart({
                     : "Analytics summary ready"}
                 </div>
 
-                <p className="mt-3 max-w-prose text-sm leading-relaxed text-ink sm:text-base">
-                  {activeNarrative.summary}
-                </p>
+                {activeHealth.score === null ? (
+                  <div className="flex flex-1 items-center justify-center py-6 text-center">
+                    <p className="text-sm text-muted">No data available.</p>
+                  </div>
+                ) : (
+                  <p className="mt-3 w-full text-sm leading-relaxed text-ink sm:text-base">
+                    {activeNarrative.summary}
+                  </p>
+                )}
               </div>
 
               <dl className="mt-4 border-t border-rule pt-3">

@@ -447,7 +447,11 @@ describe("Branch analytics executive report generation", () => {
     );
     expect(emptyHtml).toContain("MSU Shah Alam Laundry");
     expect(emptyHtml).toContain("Insufficient Data");
+    expect(emptyHtml).toContain("No data available.");
+    expect(emptyHtml).not.toContain("verify gateway connectivity");
     expect(emptyHtml).toContain("No approved machines in this branch.");
+    expect(singleHtml).not.toContain("max-w-prose");
+    expect(singleHtml).toContain("w-full text-sm leading-relaxed");
   });
 
   it("renders Email PDF controls, 14-day timeframe option, and printable report sheet", async () => {

@@ -101,12 +101,12 @@ export function BranchReportSheet({
           aria-label="Executive health inference"
           className={`report-card-avoid-break flex flex-col justify-between rounded-xl border p-4 sm:p-5 md:col-span-7 lg:col-span-8 xl:col-span-9 print:col-span-8 ${palette.card}`}
         >
-          <div>
+          <div className="flex flex-1 flex-col">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className={`text-sm font-semibold ${palette.ink}`}>
                 Executive breakdown
               </h3>
-              {report.narrative.source === "llm" && (
+              {report.health.score !== null && report.narrative.source === "llm" && (
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${palette.badgePositive}`}
                 >
@@ -115,13 +115,25 @@ export function BranchReportSheet({
               )}
             </div>
 
-            <p
-              className={`mt-3 max-w-prose text-sm leading-relaxed transition-opacity duration-150 sm:text-base ${
-                loading ? "opacity-60" : ""
-              } ${palette.ink}`}
-            >
-              {report.narrative.summary}
-            </p>
+            {report.health.score === null ? (
+              <div className="flex flex-1 items-center justify-center py-6 text-center">
+                <p
+                  className={`text-sm transition-opacity duration-150 ${
+                    loading ? "opacity-60" : ""
+                  } ${palette.muted}`}
+                >
+                  No data available.
+                </p>
+              </div>
+            ) : (
+              <p
+                className={`mt-3 w-full text-sm leading-relaxed transition-opacity duration-150 sm:text-base ${
+                  loading ? "opacity-60" : ""
+                } ${palette.ink}`}
+              >
+                {report.narrative.summary}
+              </p>
+            )}
           </div>
 
           <dl className={`mt-4 border-t pt-3 ${palette.borderRule}`}>

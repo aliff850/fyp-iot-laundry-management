@@ -181,6 +181,9 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Organization Analytics");
     expect(html).toContain("Overall Health");
     expect(html).toContain("Executive breakdown");
+    expect(html).toContain("No data available.");
+    expect(html).not.toContain("max-w-prose");
+    expect(html).not.toContain("verify gateway connectivity");
     expect(html).toContain("Standard");
     expect(html).toContain("AI Summary");
     expect(html).toContain("Completed cycles");

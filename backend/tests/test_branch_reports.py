@@ -273,6 +273,42 @@ def test_synthesize_report_narrative_falls_back_cleanly_when_unconfigured(monkey
     assert "estimated revenue" in narrative["summary"].lower()
 
 
+def test_narrative_returns_no_data_available_without_calling_llm_when_empty(monkeypatch):
+    monkeypatch.setenv("REPORT_LLM_API_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("REPORT_LLM_API_KEY", "test-groq-key")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("httpx.Client should not be called when health score is None")
+
+    monkeypatch.setattr(branch_reports.httpx, "Client", fail_if_called)
+
+    empty = _sample_analytics(
+        completed_cycles=0,
+        completion_rate_pct=None,
+        faulted=0,
+        total_incidents=0,
+        total_complaints=0,
+        active_days=0,
+    )
+    empty_health = branch_reports.compute_health_score(empty)
+    facts = branch_reports._extract_llm_facts(
+        organization_name="SpinSense Laundry",
+        scope="all",
+        scope_label="All Branches",
+        period="week",
+        analytics=empty,
+        health=empty_health,
+    )
+    assert branch_reports.build_fallback_narrative(facts) == "No data available."
+    narrative = branch_reports.synthesize_report_narrative(facts)
+    assert narrative == {
+        "summary": "No data available.",
+        "source": "rule_based",
+        "model": None,
+        "fallback_reason": None,
+    }
+
+
 def test_synthesize_report_narrative_calls_openai_compatible_endpoint_without_pii(monkeypatch):
     monkeypatch.setenv("REPORT_LLM_API_BASE_URL", "https://api.groq.com/openai/v1")
     monkeypatch.setenv("REPORT_LLM_API_KEY", "test-groq-key")

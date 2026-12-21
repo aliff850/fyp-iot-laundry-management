@@ -412,12 +412,7 @@ def build_fallback_narrative(facts: dict[str, Any]) -> str:
     comp = facts.get("customer_reports") or {}
 
     if score is None:
-        return (
-            f"During the {timeframe} window for {scope}, no completed cycles, incidents, or customer "
-            "reports were recorded, so a health percentage score is currently unavailable. "
-            f"Estimated revenue stands at RM {revenue} across 0 completed cycles; verify gateway connectivity "
-            "or select a broader timeframe to evaluate operational performance."
-        )
+        return "No data available."
 
     opening = (
         f"During the {timeframe} period, {scope} recorded an overall health score of {score}% ({tier}), "
@@ -504,6 +499,14 @@ def _llm_settings() -> tuple[str | None, str | None, str, float, str | None]:
 
 def synthesize_report_narrative(facts: dict[str, Any]) -> dict[str, Any]:
     """Generate a single-paragraph executive summary via OpenAI-compatible open-source LLM or deterministic fallback."""
+    if facts.get("health_score_pct") is None:
+        return {
+            "summary": "No data available.",
+            "source": "rule_based",
+            "model": None,
+            "fallback_reason": None,
+        }
+
     base_url, api_key, model, timeout_seconds, config_reason = _llm_settings()
     fallback_summary = build_fallback_narrative(facts)
 
