@@ -8,12 +8,21 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import {
+  DEFAULT_APP_THEME,
+  normalizeAppTheme,
+  THEME_COOKIE_NAME,
+  THEME_STORAGE_KEY,
+  type AppTheme,
+} from "@/lib/theme";
 
-export type AppTheme = "light" | "dark";
-
-export const THEME_STORAGE_KEY = "spinsense.theme";
-export const THEME_COOKIE_NAME = "spinsense_theme";
-export const DEFAULT_APP_THEME: AppTheme = "light";
+export {
+  DEFAULT_APP_THEME,
+  normalizeAppTheme,
+  THEME_COOKIE_NAME,
+  THEME_STORAGE_KEY,
+  type AppTheme,
+};
 
 export interface ThemeContextValue {
   theme: AppTheme;
@@ -26,10 +35,6 @@ const ThemeContext = createContext<ThemeContextValue>({
   setTheme: () => {},
   toggleTheme: () => {},
 });
-
-export function normalizeAppTheme(raw: string | null | undefined): AppTheme {
-  return raw === "dark" ? "dark" : "light";
-}
 
 function readStoredTheme(): AppTheme {
   if (typeof window === "undefined") return DEFAULT_APP_THEME;

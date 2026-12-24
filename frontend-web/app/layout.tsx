@@ -4,12 +4,12 @@ import "./globals.css";
 import { SessionCleanup } from "@/components/auth/SessionCleanup";
 import { ActionToastProvider } from "@/components/workspace/common/ActionToastContext";
 import { PwaLaunchScreen } from "@/components/workspace/common/PwaLaunchScreen";
+import { ThemeProvider } from "@/components/workspace/common/ThemeProvider";
 import {
   normalizeAppTheme,
   THEME_COOKIE_NAME,
   THEME_STORAGE_KEY,
-  ThemeProvider,
-} from "@/components/workspace/common/ThemeProvider";
+} from "@/lib/theme";
 
 export const metadata: Metadata = {
   applicationName: "SpinSense Operator",

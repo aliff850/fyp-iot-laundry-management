@@ -3,11 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_APP_THEME,
-  normalizeAppTheme,
-  ThemeProvider,
-} from "@/components/workspace/common/ThemeProvider";
+import { ThemeProvider } from "@/components/workspace/common/ThemeProvider";
+import { DEFAULT_APP_THEME, normalizeAppTheme } from "@/lib/theme";
 import { ThemeToggle } from "@/components/workspace/common/ThemeToggle";
 import { buttonClasses } from "@/components/ui/Button";
 
@@ -66,6 +63,9 @@ describe("Operator web light and dark theme system", () => {
     expect(layout).not.toContain("scheme-dark");
     expect(layout).toContain("ThemeProvider");
     expect(layout).toContain("THEME_INIT_SCRIPT");
+    expect(layout).toContain('from "@/lib/theme"');
+    expect(layout).toContain('import { ThemeProvider } from "@/components/workspace/common/ThemeProvider"');
+    expect(readSource("lib/theme.ts")).not.toContain("use client");
     expect(shell).not.toContain("scheme-dark");
     expect(shell).toContain("ThemeToggle");
     expect(loading).not.toContain("scheme-dark");
