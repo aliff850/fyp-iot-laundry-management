@@ -607,7 +607,7 @@ export function ServiceAndIncidentModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[92vh] w-[calc(100%-1.5rem)] max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-scrim open:flex"
     >
       <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4 sm:px-6">
         <div className="min-w-0 flex-1 space-y-2">

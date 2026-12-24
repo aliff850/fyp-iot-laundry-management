@@ -106,7 +106,19 @@ describe("session refresh and temporary operational gate", () => {
 describe("server component supabase client cookies", () => {
   it("provides setAll that safely catches Server Component cookie write attempts", async () => {
     const { createClient } = await import("@/lib/supabase/server");
-    let capturedOptions: any;
+    let capturedOptions:
+      | {
+          cookies?: {
+            setAll?: (
+              values: Array<{
+                name: string;
+                value: string;
+                options: Record<string, unknown>;
+              }>,
+            ) => void;
+          };
+        }
+      | undefined;
     createServerClient.mockImplementation((_url, _key, options) => {
       capturedOptions = options;
       return {};
@@ -118,7 +130,7 @@ describe("server component supabase client cookies", () => {
 
     // setAll must not throw even if store.set throws (e.g. Server Component limitation)
     expect(() => {
-      capturedOptions.cookies.setAll([{ name: "test", value: "val", options: {} }]);
+      capturedOptions?.cookies?.setAll?.([{ name: "test", value: "val", options: {} }]);
     }).not.toThrow();
   });
 });

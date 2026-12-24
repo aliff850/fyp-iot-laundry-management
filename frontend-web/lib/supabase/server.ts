@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { getAuthConfig, getSiteUrl } from "@/lib/auth/config";
 
 export async function createClient(writable = false) {
+  void writable;
   const config = getAuthConfig();
   if (!config || !getSiteUrl()) return null;
   const store = await cookies();

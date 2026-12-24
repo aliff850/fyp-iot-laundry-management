@@ -8,7 +8,7 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/branches",
     scope: "/",
     display: "standalone",
-    background_color: "#121318",
+    background_color: "#eef1f5",
     theme_color: "#aa2a46",
     icons: [
       {

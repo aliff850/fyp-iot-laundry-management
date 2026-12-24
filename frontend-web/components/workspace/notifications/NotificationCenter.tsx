@@ -588,14 +588,14 @@ export function NotificationCenter({
           aria-label="Notifications"
           title="Notifications"
           onClick={handleToggleDropdown}
-          className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-control/40 bg-raised/40 text-ink transition-colors duration-150 hover:border-control hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent motion-reduce:transition-none"
+          className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-on-navy/35 bg-on-navy/10 text-on-navy transition-colors duration-150 hover:border-on-navy/70 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-on-navy motion-reduce:transition-none"
         >
           <Bell className="size-5 shrink-0" aria-hidden="true" />
           {unreadCount > 0 && (
             <span
               id="notificationsBadge"
               className={`absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold leading-none tabular-nums ${
-                hasCriticalUnread ? "bg-negative text-canvas" : "bg-ink text-navy"
+                hasCriticalUnread ? "bg-negative text-on-destructive" : "bg-on-navy text-navy"
               }`}
             >
               {unreadCount > 99 ? "99+" : unreadCount}
@@ -649,7 +649,7 @@ export function NotificationCenter({
                       <Link
                         href={notificationHref(item)}
                         onClick={() => setIsDropdownOpen(false)}
-                        className={`block border-l-2 px-4 py-3 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent ${
+                        className={`block border-l-2 px-4 py-3 transition-colors hover:bg-raised/70 focus-visible:outline-2 focus-visible:outline-accent ${
                           isUnread
                             ? "border-accent bg-raised/35"
                             : isCurrentBranch
@@ -828,7 +828,7 @@ export function NotificationCenter({
                         <Link
                           href={notificationHref(item)}
                           onClick={() => setIsModalOpen(false)}
-                          className={`block px-4 py-3.5 transition-colors hover:bg-navy/25 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
+                          className={`block px-4 py-3.5 transition-colors hover:bg-raised/70 focus-visible:outline-2 focus-visible:outline-accent sm:px-5 ${
                             isCurrentBranch ? "bg-raised/25" : ""
                           }`}
                         >

@@ -115,7 +115,7 @@ export function MaintenanceScheduleModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-control bg-surface p-4 text-ink shadow-2xl backdrop:bg-scrim open:flex sm:p-6"
     >
       <div className="flex flex-col gap-3 border-b border-rule pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -183,7 +183,7 @@ export function MaintenanceScheduleModal({
                         <p className="text-base font-semibold text-ink">
                           {formatScheduleDateLabel(dueDate)}
                         </p>
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-0.5 text-xs font-medium text-ink">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-control bg-navy px-2 py-0.5 text-xs font-medium text-on-navy">
                           <Repeat className="size-3 shrink-0 text-accent" aria-hidden="true" />
                           <span>{item.interval_label}</span>
                         </span>
@@ -192,7 +192,7 @@ export function MaintenanceScheduleModal({
                         className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${
                           isToday
                             ? "border-warning/60 bg-warning/15 text-warning"
-                            : "border-control bg-navy text-ink"
+                            : "border-control bg-navy text-on-navy"
                         }`}
                       >
                         {isToday ? "Due today" : "Scheduled"}

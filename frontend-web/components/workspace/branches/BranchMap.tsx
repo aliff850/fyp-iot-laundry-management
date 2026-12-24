@@ -33,7 +33,7 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
           const pin = document.createElement("span");
           pin.className = "block size-4 rounded-full border-2 border-ink bg-accent shadow-sm";
           const popup = document.createElement("div");
-          popup.className = "text-xs font-sans text-surface";
+          popup.className = "text-xs font-sans text-slate-900";
           popup.innerHTML = `<strong>${b.name}</strong><br/>${b.city}, ${b.region}`;
           L.marker(point, { icon: L.divIcon({ html: pin, className: "", iconSize: [16, 16] }) })
             .bindPopup(popup)
@@ -119,7 +119,7 @@ export function BranchMap({ branches, selectedId, onSelect }: { branches: Worksp
               type="button"
               onClick={() => select(branch)}
               aria-pressed={selectedId === branch.id}
-              className="inline-flex min-h-8 items-center rounded-lg border border-line bg-navy px-2.5 py-1 text-xs text-ink hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-navy-selected"
+              className="inline-flex min-h-8 items-center rounded-lg border border-line bg-navy px-2.5 py-1 text-xs text-on-navy hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-navy-selected"
             >
               {branch.name}
             </button>

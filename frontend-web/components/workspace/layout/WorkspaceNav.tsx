@@ -51,10 +51,10 @@ export function WorkspaceNav({
               href={item.href}
               role="tab"
               aria-selected={isActive}
-              className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-on-navy ${
                 isActive
-                  ? "border-ink font-semibold text-ink"
-                  : "border-transparent text-ink/75 hover:border-ink/40 hover:text-ink"
+                  ? "border-on-navy font-semibold text-on-navy"
+                  : "border-transparent text-on-navy/80 hover:border-on-navy/40 hover:text-on-navy"
               }`}
             >
               <Icon className="size-3.5" aria-hidden="true" />
@@ -85,10 +85,10 @@ export function WorkspaceNav({
               key={item.id}
               href={item.href}
               aria-current={isActive ? "page" : undefined}
-              className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-on-navy ${
                 isActive
-                  ? "border-ink font-semibold text-ink"
-                  : "border-transparent text-ink/75 hover:border-ink/40 hover:text-ink"
+                  ? "border-on-navy font-semibold text-on-navy"
+                  : "border-transparent text-on-navy/80 hover:border-on-navy/40 hover:text-on-navy"
               }`}
             >
               <Icon className="size-3.5" aria-hidden="true" />
@@ -117,10 +117,10 @@ export function WorkspaceNav({
                 key={`mobile-${item.id}`}
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
-                className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-on-navy ${
                   isActive
-                    ? "text-ink font-semibold bg-navy-selected"
-                    : "text-ink/75 hover:text-ink hover:bg-navy-hover/60"
+                    ? "text-on-navy font-semibold bg-navy-selected"
+                    : "text-on-navy/80 hover:text-on-navy hover:bg-navy-hover/60"
                 }`}
               >
                 <Icon className="size-5 shrink-0" aria-hidden="true" />
@@ -136,10 +136,10 @@ export function WorkspaceNav({
             <Link
               href="/account"
               aria-current={activeId === "account" ? "page" : undefined}
-              className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-on-navy ${
                 activeId === "account"
-                  ? "text-ink font-semibold bg-navy-selected"
-                  : "text-ink/75 hover:text-ink hover:bg-navy-hover/60"
+                  ? "text-on-navy font-semibold bg-navy-selected"
+                  : "text-on-navy/80 hover:text-on-navy hover:bg-navy-hover/60"
               }`}
             >
               <User className="size-5 shrink-0" aria-hidden="true" />

@@ -8,6 +8,8 @@
   --color-navy: #aa2a46;
   --color-navy-hover: #bf3452;
   --color-navy-selected: #8c2038;
+  --color-on-navy: #ffffff;
+  --color-on-destructive: #ffffff;
   --color-ink: #ffffff;
   --color-muted: #ffffff;
   --color-faint: #ffffff;
@@ -20,11 +22,64 @@
   --color-idle: #9ea7b8;
   --color-warning: #e2b763;
   --color-negative: #ff8a80;
+  --color-scrim: rgb(10 12 18 / 0.72);
   --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
   --font-display: "Michroma", var(--font-sans);
   --font-mono: var(--font-sans);
   --font-serif: var(--font-sans);
+}
+
+html[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #121318;
+  --color-surface: #181a20;
+  --color-raised: #22252e;
+  --color-navy: #aa2a46;
+  --color-navy-hover: #bf3452;
+  --color-navy-selected: #8c2038;
+  --color-on-navy: #ffffff;
+  --color-on-destructive: #ffffff;
+  --color-ink: #ffffff;
+  --color-muted: #ffffff;
+  --color-faint: #ffffff;
+  --color-line: #2a2e39;
+  --color-rule: #222630;
+  --color-control: #8b90a0;
+  --color-accent: #d62d4c;
+  --color-accent-hover: #e24663;
+  --color-positive: #68c9a3;
+  --color-idle: #9ea7b8;
+  --color-warning: #e2b763;
+  --color-negative: #ff8a80;
+  --color-scrim: rgb(10 12 18 / 0.72);
+}
+
+html[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #eef1f5;
+  --color-surface: #ffffff;
+  --color-raised: #e3e7ee;
+  --color-navy: #aa2a46;
+  --color-navy-hover: #96223c;
+  --color-navy-selected: #821d33;
+  --color-on-navy: #ffffff;
+  --color-on-destructive: #ffffff;
+  --color-ink: #09090b;
+  --color-muted: #18181b;
+  --color-faint: #3f3f46;
+  --color-line: #c7ceda;
+  --color-rule: #d8dee8;
+  --color-control: #647082;
+  --color-accent: #be123c;
+  --color-accent-hover: #9f1239;
+  --color-positive: #0f766e;
+  --color-idle: #475569;
+  --color-warning: #b45309;
+  --color-negative: #b91c1c;
+  --color-scrim: rgb(15 17 24 / 0.48);
 }
 
 ::selection {

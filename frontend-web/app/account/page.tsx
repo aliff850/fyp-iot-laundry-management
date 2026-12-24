@@ -4,6 +4,7 @@ import { Notice } from "@/components/auth/AuthForm";
 import { AccountPasswordForm } from "@/components/workspace/account/AccountPasswordForm";
 import { AccountProfileForm } from "@/components/workspace/account/AccountProfileForm";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
+import { ThemeToggle } from "@/components/workspace/common/ThemeToggle";
 import { PushNotificationToggle } from "@/components/workspace/notifications/PushNotificationToggle";
 import { getMembership } from "@/lib/auth/business";
 import { createClient } from "@/lib/supabase/server";
@@ -81,6 +82,8 @@ export default async function AccountPage() {
         />
 
         <AccountPasswordForm />
+
+        <ThemeToggle variant="card" />
 
         {["owner", "branch_manager", "machine_maintenance", "lpg_maintenance"].includes(
           membership.role ?? "",

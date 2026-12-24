@@ -22,7 +22,7 @@ const LINK_BASE_CLASSES =
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "border-navy bg-navy font-semibold text-ink enabled:hover:border-navy-hover enabled:hover:bg-navy-hover enabled:active:bg-navy-selected",
+    "border-navy bg-navy font-semibold text-on-navy enabled:hover:border-navy-hover enabled:hover:bg-navy-hover enabled:active:bg-navy-selected",
   secondary:
     "border-control/70 bg-raised font-medium text-ink enabled:hover:border-accent/70 enabled:hover:bg-raised/80",
   subtle:
@@ -30,7 +30,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   ghost:
     "border-transparent bg-transparent font-medium text-muted enabled:hover:bg-raised enabled:hover:text-ink",
   destructive:
-    "border-negative bg-negative font-semibold text-canvas enabled:hover:border-ink enabled:hover:bg-negative/90",
+    "border-negative bg-negative font-semibold text-on-destructive enabled:hover:border-ink enabled:hover:bg-negative/90",
   "destructive-subtle":
     "border-negative/50 bg-negative/10 font-medium text-negative enabled:hover:border-negative enabled:hover:bg-negative/20",
   "positive-subtle":
@@ -43,7 +43,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 
 const LINK_VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "border-navy bg-navy font-semibold text-ink hover:border-navy-hover hover:bg-navy-hover active:bg-navy-selected",
+    "border-navy bg-navy font-semibold text-on-navy hover:border-navy-hover hover:bg-navy-hover active:bg-navy-selected",
   secondary:
     "border-control/70 bg-raised font-medium text-ink hover:border-accent/70 hover:bg-raised/80",
   subtle:
@@ -51,7 +51,7 @@ const LINK_VARIANT_CLASSES: Record<ButtonVariant, string> = {
   ghost:
     "border-transparent bg-transparent font-medium text-muted hover:bg-raised hover:text-ink",
   destructive:
-    "border-negative bg-negative font-semibold text-canvas hover:border-ink hover:bg-negative/90",
+    "border-negative bg-negative font-semibold text-on-destructive hover:border-ink hover:bg-negative/90",
   "destructive-subtle":
     "border-negative/50 bg-negative/10 font-medium text-negative hover:border-negative hover:bg-negative/20",
   "positive-subtle":

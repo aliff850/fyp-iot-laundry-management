@@ -35,7 +35,6 @@ export function PairingCodeCard({
   // Expiration countdown
   useEffect(() => {
     if (!activeClaim?.expires_at) {
-      setTimeLeft("");
       return;
     }
 
@@ -50,9 +49,12 @@ export function PairingCodeCard({
       }
     };
 
-    updateTimer();
+    const initialTimer = setTimeout(updateTimer, 0);
     const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [activeClaim?.expires_at]);
 
   const toastId = `hardware-pairing-${branchId}`;

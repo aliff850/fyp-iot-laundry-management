@@ -143,7 +143,7 @@ export function AssignBranchPersonnelModal({
           }
         }}
         aria-labelledby="assign-branch-personnel-title"
-        className="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 font-sans text-ink backdrop:bg-canvas/75 backdrop:backdrop-blur-xs open:flex"
+        className="m-auto hidden w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 font-sans text-ink backdrop:bg-scrim backdrop:backdrop-blur-xs open:flex"
       >
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4">
           <div className="min-w-0">

@@ -6,7 +6,7 @@ export type PanelVariant = "default" | "spacious" | "navy" | "compact";
 const PANEL_VARIANTS: Record<PanelVariant, string> = {
   default: "rounded-xl border border-line bg-surface p-5 md:p-6",
   spacious: "rounded-xl border border-line bg-surface px-5 py-5 md:p-7",
-  navy: "rounded-xl border border-line bg-navy p-5 md:p-6",
+  navy: "rounded-xl border border-line bg-navy p-5 text-on-navy md:p-6",
   compact: "rounded-xl border border-line bg-surface p-4",
 };
 

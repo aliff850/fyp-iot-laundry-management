@@ -304,7 +304,7 @@ export function PersonnelSelectionDropdown({
                 aria-checked={isChecked}
                 className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none ${
                   isChecked
-                    ? "border-accent/40 bg-navy/15 text-ink"
+                    ? "border-accent/40 bg-accent/12 text-ink"
                     : "border-transparent bg-transparent text-ink hover:bg-raised"
                 }`}
               >
@@ -396,13 +396,13 @@ export function PersonnelSelectionDropdown({
         aria-label={ariaLabel}
         className={`inline-flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
           isOpen
-            ? "border-accent bg-navy text-ink"
+            ? "border-accent bg-navy text-on-navy"
             : "border-control bg-surface text-ink hover:bg-raised"
         }`}
       >
         <span className="max-w-full truncate text-left sm:max-w-[180px]">{triggerLabel}</span>
         <ChevronDown
-          className={`size-3.5 shrink-0 text-ink transition-transform duration-150 motion-reduce:transition-none ${
+          className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
             isOpen ? "rotate-180" : ""
           }`}
           aria-hidden="true"

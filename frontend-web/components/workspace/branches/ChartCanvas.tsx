@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Chart, { type ChartConfiguration, type Plugin } from "chart.js/auto";
 
 Chart.defaults.font.family = '"Manrope", sans-serif';
@@ -90,6 +90,21 @@ export function ChartCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  const [themeRevision, setThemeRevision] = useState(0);
+
+  useEffect(() => {
+    if (themeOverride || typeof document === "undefined" || typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      setThemeRevision((prev) => prev + 1);
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, [themeOverride]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -187,7 +202,7 @@ export function ChartCanvas({
         chartRef.current = null;
       }
     };
-  }, [buildConfig, printLayout, themeOverride]);
+  }, [buildConfig, printLayout, themeOverride, themeRevision]);
 
   return (
     <canvas

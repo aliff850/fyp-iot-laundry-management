@@ -12,7 +12,7 @@ export default function LandingPage() {
       >
         <LandingBackdrop />
 
-        <div className="mx-auto flex w-full max-w-3xl flex-col items-center">
+        <div data-theme="dark" className="mx-auto flex w-full max-w-3xl flex-col items-center">
           <h1 className="font-display text-2xl leading-snug tracking-wide text-ink sm:text-4xl md:text-5xl">
             Your laundry,
             <br />

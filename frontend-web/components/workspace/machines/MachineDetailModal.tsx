@@ -187,7 +187,7 @@ function machineStatusTileTheme(
       };
     case "PAUSED":
       return {
-        cardClass: "border-control/50 bg-navy-selected/50",
+        cardClass: "border-accent/40 bg-accent/10",
         valueClass: "text-ink",
         dotClass: "bg-control",
       };
@@ -226,7 +226,7 @@ function remainingEstimateTileTheme(
   }
   if (status === "PAUSED") {
     return {
-      cardClass: "border-control/50 bg-navy-selected/50",
+      cardClass: "border-accent/40 bg-accent/10",
       valueClass: "text-ink",
     };
   }
@@ -1032,7 +1032,7 @@ export function MachineDetailModal({
       }}
       onClose={handleClose}
       aria-labelledby={`parameters-title-${machine.source_id}`}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-scrim open:flex sm:p-6"
     >
       {/* 1. Modal Header */}
       <div className="flex shrink-0 items-start justify-between gap-4 border-b border-rule pb-4">
@@ -2524,7 +2524,7 @@ export function LpgDetailModal({
       }}
       onClose={onClose}
       aria-labelledby={`lpg-detail-title-${device.source_id}`}
-      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex sm:p-6"
+      className="fixed inset-0 z-50 m-auto hidden h-11/12 w-11/12 max-w-none flex-col overflow-hidden rounded-xl border border-line bg-surface p-4 text-ink shadow-2xl backdrop:bg-scrim open:flex sm:p-6"
     >
       {/* Modal Header */}
       <div className="flex items-start justify-between gap-4 border-b border-rule pb-4">
