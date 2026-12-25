@@ -368,7 +368,7 @@ export function BranchLocationPicker({
                   role="option"
                   aria-selected={false}
                   onClick={() => handleSelectResult(item)}
-                  className="flex min-h-11 w-full flex-col gap-0.5 rounded-xl border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  className="flex min-h-11 w-full flex-col gap-0.5 rounded-xl border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                 >
                   <span className="min-w-0 text-xs font-medium text-ink break-words">
                     {item.display_name}
@@ -424,7 +424,7 @@ export function BranchLocationPicker({
 
         <div className="flex items-center gap-2">
           {hasCoords ? (
-            <span className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-navy px-2.5 py-1 text-xs tabular-nums text-ink">
+            <span className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-navy px-2.5 py-1 text-xs tabular-nums text-on-navy">
               <span className="text-positive font-semibold" aria-hidden="true">PIN</span>
               <span>
                 {latitude}, {longitude}

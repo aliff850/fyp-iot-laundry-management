@@ -255,7 +255,7 @@ export function ScheduleMaintenanceModal({
         }
       }}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 open:flex"
+      className="fixed inset-0 z-50 m-auto hidden max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-scrim open:flex"
     >
       <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2">
@@ -379,7 +379,7 @@ export function ScheduleMaintenanceModal({
                           onClick={() => toggleMachine(machine.source_id)}
                           className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
                             checked
-                              ? "border-accent/40 bg-navy/15 text-ink"
+                              ? "border-accent/40 bg-accent/12 text-ink"
                               : "border-transparent bg-transparent text-ink hover:bg-raised"
                           }`}
                         >

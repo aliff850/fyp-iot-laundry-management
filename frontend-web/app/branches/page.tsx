@@ -5,6 +5,7 @@ import { Notice } from "@/components/auth/AuthForm";
 import { Heading, LinkButton, Panel } from "@/components/ui";
 import { WorkspaceShell } from "@/components/workspace/layout/WorkspaceShell";
 import { MetricCard, MetricGrid } from "@/components/workspace/common/MetricCard";
+import { OrganizationLogoBadge } from "@/components/workspace/common/OrganizationLogoBadge";
 import { BranchDirectoryView } from "@/components/workspace/branches/BranchDirectoryView";
 import { PerformanceChart } from "@/components/workspace/branches/PerformanceChart";
 import { fetchBranchesAnalytics } from "@/app/branches/actions";
@@ -22,6 +23,8 @@ export default async function BranchesPage() {
   if (!member.ok) return <WorkspaceShell title="Branches"><Notice>{member.message}</Notice></WorkspaceShell>;
   if (member.value.state !== "active" && member.value.state !== "approved_unassigned") redirect("/membership-status");
   const owner = member.value.state === "active" && member.value.role === "owner";
+  const orgName = member.value.organization?.name ?? "Organization";
+  const orgLogoUrl = member.value.organization?.logo_url ?? null;
   const analyticsRes = owner && directory.ok ? await getOrganizationAnalytics("week") : null;
   return (
     <WorkspaceShell
@@ -32,10 +35,18 @@ export default async function BranchesPage() {
       userRole={member.value.role}
     >
     <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <Heading as="h1" preset="pageTitle">
-          {member.value.organization?.name}
-        </Heading>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <OrganizationLogoBadge
+            organizationName={orgName}
+            logoUrl={orgLogoUrl}
+            size="md"
+            decorative
+          />
+          <Heading as="h1" preset="pageTitle" className="min-w-0 break-words">
+            {orgName}
+          </Heading>
+        </div>
       </div>
       {!directory.ok && (
         <Panel variant="spacious">

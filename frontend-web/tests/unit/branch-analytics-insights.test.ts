@@ -166,7 +166,9 @@ function makeAnalytics(
 }
 
 describe("PerformanceChart removes Average Environmental Gas across organization and branch views", () => {
-  it("omits Average environmental gas chart and Avg gas PPM KPI in main branches overview", () => {
+  it("omits Average environmental gas chart and Avg gas PPM KPI in main branches overview", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
     const html = renderToStaticMarkup(
       React.createElement(PerformanceChart, {
         branchId: "all",
@@ -174,11 +176,19 @@ describe("PerformanceChart removes Average Environmental Gas across organization
           { id: BRANCH_A, name: "MSU Shah Alam" },
           { id: BRANCH_B, name: "Subang SS15" },
         ],
+        showReportGenerator: true,
         initialAnalytics: makeAnalytics(),
       }),
     );
 
     expect(html).toContain("Organization Analytics");
+    expect(html).toContain("Email PDF");
+    expect(html).toContain("Save Report");
+    const perfSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "components/workspace/branches/PerformanceChart.tsx"),
+      "utf8",
+    );
+    expect(perfSrc).toContain('theme="auto"');
     expect(html).toContain("Overall Health");
     expect(html).toContain("Executive breakdown");
     expect(html).toContain("No data available.");
@@ -224,6 +234,7 @@ describe("PerformanceChart removes Average Environmental Gas across organization
     expect(html).toContain("Program mix");
     expect(html).toContain("Cycle reliability");
     expect(html).toContain("Save Report");
+    expect(html).not.toContain("Email PDF");
     expect(html).not.toContain("<table");
     expect(html).not.toContain('aria-valuenow="0"');
     expect(html).not.toContain("Average environmental gas");

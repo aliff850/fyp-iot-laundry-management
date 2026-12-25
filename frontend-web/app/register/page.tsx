@@ -17,7 +17,7 @@ export default function RegisterPage() {
     >
       <div className="grid gap-3.5">
         <Link href="/register/owner" className={choiceClass}>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-navy/35 text-ink">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-navy bg-navy text-on-navy">
             <Building2 className="size-5 shrink-0" aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
@@ -33,7 +33,7 @@ export default function RegisterPage() {
         </Link>
 
         <Link href="/register/personnel" className={choiceClass}>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-navy/35 text-ink">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-navy bg-navy text-on-navy">
             <UsersRound className="size-5 shrink-0" aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">

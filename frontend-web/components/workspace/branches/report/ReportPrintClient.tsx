@@ -50,6 +50,7 @@ export function ReportPrintClient({
 
   return (
     <div
+      data-theme={theme}
       data-report-ready={ready ? "true" : "false"}
       className={`report-modal-root min-h-dvh w-full p-4 ${
         theme === "light" ? "bg-white text-slate-900" : "bg-canvas text-ink"

@@ -15,7 +15,7 @@ export function MobileSignOutTab() {
         type="button"
         onClick={() => setIsOpen(true)}
         aria-label="Sign out"
-        className="flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg text-muted transition-colors hover:text-ink hover:bg-navy-hover/40 focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex flex-col items-center justify-center min-h-13 py-1 px-1 rounded-lg text-on-navy/80 transition-colors hover:text-on-navy hover:bg-navy-hover/60 focus-visible:outline-2 focus-visible:outline-on-navy"
       >
         <LogOut className="size-5 shrink-0" aria-hidden="true" />
         <span className="text-xs font-medium tracking-tight mt-1 truncate max-w-full">

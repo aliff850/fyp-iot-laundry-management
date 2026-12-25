@@ -259,14 +259,14 @@ export function WorkspaceVerticalNav({
                   : "gap-3 px-2.5 py-2"
               } ${
                 isActive
-                  ? "border-accent/45 bg-navy-selected font-semibold text-ink"
-                  : "border-transparent text-muted hover:border-line hover:bg-navy-hover/70 hover:text-ink"
+                  ? "border-navy-selected bg-navy-selected font-semibold text-on-navy"
+                  : "border-transparent text-muted hover:border-line hover:bg-raised hover:text-ink"
               }`}
             >
               <NavItemIcon
                 icon={item.icon}
                 id={item.id}
-                className={`size-4 shrink-0 ${isActive ? "text-accent" : ""}`}
+                className={`size-4 shrink-0 ${isActive ? "text-on-navy" : ""}`}
               />
               {isCollapsed ? (
                 <span className="truncate md:sr-only">{item.label}</span>

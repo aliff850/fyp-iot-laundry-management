@@ -119,7 +119,7 @@ export function ConfirmDialog({
           onCancel();
         }
       }}
-      className={`fixed inset-0 z-50 m-auto flex max-h-dvh w-11/12 max-w-md flex-col overflow-hidden rounded-xl border ${toneStyle.dialogBorderClass} bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/85`}
+      className={`fixed inset-0 z-50 m-auto flex max-h-dvh w-11/12 max-w-md flex-col overflow-hidden rounded-xl border ${toneStyle.dialogBorderClass} bg-surface p-0 text-ink shadow-2xl backdrop:bg-scrim`}
     >
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-rule px-5 py-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">

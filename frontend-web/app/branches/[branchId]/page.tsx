@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getMembership, getBranch } from "@/lib/auth/business";
 
@@ -32,12 +33,12 @@ export default async function BranchRouteEntry({ params }: BranchRouteProps) {
               You are not assigned to this branch location. Contact your organization owner to request assignment.
             </p>
             <div className="mt-6">
-              <a
+              <Link
                 href="/branches"
                 className="inline-flex items-center text-sm font-medium text-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
               >
                 ← Return to Branch Directory
-              </a>
+              </Link>
             </div>
           </div>
         </div>

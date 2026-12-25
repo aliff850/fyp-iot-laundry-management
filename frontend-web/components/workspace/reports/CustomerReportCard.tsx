@@ -43,7 +43,7 @@ function getStatusBadge(status: CustomerReportStatus) {
   }
   if (status === "investigating") {
     return {
-      wrapper: "border-control bg-navy text-ink",
+      wrapper: "border-control bg-navy text-on-navy",
       dot: "bg-accent",
       label: "Investigating",
     };
@@ -171,7 +171,7 @@ export function CustomerReportCard({
             {report.resolution_reason}
           </div>
         ) : report.investigation_notes ? (
-          <div className="rounded-lg border border-rule bg-navy px-3 py-2 text-xs text-muted">
+          <div className="rounded-lg border border-rule bg-raised px-3 py-2 text-xs text-muted">
             <strong className="font-semibold text-ink">
               Investigation Notes:
             </strong>{" "}

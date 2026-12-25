@@ -67,7 +67,7 @@ export function ModalDialog({
           onClose();
         }
       }}
-      className={`fixed inset-0 z-50 m-auto flex max-h-dvh w-11/12 ${SIZE_CLASSES[size]} flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-canvas/80 ${className}`.trim()}
+      className={`fixed inset-0 z-50 m-auto flex max-h-dvh w-11/12 ${SIZE_CLASSES[size]} flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-scrim ${className}`.trim()}
     >
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rule px-5 py-4 sm:px-6">
         <Heading as="h2" preset="sectionTitle" id={titleId} className="truncate">

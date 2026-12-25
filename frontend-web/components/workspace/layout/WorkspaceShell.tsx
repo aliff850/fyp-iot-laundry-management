@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Building2, Users } from "lucide-react";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { NotificationCenter } from "@/components/workspace/notifications/NotificationCenter";
+import { ThemeToggle } from "@/components/workspace/common/ThemeToggle";
 import {
   WorkspaceNav,
   type WorkspaceNavItem,
@@ -52,7 +53,7 @@ export function WorkspaceShell({
   const activeId = isBranches ? "branches" : isPersonnel ? "personnel" : isAccount ? "account" : "";
 
   return (
-    <div className="flex min-h-screen flex-col font-sans text-sm leading-normal text-ink scheme-dark">
+    <div className="flex min-h-screen flex-col font-sans text-sm leading-normal text-ink">
       <a
         href="#main-content"
         className="sr-only rounded-lg bg-ink p-3 text-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50"
@@ -60,13 +61,13 @@ export function WorkspaceShell({
         Skip to content
       </a>
 
-      <header className="fixed inset-x-0 top-0 z-30 border-b border-line bg-navy">
+      <header className="fixed inset-x-0 top-0 z-30 bg-navy">
         <div className="mx-auto flex min-h-16 w-full max-w-360 items-center justify-between gap-4 px-4 md:min-h-19 md:px-6 xl:px-10">
           <div className="flex min-w-0 items-center gap-6 md:gap-8">
             <Link
               href="/branches"
               aria-label="SpinSense Operator Branches"
-              className="inline-flex shrink-0 items-center gap-3 text-lg font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+              className="inline-flex shrink-0 items-center gap-3 text-lg font-semibold tracking-tight text-on-navy focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-on-navy"
             >
               <Image
                 src="/branding/spinsense.svg"
@@ -88,6 +89,7 @@ export function WorkspaceShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeToggle variant="header" />
             {showNotifications && (
               <NotificationCenter
                 currentBranchId={currentBranchId}
@@ -116,9 +118,9 @@ export function WorkspaceShell({
         {children}
       </main>
 
-      <footer className="hidden border-t border-line bg-canvas md:block">
+      <footer className="hidden bg-navy md:block">
         <div className="mx-auto flex w-full max-w-360 items-center justify-between px-6 py-5 xl:px-10">
-          <span className="text-xs text-faint">&copy; 2026 SpinSense</span>
+          <span className="text-xs text-on-navy/85">&copy; 2026 SpinSense</span>
         </div>
       </footer>
     </div>

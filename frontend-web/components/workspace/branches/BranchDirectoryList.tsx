@@ -23,7 +23,7 @@ export function BranchDirectoryCard({
   return (
     <article
       className={`rounded-lg border p-3.5 sm:p-4 transition-colors duration-150 motion-reduce:transition-none ${isSelected
-        ? "border-accent/40 bg-navy"
+        ? "border-accent bg-accent/10"
         : "border-line bg-surface hover:border-control/60 hover:bg-raised/30"
         }`}
     >
@@ -69,7 +69,7 @@ export function BranchDirectoryCard({
           {branch.is_published !== undefined && (
             <span
               className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium ${branch.is_published
-                ? "border border-navy-selected bg-navy text-ink"
+                ? "border border-navy-selected bg-navy text-on-navy"
                 : "border border-line bg-raised text-muted"
                 }`}
             >

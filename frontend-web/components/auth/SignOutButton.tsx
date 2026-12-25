@@ -72,7 +72,7 @@ export function SignOutButton({ variant = "dropdown" }: SignOutButtonProps) {
         aria-expanded={isOpen}
         aria-label="User account menu"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-control/40 bg-raised/40 text-ink transition-colors duration-150 hover:border-control hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent motion-reduce:transition-none"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-on-navy/35 bg-on-navy/10 text-on-navy transition-colors duration-150 hover:border-on-navy/70 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-on-navy motion-reduce:transition-none"
       >
         <User className="size-5 shrink-0" aria-hidden="true" />
       </button>
@@ -89,7 +89,7 @@ export function SignOutButton({ variant = "dropdown" }: SignOutButtonProps) {
               href="/account"
               role="menuitem"
               onClick={() => setIsOpen(false)}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
             >
               <User className="size-4 shrink-0 text-muted" aria-hidden="true" />
               <span>Account</span>
