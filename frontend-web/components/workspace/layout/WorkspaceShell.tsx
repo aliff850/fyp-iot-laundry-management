@@ -61,7 +61,7 @@ export function WorkspaceShell({
         Skip to content
       </a>
 
-      <header className="fixed inset-x-0 top-0 z-30 border-b border-line bg-navy">
+      <header className="fixed inset-x-0 top-0 z-30 bg-navy">
         <div className="mx-auto flex min-h-16 w-full max-w-360 items-center justify-between gap-4 px-4 md:min-h-19 md:px-6 xl:px-10">
           <div className="flex min-w-0 items-center gap-6 md:gap-8">
             <Link
@@ -118,9 +118,9 @@ export function WorkspaceShell({
         {children}
       </main>
 
-      <footer className="hidden border-t border-line bg-canvas md:block">
+      <footer className="hidden bg-navy md:block">
         <div className="mx-auto flex w-full max-w-360 items-center justify-between px-6 py-5 xl:px-10">
-          <span className="text-xs text-faint">&copy; 2026 SpinSense</span>
+          <span className="text-xs text-on-navy/85">&copy; 2026 SpinSense</span>
         </div>
       </footer>
     </div>

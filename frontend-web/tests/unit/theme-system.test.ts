@@ -122,4 +122,25 @@ describe("Operator web light and dark theme system", () => {
       expect(src).not.toContain("backdrop:bg-canvas");
     }
   });
+
+  it("uses borderless SpinSense red headers and footers with crisp white text across shells", () => {
+    const shell = readSource("components/workspace/layout/WorkspaceShell.tsx");
+    const authShell = readSource("components/auth/AuthShell.tsx");
+    const nav = readSource("components/workspace/layout/WorkspaceNav.tsx");
+    const loading = readSource("app/branches/[branchId]/loading.tsx");
+
+    expect(shell).toContain('<header className="fixed inset-x-0 top-0 z-30 bg-navy">');
+    expect(shell).toContain('<footer className="hidden bg-navy md:block">');
+    expect(shell).toContain("text-on-navy/85");
+    expect(shell).not.toContain("border-b border-line bg-navy");
+    expect(shell).not.toContain("border-t border-line bg-canvas");
+
+    expect(authShell).toContain('<header className="bg-navy">');
+    expect(authShell).toContain('<footer className="bg-navy">');
+    expect(authShell).toContain("text-on-navy/85");
+    expect(authShell).not.toContain("border-b border-line bg-navy");
+
+    expect(nav).not.toContain("border-t border-line bg-navy/95");
+    expect(loading).toContain('<header className="fixed inset-x-0 top-0 z-30 bg-navy">');
+  });
 });

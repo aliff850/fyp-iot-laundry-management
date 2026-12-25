@@ -101,7 +101,7 @@ export function WorkspaceNav({
       {/* Mobile PWA Bottom Navigation Dock (hidden on desktop) */}
       <nav
         aria-label="Mobile workspace navigation"
-        className="flex md:hidden fixed bottom-0 inset-x-0 z-40 items-center justify-around border-t border-line bg-navy/95 px-2 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.35)]"
+        className="flex md:hidden fixed bottom-0 inset-x-0 z-40 items-center justify-around bg-navy/95 px-2 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.35)]"
       >
         <div
           className={`grid w-full ${
