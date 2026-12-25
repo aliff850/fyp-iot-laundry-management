@@ -510,7 +510,8 @@ describe("Branch analytics executive report generation", () => {
     );
 
     expect(modalHtml).not.toContain("Email PDF");
-    expect(modalHtml).toContain('data-theme="dark"');
+    expect(modalHtml).not.toMatch(/role="dialog"[^>]*data-theme=/);
+    expect(modalHtml).toMatch(/data-theme="dark"[^>]*data-report-theme="dark"/);
     expect(modalHtml).toContain("14 days");
     expect(modalHtml).not.toContain("uppercase");
 

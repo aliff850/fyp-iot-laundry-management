@@ -298,7 +298,6 @@ function BranchReportModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      data-theme={reportTheme}
       tabIndex={-1}
       className="report-modal-root fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-canvas text-ink outline-none"
     >
