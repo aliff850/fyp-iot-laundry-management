@@ -34,6 +34,7 @@ import {
 } from "@/components/workspace/common/TimeframeSelect";
 import { useActionToast } from "@/components/workspace/common/ActionToastContext";
 import { BranchReportModal } from "@/components/workspace/branches/report/BranchReportModal";
+import { ReportEmailMenu } from "@/components/workspace/branches/report/ReportEmailMenu";
 import { HealthScoreMeter } from "@/components/workspace/branches/report/HealthScoreMeter";
 import {
   DEFAULT_ENABLED_MODULES,
@@ -580,6 +581,10 @@ export function PerformanceChart({
             </div>
           )}
 
+          {branchId === "all" && showReportGenerator && (
+            <ReportEmailMenu activePeriod={period} />
+          )}
+
           {showReportGenerator && (
             <Button
               variant="primary"
@@ -668,7 +673,7 @@ export function PerformanceChart({
           analytics={activeData}
           viewingAllBranches={viewingAllBranches}
           enabledModules={DEFAULT_ENABLED_MODULES}
-          theme="dark"
+          theme="auto"
           showRevenue={showRevenue}
           printable={false}
         />
@@ -683,7 +688,6 @@ export function PerformanceChart({
           initialBranchId={selectedBranchId}
           initialPeriod={period}
           initialUseLlm={useLlm}
-          allowEmailSchedule={branchId === "all"}
         />
       )}
     </section>

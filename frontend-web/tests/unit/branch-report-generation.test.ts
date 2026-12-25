@@ -467,29 +467,19 @@ describe("Branch analytics executive report generation", () => {
         initialReport: sampleReportPayload("all"),
       })
     );
-    expect(allBranchesHtml).toContain("Email PDF");
-
-    const allDisabledHtml = renderToStaticMarkup(
-      React.createElement(BranchReportModal, {
-        open: true,
-        onClose: () => {},
-        organizationName: "MSU Laundry",
-        branches: [{ id: BRANCH_A, name: "MSU Shah Alam Laundry" }],
-        initialBranchId: "all",
-        initialPeriod: "week",
-        allowEmailSchedule: false,
-        initialReport: sampleReportPayload("all"),
-      })
-    );
-    expect(allDisabledHtml).not.toContain("Email PDF");
+    expect(allBranchesHtml).not.toContain("Email PDF");
+    expect(allBranchesHtml).toContain('data-theme="dark"');
   });
 
-  it("renders Email PDF controls, 14-day timeframe option, and printable report sheet", async () => {
+  it("renders standalone Email PDF menu, 14-day timeframe option, and theme-isolated report sheet", async () => {
     const { BranchReportModal } = await import(
       "@/components/workspace/branches/report/BranchReportModal"
     );
     const { BranchReportSheet } = await import(
       "@/components/workspace/branches/report/BranchReportSheet"
+    );
+    const { ReportEmailMenu } = await import(
+      "@/components/workspace/branches/report/ReportEmailMenu"
     );
     const { ActionToastProvider } = await import(
       "@/components/workspace/common/ActionToastContext"
@@ -519,9 +509,21 @@ describe("Branch analytics executive report generation", () => {
       ),
     );
 
-    expect(modalHtml).toContain("Email PDF");
+    expect(modalHtml).not.toContain("Email PDF");
+    expect(modalHtml).toContain('data-theme="dark"');
     expect(modalHtml).toContain("14 days");
     expect(modalHtml).not.toContain("uppercase");
+
+    const emailMenuHtml = renderToStaticMarkup(
+      React.createElement(
+        ActionToastProvider,
+        null,
+        React.createElement(ReportEmailMenu, {
+          activePeriod: "week",
+        }),
+      ),
+    );
+    expect(emailMenuHtml).toContain("Email PDF");
 
     const sheetHtml = renderToStaticMarkup(
       React.createElement(BranchReportSheet, {
@@ -534,19 +536,28 @@ describe("Branch analytics executive report generation", () => {
     expect(sheetHtml).toContain("Overall Health");
     expect(sheetHtml).not.toContain("uppercase");
 
-    const modalSource = fs.readFileSync(
+    const emailMenuSource = fs.readFileSync(
       path.resolve(
         process.cwd(),
-        "components/workspace/branches/report/BranchReportModal.tsx",
+        "components/workspace/branches/report/ReportEmailMenu.tsx",
       ),
       "utf8",
     );
-    expect(modalSource).toContain("EMAIL_SCHEDULE_INTERVALS: readonly ReportEmailScheduleInterval[] = [7, 14, 30]");
-    expect(modalSource).toContain("Every {days} days (Past {days} days)");
-    expect(modalSource).toContain("Send past {activeSendNowInterval}d PDF now");
-    expect(modalSource).toContain("Turn off automated emails");
-    expect(modalSource).toContain("ConfirmDialog");
-    expect(modalSource).toContain("useActionToast");
+    expect(emailMenuSource).toContain("EMAIL_SCHEDULE_INTERVALS: readonly ReportEmailScheduleInterval[] = [");
+    expect(emailMenuSource).toContain("Every {days} days (Past {days} days)");
+    expect(emailMenuSource).toContain("Send past {activeSendNowInterval}d PDF now");
+    expect(emailMenuSource).toContain("Turn off automated emails");
+    expect(emailMenuSource).toContain("ConfirmDialog");
+    expect(emailMenuSource).toContain("useActionToast");
+
+    const printClientSource = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "components/workspace/branches/report/ReportPrintClient.tsx",
+      ),
+      "utf8",
+    );
+    expect(printClientSource).toContain("data-theme={theme}");
     expect(resolveInitialReportPeriod("biweek")).toBe("biweek");
     expect(resolveInitialReportPeriod("day")).toBe("week");
   });

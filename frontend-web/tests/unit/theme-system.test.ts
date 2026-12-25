@@ -143,4 +143,18 @@ describe("Operator web light and dark theme system", () => {
     expect(nav).not.toContain("border-t border-line bg-navy/95");
     expect(loading).toContain('<header className="fixed inset-x-0 top-0 z-30 bg-navy">');
   });
+
+  it("pins public routes strictly to light mode without a toggle and uses LinkButton for Back to home", () => {
+    const authShell = readSource("components/auth/AuthShell.tsx");
+    const demoCheckout = readSource("app/demo/checkout/[token]/page.tsx");
+    const workspaceShell = readSource("components/workspace/layout/WorkspaceShell.tsx");
+    const accountPage = readSource("app/account/page.tsx");
+
+    expect(authShell).toContain('data-theme="light"');
+    expect(authShell).not.toContain("ThemeToggle");
+    expect(authShell).toContain('<LinkButton href={backHref} variant="secondary" size="sm">');
+    expect(demoCheckout).toContain('data-theme="light"');
+    expect(workspaceShell).toContain('<ThemeToggle variant="header" />');
+    expect(accountPage).toContain('<ThemeToggle variant="card" />');
+  });
 });

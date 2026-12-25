@@ -21,17 +21,22 @@ export default async function PublicDemoCheckoutPage({
 
   if (result.kind === "ready") {
     return (
-      <PublicDemoCheckoutClient
-        token={token}
-        initialCheckout={result.checkout}
-      />
+      <div data-theme="light" className="min-h-screen bg-canvas text-ink">
+        <PublicDemoCheckoutClient
+          token={token}
+          initialCheckout={result.checkout}
+        />
+      </div>
     );
   }
 
   const isNotFound = result.kind === "not_found";
 
   return (
-    <main className="flex min-h-screen w-full items-center justify-center bg-canvas px-4 py-6">
+    <main
+      data-theme="light"
+      className="flex min-h-screen w-full items-center justify-center bg-canvas px-4 py-6 text-ink"
+    >
       <section className="w-full max-w-md space-y-4 rounded-xl border border-line bg-surface p-6 text-center">
         <h1 className="text-lg font-extrabold tracking-tight text-ink">
           {isNotFound ? "Checkout Not Found" : "Checkout Unavailable"}

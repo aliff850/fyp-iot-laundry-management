@@ -82,13 +82,20 @@ html[data-theme="light"],
   --color-scrim: rgb(23 20 19 / 0.46);
 }
 
-html[data-theme="light"]
+[data-theme="light"]
   :where(.rounded-xl.bg-surface.border, .rounded-lg.bg-surface.border):not(
     [class*="shadow-"]
   ):not(button):not(input):not(select):not(textarea) {
   box-shadow:
     0 1px 2px rgb(23 20 19 / 0.05),
     0 1px 3px rgb(23 20 19 / 0.04);
+}
+
+[data-theme="dark"]
+  :where(.rounded-xl.bg-surface.border, .rounded-lg.bg-surface.border):not(
+    [class*="shadow-"]
+  ) {
+  box-shadow: none;
 }
 
 ::selection {
@@ -174,7 +181,7 @@ button {
     page-break-inside: avoid !important;
   }
 
-  html[data-theme="light"] .bg-surface {
+  [data-theme="light"] .bg-surface {
     box-shadow: none !important;
   }
 }

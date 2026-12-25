@@ -174,7 +174,7 @@ export interface ReportModuleGridProps {
   analytics: BranchOverviewAnalytics;
   viewingAllBranches: boolean;
   enabledModules: Record<ReportModuleKey, boolean>;
-  theme: ReportThemeMode;
+  theme: ReportThemeMode | "auto";
   showRevenue?: boolean;
   printable?: boolean;
 }
@@ -189,9 +189,13 @@ export function ReportModuleGrid({
   showRevenue = true,
   printable = false,
 }: ReportModuleGridProps) {
-  const palette = getReportSheetPalette(theme);
+  const palette = getReportSheetPalette(theme === "light" ? "light" : "dark");
   const chartThemeOverride =
-    theme === "light" ? REPORT_LIGHT_CHART_THEME : REPORT_DARK_CHART_THEME;
+    theme === "auto"
+      ? undefined
+      : theme === "light"
+        ? REPORT_LIGHT_CHART_THEME
+        : REPORT_DARK_CHART_THEME;
 
   const [branchMetric, setBranchMetric] =
     useState<BranchComparisonView>("revenue");

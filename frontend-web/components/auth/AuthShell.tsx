@@ -3,11 +3,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { LandingBackdrop } from "@/components/auth/LandingBackdrop";
-import { textLink } from "@/lib/auth/styles";
+import { LinkButton } from "@/components/ui";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div
+      data-theme="light"
+      className="flex min-h-screen flex-col bg-canvas text-ink"
+    >
       <a href="#main-content" className="sr-only rounded-lg bg-ink p-3 text-surface focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50">Skip to content</a>
       <header className="bg-navy">
         <div className="mx-auto flex min-h-18 w-full max-w-360 items-center justify-center gap-4 px-4 md:px-6 xl:px-10">
@@ -58,10 +61,10 @@ export function AuthShell({
       >
         {showBackdrop && <LandingBackdrop />}
         <div className="w-full max-w-lg">
-          <Link href={backHref} className={textLink}>
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            {backLabel}
-          </Link>
+          <LinkButton href={backHref} variant="secondary" size="sm">
+            <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+            <span>{backLabel}</span>
+          </LinkButton>
           <section
             className={`mt-4 rounded-xl border px-5 py-6 md:p-8 ${
               showBackdrop
