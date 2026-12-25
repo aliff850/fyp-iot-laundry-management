@@ -21,16 +21,21 @@ describe("Operator web light and dark theme system", () => {
     expect(normalizeAppTheme(undefined)).toBe("light");
   });
 
-  it("defines light gray cloud canvas, black text, constant red header/buttons, and scrim tokens in globals.css", () => {
+  it("defines Warm Linen light canvas, charcoal hierarchy, subtle card shadow, constant red header/buttons, and scrim tokens in globals.css", () => {
     const css = readSource("app/globals.css");
     expect(css).toContain('html[data-theme="light"]');
-    expect(css).toContain("--color-canvas: #eef1f5;");
+    expect(css).toContain("--color-canvas: #f6f4f1;");
     expect(css).toContain("--color-surface: #ffffff;");
-    expect(css).toContain("--color-ink: #09090b;");
+    expect(css).toContain("--color-raised: #efeae4;");
+    expect(css).toContain("--color-ink: #171413;");
+    expect(css).toContain("--color-muted: #4a4340;");
+    expect(css).toContain("--color-faint: #665d58;");
+    expect(css).toContain("--color-positive: #0b745a;");
     expect(css).toContain("--color-navy: #aa2a46;");
     expect(css).toContain("--color-on-navy: #ffffff;");
     expect(css).toContain("--color-on-destructive: #ffffff;");
     expect(css).toContain("--color-scrim:");
+    expect(css).toContain("0 1px 2px rgb(23 20 19 / 0.05)");
     expect(css).toContain("color-scheme: light;");
     expect(css).toContain("color-scheme: dark;");
   });
@@ -72,7 +77,7 @@ describe("Operator web light and dark theme system", () => {
     expect(landing).toContain('data-theme="dark"');
     expect(chartCanvas).toContain("MutationObserver");
     expect(chartCanvas).toContain("data-theme");
-    expect(manifest).toContain('background_color: "#eef1f5"');
+    expect(manifest).toContain('background_color: "#f6f4f1"');
   });
 
   it("renders accessible header and account card theme toggles", () => {
